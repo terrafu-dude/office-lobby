@@ -1,181 +1,178 @@
 # office-lobby — build milestones (embedded game)
 
-The office becomes a small embedded game on an isometric canvas powered by
-**Phaser 3** (single-file, MIT) inside the Hermes dashboard/Desktop surfaces.
-Each milestone is shippable, testable, and leaves the app in a working state —
-the office is usable at every step even when the current milestone is only
-partially done.
+The office is a small embedded **Phaser 3** game: a single-floor building the
+operator can redesign, with each Hermes profile as a 2D agent driven by real
+activity. It lives in the **left sidebar** (like Kanban / other plugins — **not**
+a floating button) and opens a full office view on the web dashboard and the
+Desktop app.
 
-Legend per milestone:
-**Goal** — what it should feel like · **Tasks** — concrete work ·
-**Done when** — verifiable acceptance criteria · **Non-goals** — deliberately deferred.
+This is a ground-up rewrite (start-over) built around the **assets we now own**
+(LimeZu Modern Office + Modern Interiors 48×48, a Character-Generator-2.0-inspired
+bot designer) and the **Phaser-embedding lessons** learned during M0/M1. Design
+rationale in [SPEC.md](SPEC.md); third-party provenance + license gates in
+[CREDITS.md](CREDITS.md).
+
+Each milestone is shippable and leaves the app working. Legend:
+**Goal** · **Tasks** · **Done when** · **Non-goals**.
 
 ---
 
-## M0 — Foundation & asset pipeline
-**Goal:** the office opens a real canvas hosted in the dashboard, with Phaser
-loaded and every asset available — the shell everything else hangs off.
+## M0 — Foundation: the office in the sidebar
+**Goal:** the office opens from a **sidebar nav item** like every other plugin —
+no floating button — mounting a real Phaser canvas.
 
 - **Tasks**
-  - Serve `phaser.min.js` + the asset set (`agent-sprite-sheet.png`,
-    `desk.png`, `lobby-lounge.png`, `office-scene.png`) from `web_dist/office-*`.
-  - `index.html` loads Phaser then the engine; the 🏢 button / nav open the
-    office modal containing a `<canvas>` mount.
-  - Phaser `Game` boots with the dashboard's viewport; no console errors.
+  - Add an **"Office" sidebar entry** (web dashboard: injected nav item matching
+    the existing nav style; Desktop: plugin page `/office`), like Kanban/plugins.
+  - Serving the engine: vendored `phaser.min.js`, `office-floor.js`, assets.
+  - Engine boots per the embed rules: **boot on DOM-ready**, **simple fixed
+    `width`/`height` config**, start scene on game `ready`, Canvas renderer,
+    `window.officeFloor.debug()` → plain JSON; no console errors.
 - **Done when**
-  - Office opens to a Phaser canvas; the nav/button/floating-bubbles still work.
-  - Network shows `/office-lib/phaser.min.js` + the 4 assets loading 200.
-- **Non-goals:** gameplay, interactivity, persistence.
+  - Clicking the **sidebar** item (not a floating button) opens a Phaser canvas
+    office; `debug()` returns real JSON; nothing floating on the dashboard.
+- **Non-goals:** floor content, agents, interaction.
 
-## M0b — Asset & content generation (tile set + sprites)
-**Goal:** a coherent, slice-generated art library so the map can be composed
-from tiles that provably work together — no mismatched art later.
+## M1 — Floor & camera with the real tiles (LimeZu 48×48)
+**Goal:** a zoomable, pannable isometric room built from the actual purchased
+sprite packs.
 
 - **Tasks**
-  - **Slice pipeline**: generate a full coherent scene → slice into small tiles
-    → a matching tile set (floor, wall, cubicle, desk, chair, sofa, coffee,
-    cooler, plants, rug, bookshelf, presentation board). Script it (PIL) so
-    regenerating/adding art is repeatable, not manual.
-  - **Multi-angle furniture**: chairs/desks at 4 rotations (up/down/left/right)
-    so they orient to a seated agent.
-  - Agent sprite sheet remade **to match the tile style** with facing
-    directions AND **seated poses** (seated-at-desk working, sitting idle) so
-    agents visibly sit when working.
-  - Verify tiles tile/seam together and share a palette.
+  - Bring in **Modern Office (Revamped) 48×48** sheets + singles (desks, chairs,
+    walls, partitions) and **Modern Interiors** décor into the asset pipeline.
+    **License gate: commit the Modern Office sheets (credits-appreciated); the
+    paid Modern Interiors pieces are served locally from the user's install,
+    never bundled into the repo.**
+  - Isometric grid projection; tint the lobby; default room: desk row + lobby.
+  - Camera: **wheel zoom** (~0.5×–3×) anchored under cursor, **drag to pan**,
+    world-bounds clamp.
+  - `CREDITS.md` recorded (LimeZu).
 - **Done when**
-  - The tile set is committed as assets + a small `scripts/slice.py`; a test
-    map composed of tiles renders without seams or mismatched colors.
-- **Non-goals:** game logic; this is art only.
-
-## M1 — Floor & camera (the game view)
-**Goal:** a zoomable, pannable isometric room — the first thing that makes it
-feel like a game, not a dashboard panel.
-
-- **Tasks**
-  - Source the **LimeZu 48×48 sprite packs** for the floor: Modern Office
-    (desks, chairs, walls, office furniture) + Modern Interiors (décor, lobby,
-    characters) — `Downloads/Modern_Office_Revamped_v1.2` and
-    `Downloads/moderninteriors-win`. Import the 48×48 sheets/singles into
-    `assets/`.
-  - Draw an isometric grid (`rotateX`-free math projection) as tile graphics;
-    tint the lobby zone; lay the concept `office-scene.png` beneath.
-  - Camera: **mouse-wheel zoom** (clamped, e.g. 0.5×–3×), **drag to pan**, mouse
-    position under the cursor stays anchored while zooming; world bounds clamp.
-  - Draw the default room: N desks (one per profile) + a lobby.
-  - **Record asset attribution** in `CREDITS.md` (LimeZu + 0a3r; license gate:
-    commercial use requires the paid Interiors pack, not the free one).
-- **Done when**
-  - Wheel zooms smoothly anchored under the cursor; drag pans; you can't scroll
-    out of the world.
-  - Default desks + lobby are visible and stable at all zoom levels.
-  - LimeZu 48×48 sprites are served from `assets/` and credited in `CREDITS.md`.
+  - The room renders from LimeZu 48×48 tiles; wheel/drag work; zoom never escapes
+    the room; credits file up to date.
 - **Non-goals:** agents, editing, selection.
 
-## M2 — Agents as animated sprites (live state machine)
-**Goal:** every profile is a 2D agent on the floor whose pose, position and
-bubbles follow its real Hermes activity.
+## M2 — Live agents (state machine)
+**Goal:** every profile becomes a moving sprite whose pose/position follow real
+Hermes activity.
 
 - **Tasks**
-  - Load the sprite sheet as a Phaser spritesheet (3×4 grid). Animations:
-    idle (row 1), **3-frame walk** (row 2), working (row 3), thinking (row 4).
-  - Wire gateway events → state: `reasoning.delta`→thinking, `message.delta`→
-    working, `tool.start`→working, `message.complete`→idle.
-  - Agent sits at its assigned desk when active (task title `Text` above the
-    desk), and **walks** (tween + walk anim) to the lobby when it goes idle;
-    offline = dark desk, sprite hidden.
-  - Per-profile color tint on the base robot.
+  - Spritesheet animations: idle, **3-frame walk**, working, thinking, speaking.
+  - Wire gateway events → state (`reasoning.delta`→thinking, `message.delta`→
+    working, `tool.start`→working, `message.complete`→idle).
+  - Active agent **sits at its assigned desk** (task title above the desk) and
+    **walks to the lobby** when idle; **offline = dark desk**, sprite hidden.
+  - Per-profile look/color.
 - **Done when**
-  - A real agent turn moves a sprite to its desk with the walk cycle and shows
-    the task title; idle agents rest in the lobby; offline desks are dark.
+  - A real turn moves an agent to its desk with the walk cycle + task title;
+    idle agents rest in the lobby; offline desks are dark.
 - **Non-goals:** clicks/selection, editing, progression.
 
-## M3 — Interactivity & selection
-**Goal:** you can interact with the world — pick an agent, read its stats,
-manage a desk — without fighting the pan/zoom.
+## M3 — Bot-look designer (re-implement Character Generator 2.0)
+**Goal:** design each bot's appearance in-browser when configuring the office.
 
 - **Tasks**
-  - Disambiguate **tap (click) vs drag** (drag threshold): tap a desk's
-    **monitor** → **screen-peek**; tap the desk body → **assign menu**; tap an
-    agent → **stats panel** (state, task, tasks/tokens, xp, level).
-  - **Screen-peek**: a desk's monitor opens that agent's live screen (session
-    title, streaming thinking + reply, recent tool calls, tokens) styled like
-    the Hermes desktop; follows the agent live; marks idle/offline. The
-    **presentation board** tile hosts the leaderboard/stats summary.
-  - Render panels as DOM overlays over the canvas.
+  - **Clean-room** composer: stack **Body → Eyes → Outfit → Hairstyle →
+    Accessory** (Character Generator 2.0's assembly idea) with a live preview.
+    Do **not** vendor the Unity source (GPL copyleft) or bundle LimeZu's paid
+    pieces — load pieces from the user's local Modern Interiors `Character
+    Pieces` folder, with neutral placeholders as the shipped default.
+  - Assign a generated look to a **profile**; **persist** it; the agent wears it
+    on the floor (idle, walking, seated).
 - **Done when**
-  - Tap selects the right agent/monitor/desk after panning/zooming; drag still pans.
-  - Screen-peek, assign menu, and stats panel all work live.
-- **Non-goals:** editing the floor layout.
+  - You can design a look, assign it to a profile, reload, and the agent keeps
+    wearing it in the office.
+- **Non-goals:** the gateway/office play; this is appearance only.
 
-## M4 — Design mode (build your office)
-**Goal:** the room is a place the operator designs — desks can be placed,
-removed, moved, and workers assigned — exactly per the spec decision #4.
+## M4 — Selection & screen (read the office)
+**Goal:** tap into an agent or desk and see what they're actually doing.
 
 - **Tasks**
-  - Design toggle: enter edit mode → tap an empty tile to **place a desk**,
-    tap a desk to **assign/move/remove** it; lobby movable/resizable; décor slots.
-  - Persist the room layout (`localStorage` web / `ctx.storage` desktop) and
-    reload it on boot; unassigning clears the agent.
+  - Tap-vs-drag disambiguation; tap a desk's **monitor** → **screen-peek** (live
+    session: task title, streaming thinking + reply, recent tool calls, tokens);
+    tap an **agent** → **stats panel** (state, task, tasks/tokens, xp, level).
+  - **Presentation board** tile hosts the leaderboard / summary.
 - **Done when**
-  - The floor is editable and the edits survive a reload; a desk can be
-    assigned to any free profile.
+  - Clicking selects the right agent/monitor/desk after pan/zoom; drag still pans;
+    screen-peek and stats work live.
+- **Non-goals:** editing the floor, meetings, bot looks.
+
+## M5 — Human in the office: chat & meetings
+**Goal:** the operator works *from inside* the office — talk to an agent, or call
+the team into a meeting.
+
+- **Tasks**
+  - **Message an agent**: tap an agent → **Message** → start a **real gateway
+    session with that profile**; the reply streams into a desk/chat panel and the
+    agent speaks.
+  - **Call a meeting**: select ≥2 agents → **Meeting** → they **walk to a
+    conference/meeting table** and enter `in-meeting`; a **group session** opens
+    with all invited agents as participants; meeting ends → they return to
+    desks/lobby.
+  - Conference table + meeting area placement; visible "in meeting" state.
+- **Done when**
+  - You can message one agent and get a live reply; you can call 2+ agents to a
+    meeting and converse with the group.
+- **Non-goals:** scheduling, per-agent attendance history.
+
+## M6 — Design mode & persistence
+**Goal:** the room is a place the operator genuinely designs.
+
+- **Tasks**
+  - Design toggle: place/remove/move **desks**, **assign/move/remove a worker**
+    per desk, move/resize the lobby, place décor.
+  - **Persistence** (`localStorage` web / `ctx.storage` desktop) + reload on boot.
+- **Done when**
+  - The floor is editable and survives a reload; any free profile can be assigned
+    to a desk.
 - **Non-goals:** buying furniture with currency.
 
-## M5 — Gamification
-**Goal:** a light progression loop that makes the office feel alive over time.
+## M7 — Gamification
+**Goal:** a light progression loop that makes the office feel alive.
 
 - **Tasks**
-  - **XP/level** per agent (earn on turn completion/tokens); level badge over
-    the desk; **leaderboard** panel; a few **achievements** ("Long shift",
-    "Heavy thinker", "Fast stack").
-  - Idle **lobby chatter** (random flavor lines); ambient cycles (day/night tint).
+  - **XP/level** per agent (turn + tokens), level badge over the desk,
+    **leaderboard**, a few **achievements**; idle **lobby chatter**; ambient
+    day/night tint.
 - **Done when**
-  - Levels visibly rise as agents work and persist across reloads; leaderboard
-    sorts; lobby feels alive.
-- **Non-goals:** deep economy, unlocks costing resources (future micr-o-game).
+  - Levels rise and persist; leaderboard sorts; the lobby feels alive.
+- **Non-goals:** deep economy / paid unlocks.
 
-## M6 — Multi-surface & polish (release)
-**Goal:** one engine, both surfaces, production polish.
+## M8 — Multi-surface & release (incl. credits)
+**Goal:** one engine, both surfaces, production polish, and full attribution.
 
 - **Tasks**
-  - Port the identical engine to the **Desktop-app page** (`/office`) — same
-    Phaser core, only the host differs.
-  - Settings: animations on/off, zoom limits, per-profile visibility; Resize
-    + DPI handling; keyboard/ARIA for the DOM overlays.
-  - **Credit & attribution**: ship the `CREDITS.md` sources — an in-app credits
-    overlay (🛈 → "Credits") naming LimeZu (office + interiors art) and 0a3r
-    (character generator tool), with links; keep LICENSE.txt summaries current.
+  - Port the same core to the **Desktop `/office` page** (host-only difference).
+  - Settings (animations on/off, zoom limits, per-profile visibility), resize +
+    DPI, keyboard/ARIA for DOM overlays.
+  - **Credits overlay** (🛈 → Credits) naming **LimeZu** (office + interiors art)
+    and **MrSwordsman / Character Generator 2.0** (bot-designer inspiration), with
+    links, sourced from `CREDITS.md`.
 - **Done when**
-  - Web dashboard and Desktop page render identically; settings are honored;
-    the plugin ships end-to-end on `local-hermes` and in the GitHub repo.
-  - A credits overlay is reachable in-app and lists LimeZu + 0a3r sources from
-    `CREDITS.md` (so the source is added in the release, not just the repo).
+  - Web + Desktop render identically; settings honored; ships end-to-end on
+    `local-hermes` + GitHub; credits reachable in-app and up to date.
 
 ---
 
-**Sequencing note**
-M1 (camera) is the first thing to land because everything (editing, selecting,
-watching) is worse without a good view. M2 must precede M5 (progression needs
-real turns). M3 can be interleaved with M4 (both touch the same hit/pointer
-code). The engine stays a **single vanilla file + Phaser**, no build step, so
-each milestone deploys as: copy file → hard-refresh → verify.
+## Sequencing note
 
-## M1 engine status (2026-11-28, FIXED on host)
+M1 (view) precedes everything that needs to be looked at; M2 (agents) must
+precede M4/M5 (they depend on readable agents); M3 (bot looks) can run
+independent of the floor agents and is a fun early win; M5 (chat/meetings) is the
+stand-out differentiator and rides on M2+M4. The engine stays a **single vanilla
+file + Phaser**, no build step — each milestone deploys: copy file → hard-refresh →
+`debug()` → screenshot.
 
-The Phaser engine (`web/office-floor.js`) now **boots, registers and runs**.
-Fixed on-host (no cursor-agent): deferred boot to DOM-ready; simple fixed-size
-config instead of `scale: RESIZE+autoCenter` (that raced Phaser's boot and the
-`scene:[Class]` array silently registered 0 scenes); scene started on the game's
-`ready` event; removed a bare `game.loop.start()` that left the step callback
-undefined and threw `this.callback is not a function` every frame (never
-painted); Canvas renderer for reliable presentation.
+## Current engine state (from M0/M1, carried forward)
 
-Verified via `window.officeFloor.debug()`: `floorCount:40, wallCount:22,
-propCount:17, layoutBytes:2592`, real `worldRect`, camera framed (zoom 0.5),
-`create()` runs, loop running, zero errors. Pixels were not confirmable in the
-headless preview (canvas reads blank there), so a real-browser open is the last
-render check.
+`web/office-floor.js` was fixed on-host and now **boots, registers and runs**:
+deferred boot to DOM-ready; simple fixed-size config (the prior
+`scale.RESIZE+autoCenter` silently zero-registered the scene); scene started on
+`ready`; a bare `game.loop.start()` that killed per-frame rendering was removed;
+Canvas renderer. Verified via `debug()`: `floorCount:40, wallCount:22,
+propCount:17, layoutBytes:2592`, real `worldRect`, camera framed, loop running,
+zero errors. A real-browser open is the remaining render check.
 
-**Live dashboard fallback:** `web/office-preview.js` keeps the 🏢 Office button on
-the composed-sprite preview (`/office-mockup.html`) until the engine render is
-confirmed in a real browser.
+**Sidebar note (M0):** the office must be a **sidebar nav entry** like
+Kanban/plugins — the floating-`preview` bridge and any floating button are
+temporary only and get replaced by the sidebar route in M0.

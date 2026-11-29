@@ -44,22 +44,35 @@ come from those files.
 > that). The office-lobby app is self-hosted/local; it is fine either way, but
 > if it ever ships commercially it MUST use the paid pack, not the free one.
 
-## Character Generator (character pieces + generator tool)
+## Bot-look designer — Character Generator 2.0 (to re-implement)
 
-The character component pieces (Bodies / Outfits / Hairstyles / Eyes /
-Accessories / Premade) are LimeZu's **Modern Interiors** content, organized by a
-third-party generator tool:
+We will later **inspect and re-implement** a bot-look designer for the office
+(the tool that composes a character from pieces: Body + Eyes + Outfit +
+Hairstyle + Accessory). It is inspired by **Character Generator 2.0**:
 
-- **Character pieces source:** LimeZu — `moderninteriors-win/2_Characters/`
-  (incl. `Character_Generator/` with `0_Premade_Characters`, 16×16).
-- **Generator tool (third party, credited in the pack's
-  `THIRD-PARTY TOOLS.txt`):** **0a3r —** <https://0a3r.itch.io/modern-interiors-character-generation-tool>
+- **Tool author:** **MrSwordsman** (itch: `LegendarySwordsman2`) —
+  <https://legendaryswordsman2.itch.io/character-generator>
+- **Itch page:** <https://legendaryswordsman2.itch.io/character-generator>
+- **Source (to inspect):** upstream
+  <https://github.com/Legendaryswordsman2/Character-Generator-2.0>; macOS-port
+  fork <https://github.com/stas-bool/Character-Generator-2.0>
+- **Tool license: GNU GPL v3** (copyleft). See the ⚠️ licensing note below.
+- **Local files (Downloads):** `Character Generator 2.0 Linux Build/` —
+  `Character Pieces/` holds the 48×48 pieces (`Bodies`, `Eyes`, `Outfits`,
+  `Hairstyles`, `Accessories`, × `_kids`, 1,438 pngs across 16/32/48 sizes).
 
-> NOTE: `Downloads/Character Generator 2.0 Linux Build` (a Unity app by
-> **Gray Matter Studios**, per `.config/unity3d/Gray Matter Studios`) is a
-> *separate, unrelated* character-generator application. Unless David confirms
-> otherwise, it is NOT a source for office-lobby sprites and is not credited
-> here. Confirm before using anything from it.
+> **⚠️ Licensing gate for the re-implementation (critical):**
+> 1. **GPL copyleft** — the Character Generator 2.0 *source* is GPL v3. If we
+>    **copy or derive** from it, our office-lobby must also be released under
+>    **GPL v3 with source**. A **clean-room re-implementation** (study the
+>    composition idea, write our own in-browser composer) is not a derivative
+>    and keeps our own license. Prefer clean-room; do not vendor the Unity code.
+> 2. **Paid sprites, never redistribute** — the Modern Interiors character
+>    pieces are © LimeZu / paid. **Do not commit the raw pieces to the repo.**
+>    Every user/builder must own their own Modern Interiors copy. In the app,
+>    the designer loads pieces from the user's local Modern Interiors install
+>    (or we ship neutral/placeholder pieces), never bundling LimeZu's art.
+> These two constraints shape the M3 bot-look-designer milestone.
 
 ---
 

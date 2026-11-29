@@ -1,13 +1,13 @@
 /**
  * office-preview — temporary dashboard bridge for the sprite preview.
  *
- * While the Phaser M0/M1 engine is being fixed (it currently renders blank),
- * this tiny script wires the 🏢 Office button + sidebar nav item to open the
- * static composed-sprite mock at /office-mockup.html — a preview of what the
- * flat top-down tile set + seated agent sprites build together.
+ * Sidebar-only (no floating button): adds an "Office" nav item in the left
+ * sidebar, like the Kanban/plugin nav entries, that opens the static
+ * composed-sprite mock at /office-mockup.html — a preview of what the flat
+ * top-down tile set + seated agent sprites build together.
  *
  * Vanilla; injected into the dashboard via index.html. No credentials, no
- * engine. Swapped out for the live engine the moment M0/M1 renders.
+ * engine. Swapped out for the live sidebar engine route once it renders (M0/M1).
  */
 (function () {
   'use strict'
@@ -15,17 +15,6 @@
 
   function openPreview() { window.open(PREVIEW, '_blank') || (window.location.href = PREVIEW) }
 
-  // floating button
-  var btn = document.createElement('button')
-  btn.textContent = '🏢 Office (preview)'
-  btn.style.cssText =
-    'position:fixed;right:16px;bottom:16px;z-index:100000;cursor:pointer;background:#16181d;color:#fff;' +
-    'border:1px solid rgba(255,255,255,.24);border-radius:999px;padding:7px 13px;font-size:12px;font-weight:700;' +
-    'box-shadow:0 6px 18px rgba(0,0,0,.34);pointer-events:auto;'
-  btn.onclick = openPreview
-  document.documentElement.appendChild(btn)
-
-  // sidebar nav item
   function ensure() {
     if (document.getElementById('office-nav-item')) return
     var host = null
@@ -47,7 +36,7 @@
       'cursor:pointer;display:flex;align-items:center;gap:8px;width:100%;background:transparent;border:0;' +
       'color:#cbd5e1;font:600 12px ui-sans-serif;letter-spacing:.08em;text-align:left;padding:8px 12px;' +
       'margin:2px 0;border-radius:6px;text-transform:uppercase;'
-    it.innerHTML = '<span>🏢</span><span>Office (preview)</span>'
+    it.innerHTML = '<span>🏢</span><span>Office</span>'
     it.onclick = openPreview
     list.appendChild(it)
   }

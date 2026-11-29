@@ -1,126 +1,140 @@
-# office-lobby — design spec (v3)
+# office-lobby — design spec (v4)
 
-A living, game-style office for your Hermes agents, built as a small embedded
-**Phaser 3** game inside the Hermes dashboard / Desktop surfaces. Every profile
-is a 2D agent sprite in **one designable single-floor building**, driven by real
-Hermes state. Build plan lives in [MILESTONES.md](MILESTONES.md).
+A living, game-style **office for the Hermes agents**, built as an embedded
+**Phaser 3** game. It sits in the **left sidebar** like the Kanban and other
+plugins — **not** a floating button — and opens a full office view in the web
+dashboard and the Desktop app. Every profile is a **2D agent sprite** in a
+single-floor office that the user can redesign, driven by **real Hermes
+activity state**.
 
-Locked decisions (design grill):
-
-1. **Layout** — a **single-floor building**, designable by the user; default room
-   is **desks in rows + a lobby** where idle agents go.
-2. **Engine/style** — **Phaser 3** (embedded, camera-driven canvas), **flat
-   top-down 2D (pixel-art)** over a square grid. Zoomable + pannable.
-   Art direction and every sheet ordered in `SPRITES.md`.
-3. **Gamification** — light now (XP/level/leaderboard/achievements), architected
-   to grow later.
-4. **Designability** — the room **grows**: place/remove/move desks, **assign a
-   worker per desk**, move the lobby/décor. Layout persists.
-5. **Activity driver** — live; each desk shows the **task/session title**;
-   **clicking an agent opens its stats**.
+This is a ground-up rewrite (start-over) informed by (a) the third-party sprite
+packs we now own and (b) the Phaser-embedding lessons learned while building
+M0/M1. Build plan lives in [MILESTONES.md](MILESTONES.md).
 
 ---
+
+## Placement & surfaces
+
+- The office is a **sidebar nav entry** ("Office"), placed alongside **Kanban**
+  and the other plugins — a real plugin-style route, **not a floating button**.
+- **Web dashboard** (`:9120`): the sidebar entry (injected, matching the
+  existing nav style) opens the office view.
+- **Hermes Desktop app**: the office is a plugin **page** (`/office`), like
+  every other plugin page.
+- **One engine core** (single vanilla file + vendored `phaser.min.js`); only
+  the mount host differs between surfaces.
+
+## Art (we own these; credit in CREDITS.md)
+
+- **LimeZu Modern Office — Revamped v1.2** (48×48 sheets + singles): desks,
+  chairs, walls, partitions, office furniture.
+- **LimeZu Modern Interiors (full)** (48×48): décor, lobby furniture, plants,
+  room-design layouts, and **character pieces**.
+- **AI concept art** (`assets/gen/`) keeps only the **backdrop / decorative
+  wall art** roles; the playable floor/furniture comes from the LimeZu packs.
+- **Never commit the paid LimeZu pieces into the repo** — they ship locally
+  from the user's own Modern Interiors install (CREDITS license gate).
+
+## Engine & camera
+
+- Phaser 3 scene mounted in the office view (a `<canvas>`).
+- **Camera**: mouse-wheel **zoom** (~0.5×–3×) anchored under the cursor; **drag
+  to pan**; clamped to world bounds.
+- Embedding rules (hard-won): boot on **DOM-ready** (not script-eval); **simple
+  fixed `width`/`height`** game config (no `scale.RESIZE+autoCenter` — it
+  silently zero-registers the scene); **start the scene on the game `ready`
+  event**; never call `game.loop.start()` bare (kills per-frame render); Canvas
+  renderer; expose `window.officeFloor.debug()` → **plain JSON** as the
+  acceptance hook.
 
 ## Core concept
 
 - **Work zone**: desks in rows, one per assigned profile. An agent seated at a
-  lit desk = working (mid-turn); the desk shows the current **task title**.
-- **Lobby zone**: idle agents gather. An agent **walks** from its desk to the
-  lobby when free, and back when a turn starts.
-- The whole room is an **embedded canvas** the camera flies through (zoom/pan).
-
-## Engine & camera
-
-- Phaser 3 scene mounted in the office modal (`<canvas>`).
-- **Camera**: mouse-wheel **zoom** (clamped ~0.5×–3×) anchored under the cursor;
-  **drag to pan**; clamped to the world bounds.
-- Renders inside the dashboard — no separate window, no build step (single
-  vanilla engine file + `phaser.min.js` served from the dashboard).
+  lit desk = working; the desk shows the current **task/session title**.
+- **Lobby zone**: idle agents gather (sofas / coffee / rug). An agent **walks**
+  desk → lobby when idle and back when a turn starts.
+- **Sidebar opens** the office; the view is the pannable/zoomable canvas.
 
 ## Agent state machine
 
 `offline ⇄ idle(lobby) ⇄ walking ⇄ thinking / working / speaking(at desk)`
 
-| State | Sprite (sheet row/col) | Where | Live trigger |
-|---|---|---|---|
-| `working` | working/typing (r3c1) | assigned desk, terminal lit | `message.delta`, `tool.start` |
-| `thinking` | thinking (r4c1/2) + 💭 | desk | `reasoning.delta` |
-| `speaking` | speaking (r4c3) | desk, reply bubble | reply streaming |
-| `walking` | walk cycle (r2c1-3 anim) | desk ⇄ lobby | state transition |
-| `idle` | idle bob (r1) | lobby | after a turn |
-| `offline` | dark desk, no sprite | — | profile not served |
-
-Live source: gateway socket (`reasoning.delta`, `thinking.delta`,
+Live source: gateway socket events (`reasoning.delta`, `thinking.delta`,
 `message.delta`, `tool.start`, session metadata → task title).
 
-## Sprites & animation (redone)
+| State | Sprite | Where | Trigger |
+|---|---|---|---|
+| `working` | working/typing | assigned desk, monitor lit | `message.delta`, `tool.start` |
+| `thinking` | thinking + 💭 | desk | `reasoning.delta` |
+| `speaking` | speaking + reply bubble | desk | reply streaming |
+| `walking` | 3-frame walk | desk ⇄ lobby | transition |
+| `idle` | idle | lobby | after a turn |
+| `offline` | dark desk, no sprite | — | profile not served |
 
-- **Agent sprite sheet** (AI-generated, 3×4 grid, one consistent robot —
-  dark teal body, orange eyes/antenna):
-  row 1 = idle · row 2 = 3-frame **walk** · row 3 = working (typing/point) ·
-  row 4 = thinking + speaking.
-- **Animations**: Phaser `Animation`s — idle bob, **walk (3 frames loop)**,
-  work, think, speak. **Per-profile tint** (multiply) to color-code agents.
+## Bot look — the designer (re-implement Character Generator 2.0)
 
-## Tile set (map is tile-based)
+Designing a bot for the office lets the user **generate the agent's look** with
+an in-browser composer, inspired by Character Generator 2.0 (MrSwordsman):
 
-The floor and furniture are **tiles**, generated by the slice technique
-(generate a coherent full scene → slice small tiles → a matching set):
+- **Compose** a character by stacking pieces in order: **Body → Eyes → Outfit
+  → Hairstyle → Accessory** (CG2.0's assembly order), with a live preview.
+- The piece library loads from the user's local **Modern Interiors /
+  Character Pieces** folder locally (48×48), or ships neutral placeholder pieces
+  by default — the raw LimeZu art is **not** bundled.
+- Each generated look is **assigned to a profile** and **persisted**, so the
+  agent enters the office wearing their design (also reflected when seated /
+  idle / walking).
+- **Clean-room implementation**: study CG2.0's approach, write our own web
+  composer — do **not** vendor the Unity source (GPL copyleft + paid sprites
+  constraints; see CREDITS.md).
 
-- `floor.png` — repeatable floor tile.
-- Furniture tiles: **wall**, **cubicle/partition**, **desk**, **chair**, **sofa**,
-  **coffee machine**, **water cooler**, **pot plant**, **big plant**, **rug**,
-  **bookshelf**.
-- **Multi-angle furniture**: chairs (and similar) come at **4 rotations**
-  (facing up/down/left/right) so they orient to the agent — `chair-4angles.png`.
-- **Presentation/status board** tile — the in-world stats & leaderboard display.
-- Agents are **remade to match the tile set** (dark-teal + orange, rounded):
-  facing directions + **seated poses** (seated at a desk working, sitting idle)
-  + walking — `agent-tile-style.png`.
-- Furniture/scene: `desk.png`, `lobby-lounge.png`, `office-scene.png` (scene),
-  agent sprite sheet.
+## Monitor screen-peek
 
-## Monitor screen-peek (desktop-like screen)
+Tap a desk's **monitor** → that agent's **screen**: live session/task header,
+streaming thinking + reply, recent tool calls, token count — styled like the
+Hermes desktop, following the agent live; marks idle/offline. The
+**presentation board** tile shows the leaderboard/stats.
 
-Clicking a desk's **monitor** opens that agent's **screen** — a window into what
-the agent is actually doing right now, styled like the Hermes desktop/chat view:
+## Human in the office — chat & meetings
 
-- Live **session/task** header, the streaming **thinking** (reasoning) and the
-  streaming **reply**, recent **tool calls**, token count, and a short history
-  scrollback — the same content the floating bubbles show, but as a full screen.
-- It follows the agent live while open (updates on `reasoning.delta`,
-  `message.delta`, `tool.start`), and marks when the agent went idle/offline.
-- Pepper/screen-tint so overlapping desks stay readable; click away to close.
-- The **presentation board** tile is the in-world counterpart: a wall display
-  of the leaderboard/stats (see gamification).
+The operator works **from inside the office**, not just watching it:
 
-## Design mode (build your office)
+- **Message an agent**: tap an agent → **Message** → opens a chat that starts a
+  **real gateway session with that profile**; the agent's reply streams into the
+  desk / chat panel (and the agent visibly speaks). The human is a participant in
+  the office, not an outside observer.
+- **Call a meeting**: select two or more agents → **⟳ Meeting** → they **walk to
+  a conference/meeting table** and enter a `in-meeting` state; a **group
+  session** opens with all invited agents as participants so the human can
+  converse with the team at once.
+- The office shows who is **in a meeting** (conference table area, meeting
+  state) and who is free to message; a meeting ends to return everyone to their
+  desks / lobby.
 
-- Toggle **design** → enter edit mode: **place a desk** on an empty tile,
-  **assign/unassign/move/remove** a desk via a per-desk menu, move/resize the
-  lobby, place décor.
-- Assigning a profile seats that agent there; unassigning empties the desk.
-- **Persistence**: room layout saved/loaded (`localStorage` web,
-  `ctx.storage` Desktop).
+## Design mode
 
-## Gamification (light, extendable)
+Toggle **design**: place/remove/move **desks**, **assign a worker** per desk via
+a per-desk menu, move/resize the lobby, place décor. Assigning seats that agent's
+sprite; unassigning empties the desk. **Persistence**: layout saved/loaded
+(`localStorage` web / `ctx.storage` desktop).
 
-- **XP/level** per agent (earn on turn complete + tokens); level badge on the
-  desk; **leaderboard**; a few **achievements**; idle **lobby chatter**;
-  ambient day/night tint.
+## Gamification (light, grows later)
+
+XP/level per agent (turn + tokens), level badge on desk, leaderboard, a few
+achievements, idle lobby chatter, ambient day/night tint.
 
 ## Data model
 
 ```
-room    = { grid:{w,h}, desks:[{id,x,y,profile}], lobby:{x,y,w,h}, decor:[], settings }
-agent   = { profile, state, pos, desk, tasks, tokens, xp, title }
-persist = localStorage['office.layout']  (web)  /  ctx.storage  (desktop)
+room  = { grid:{w,h}, desks:[{id,x,y,profile}], lobby:{x,y,w,h}, decor:[], settings }
+agent = { profile, look:{body,eyes,outfit,hair,accessory,name}, state, pos, desk, tasks, tokens, xp, title }
+persist = localStorage['office.layout']  /  ctx.storage
 ```
 
-## Surfaces
+## Licensing (summary)
 
-- **Web dashboard (`:9119`)** — Phaser canvas host + 🏢 nav/button (primary).
-- **Hermes Desktop app** — same Phaser core as the `/office` page.
-- One engine file; only the mount host differs.
-
-See **MILESTONES.md** for the incremental build (M0 foundation → M6 release).
+- LimeZu Modern Office + Modern Interiors: commercial-OK (paid Interiors),
+  **credit required** for Interiors.
+- Character generator idea: **clean-room** re-implementation (not GPL-derivative).
+- Phaser 3: MIT. Full detail + URLs in **CREDITS.md**; release ships a credits
+  overlay (see M7).
