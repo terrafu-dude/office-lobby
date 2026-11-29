@@ -1,30 +1,23 @@
 <!doctype html>
-<html><head><meta charset="utf-8">
-<title>office — get-started sprite identification</title>
+<html><head><meta charset="utf-8"><title>office — identified sprites (v2)</title>
 <style>
-  body{margin:0;background:#0b1020;color:#dbe4f0;font:13px/1.4 ui-sans-serif,system-ui,sans-serif}
-  .wrap{position:relative;width:720px;height:540px;margin:14px auto;border:1px solid #333950;image-rendering:pixelated}
-  .t{position:absolute;width:60px;height:60px;image-rendering:pixelated}
-  .cap{width:720px;margin:0 auto;font-size:11px;color:#8a93a6;white-space:pre-wrap}
+ body{margin:0;background:#0b1020;color:#dbe4f0;font:13px/1.4 ui-sans-serif,system-ui,sans-serif}
+ .wrap{position:relative;width:780px;height:600px;margin:12px auto;border:1px solid #333950;image-rendering:pixelated;background:#1a2233}
+ .t{position:absolute;width:60px;height:60px;image-rendering:pixelated}
+ .cap{width:780px;margin:10px auto;font-size:11px;color:#9aa4b8;white-space:pre-wrap}
 </style></head>
 <body>
-<div class="cap">Get-started sprite picks (row,col) — floor r11c0 · wall r0c0 · desk r7c10 · chair r8c1 · plant r8c6 · rug r18c0 · sofa r9c0 · cooler r14c0
-(ignore RPG Maker wall-autotile; simple tiles only). If a tile looks wrong, tell me the r,c of the right one.</div>
+<div class="cap">Corrected picks (vision-confirmed r,c): floor r1c7 · wall r3c0 · desk r11c9 · chair r9c1 · plant r8c6 · monitor r13c14 · rug r1c2 · cabinet r39c15</div>
 <div class="wrap" id="room"></div>
 <script>
-const T='/office-assets/modern-office/get-started/'
-const S=60 // 60px display per 48px tile (~1.25x)
-const W=12,H=9
-const room=document.getElementById('room')
-function tile(name,col,row,extra){ const i=document.createElement('img'); i.className='t'; i.src=T+name+'.png'; i.style.left=(col*S)+'px'; i.style.top=(row*S)+'px'; if(extra)Object.assign(i.style,extra); room.appendChild(i) }
-// floor
-for(let y=0;y<H;y++)for(let x=0;x<W;x++) tile('floor',x,y)
-// walls: top row, bottom row, left col, right col
-for(let x=0;x<W;x++){ tile('wall',x,-1); tile('wall',x,H) }
-for(let y=0;y<H;y++){ tile('wall',-1,y); tile('wall',W,y) }
-// desk row: 4 desks at y=4, chairs below at y=5
-for(let x=2;x<=5;x++){ tile('desk',x,4); tile('chair',x,5) }
-// lobby corner: rug + sofa + plants + cooler (bottom-right)
-tile('rug',10,7); tile('sofa',9,7); tile('plant1',11,7); tile('plant2',11,8); tile('cooler',10,8); tile('chair',9,8); tile('plant1',1,8)
-</script>
-</body></html>
+const T='/office-assets/modern-office/get-started/', S=60, W=12, H=9
+const R=document.getElementById('room')
+function tile(n,col,row){const i=document.createElement('img');i.className='t';i.src=T+n+'.png';i.style.left=(col*S)+'px';i.style.top=(row*S)+'px';R.appendChild(i)}
+for(let y=0;y<H;y++)for(let x=0;x<W;x++)tile('floor',x,y)
+for(let x=0;x<W;x++){tile('wall',x,0);tile('wall',x,H-1)}
+for(let y=0;y<H;y++){tile('wall',0,y);tile('wall',W-1,y)}
+// desk pods: monitor above desk, chair in front
+for(const dx of [2,5,8]){tile('desk',dx,3);tile('monitor',dx,2);tile('chair',dx,4)}
+// lobby corner: rug + two orange chairs + plants + cabinet
+tile('rug',9,7);tile('chair2',9,7);tile('chair2',10,7);tile('plant',11,6);tile('plant',11,8);tile('cabinet',8,8);tile('plant',1,7)
+</script></body></html>
