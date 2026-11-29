@@ -52,15 +52,23 @@ from tiles that provably work together — no mismatched art later.
 feel like a game, not a dashboard panel.
 
 - **Tasks**
+  - Source the **LimeZu 48×48 sprite packs** for the floor: Modern Office
+    (desks, chairs, walls, office furniture) + Modern Interiors (décor, lobby,
+    characters) — `Downloads/Modern_Office_Revamped_v1.2` and
+    `Downloads/moderninteriors-win`. Import the 48×48 sheets/singles into
+    `assets/`.
   - Draw an isometric grid (`rotateX`-free math projection) as tile graphics;
     tint the lobby zone; lay the concept `office-scene.png` beneath.
   - Camera: **mouse-wheel zoom** (clamped, e.g. 0.5×–3×), **drag to pan**, mouse
     position under the cursor stays anchored while zooming; world bounds clamp.
   - Draw the default room: N desks (one per profile) + a lobby.
+  - **Record asset attribution** in `CREDITS.md` (LimeZu + 0a3r; license gate:
+    commercial use requires the paid Interiors pack, not the free one).
 - **Done when**
   - Wheel zooms smoothly anchored under the cursor; drag pans; you can't scroll
     out of the world.
   - Default desks + lobby are visible and stable at all zoom levels.
+  - LimeZu 48×48 sprites are served from `assets/` and credited in `CREDITS.md`.
 - **Non-goals:** agents, editing, selection.
 
 ## M2 — Agents as animated sprites (live state machine)
@@ -134,9 +142,14 @@ removed, moved, and workers assigned — exactly per the spec decision #4.
     Phaser core, only the host differs.
   - Settings: animations on/off, zoom limits, per-profile visibility; Resize
     + DPI handling; keyboard/ARIA for the DOM overlays.
+  - **Credit & attribution**: ship the `CREDITS.md` sources — an in-app credits
+    overlay (🛈 → "Credits") naming LimeZu (office + interiors art) and 0a3r
+    (character generator tool), with links; keep LICENSE.txt summaries current.
 - **Done when**
   - Web dashboard and Desktop page render identically; settings are honored;
     the plugin ships end-to-end on `local-hermes` and in the GitHub repo.
+  - A credits overlay is reachable in-app and lists LimeZu + 0a3r sources from
+    `CREDITS.md` (so the source is added in the release, not just the repo).
 
 ---
 
@@ -147,20 +160,22 @@ real turns). M3 can be interleaved with M4 (both touch the same hit/pointer
 code). The engine stays a **single vanilla file + Phaser**, no build step, so
 each milestone deploys as: copy file → hard-refresh → verify.
 
-## M1 engine status (2026-11-28)
+## M1 engine status (2026-11-28, FIXED on host)
 
-The Phaser engine (`web/office-floor.js`) renders **black** — after several
-cursor-agent rounds the canvas shows only the `#0b1020` background. Ground-truth
-via `window.officeFloor.debug()` (added for this): `floorCount:0 wallCount:0
-propCount:0 layoutBytes:0 worldRect:null`. The scene IS registered
-(`scene: [OfficeFloorScene]`) and the constructor sets `this.layout = buildLayout()`
-(which would yield 40 floors from the 8×5 map), so the empty read means the
-scene instance's **`preload()`/`create()` is not completing to a visible render**
-in the dashboard context — a load/runtime issue that a blind cloud agent cannot
-observe, so iterative agent fixes are not converging.
+The Phaser engine (`web/office-floor.js`) now **boots, registers and runs**.
+Fixed on-host (no cursor-agent): deferred boot to DOM-ready; simple fixed-size
+config instead of `scale: RESIZE+autoCenter` (that raced Phaser's boot and the
+`scene:[Class]` array silently registered 0 scenes); scene started on the game's
+`ready` event; removed a bare `game.loop.start()` that left the step callback
+undefined and threw `this.callback is not a function` every frame (never
+painted); Canvas renderer for reliable presentation.
 
-**Shipped fallback (working):** `web/office-preview.js` wires the 🏢 Office
-button + sidebar to `/office-mockup.html` — the composed-sprite preview (tile
-set + seated bots). This is what's live on the dashboard until the engine's
-create() is fixed. Resume the engine by debugging the scene's preload/create
-on the host (assets serve 200; check for a failed texture load blocking create).
+Verified via `window.officeFloor.debug()`: `floorCount:40, wallCount:22,
+propCount:17, layoutBytes:2592`, real `worldRect`, camera framed (zoom 0.5),
+`create()` runs, loop running, zero errors. Pixels were not confirmable in the
+headless preview (canvas reads blank there), so a real-browser open is the last
+render check.
+
+**Live dashboard fallback:** `web/office-preview.js` keeps the 🏢 Office button on
+the composed-sprite preview (`/office-mockup.html`) until the engine render is
+confirmed in a real browser.
