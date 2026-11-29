@@ -275,7 +275,7 @@
       'color:#cbd5e1;font:600 12px ui-sans-serif;letter-spacing:.08em;text-align:left;padding:8px 12px;' +
       'margin:2px 0;border-radius:6px;text-transform:uppercase;'
     it.innerHTML = '<span>🏢</span><span>Office</span>'
-    it.onclick = function () { openOffice() }
+    it.onclick = function () { (stage && stage.style.display !== 'none') ? closeOffice() : openOffice() }
     list.appendChild(it)
     // a second nav entry for the sprite studio (annotate the sheet -> engine)
     var st = el('button')
@@ -290,6 +290,18 @@
     new MutationObserver(function () { try { ensureNav() } catch (e) {} })
       .observe(document.body || document, { subtree: true, childList: true })
   }
+  // The office is a page you navigate to and away from: clicking any OTHER
+  // sidebar/nav item hides the office so that page shows (it must not
+  // "take over" the rest of the app). Capture phase so it fires before the
+  // app's own handlers, and never interfere with the office's own items.
+  document.addEventListener('click', function (e) {
+    if (!stage || stage.style.display === 'none') return
+    var t = e.target
+    if (!t || !t.closest) return
+    if (t.id === 'office-nav-item' || t.id === 'sprite-studio-nav-item') return
+    if (t.closest('#office-stage')) return
+    if (t.closest('[aria-label="Navigation"]') || t.closest('nav')) closeOffice()
+  }, true)
 
   /* ---------------------------- export ------------------------------- */
   window.officeFloor = {
