@@ -235,8 +235,8 @@ function paintList(){
     var vm=document.createElement('span');vm.className='v';vm.textContent=o.variants.map(vt).join(' , ')
     var rm=document.createElement('span');rm.className='rm';rm.textContent='✕'
     it.appendChild(sw);it.appendChild(t);it.appendChild(vm);it.appendChild(rm)
-    it.onclick=function(){ if(o.variants[0]){active=o.variants[0].sheet;paintSheetSel();sel={r:o.variants[0].row,c:o.variants[0].col};$('sel').textContent='r'+sel.r+' c'+sel.c;draw()} }
-    rm.onclick=function(ev){ev.stopPropagation();objects.splice(idx,1);persist();draw()}
+    it.onclick=function(e){ if(e&&e.target&&e.target.closest&&e.target.closest('.rm'))return; if(o.variants[0]){active=o.variants[0].sheet;paintSheetSel();sel={r:o.variants[0].row,c:o.variants[0].col};$('sel').textContent='r'+sel.r+' c'+sel.c;draw()} }
+    rm.onclick=function(ev){ if(ev){ev.stopPropagation();ev.preventDefault()} var i=objects.indexOf(o); if(i>=0){objects.splice(i,1);persist();draw()} }
     l.appendChild(it)
   })
 }
