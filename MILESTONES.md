@@ -140,9 +140,27 @@ removed, moved, and workers assigned — exactly per the spec decision #4.
 
 ---
 
-## Sequencing note
+**Sequencing note**
 M1 (camera) is the first thing to land because everything (editing, selecting,
 watching) is worse without a good view. M2 must precede M5 (progression needs
 real turns). M3 can be interleaved with M4 (both touch the same hit/pointer
 code). The engine stays a **single vanilla file + Phaser**, no build step, so
 each milestone deploys as: copy file → hard-refresh → verify.
+
+## M1 engine status (2026-11-28)
+
+The Phaser engine (`web/office-floor.js`) renders **black** — after several
+cursor-agent rounds the canvas shows only the `#0b1020` background. Ground-truth
+via `window.officeFloor.debug()` (added for this): `floorCount:0 wallCount:0
+propCount:0 layoutBytes:0 worldRect:null`. The scene IS registered
+(`scene: [OfficeFloorScene]`) and the constructor sets `this.layout = buildLayout()`
+(which would yield 40 floors from the 8×5 map), so the empty read means the
+scene instance's **`preload()`/`create()` is not completing to a visible render**
+in the dashboard context — a load/runtime issue that a blind cloud agent cannot
+observe, so iterative agent fixes are not converging.
+
+**Shipped fallback (working):** `web/office-preview.js` wires the 🏢 Office
+button + sidebar to `/office-mockup.html` — the composed-sprite preview (tile
+set + seated bots). This is what's live on the dashboard until the engine's
+create() is fixed. Resume the engine by debugging the scene's preload/create
+on the host (assets serve 200; check for a failed texture load blocking create).
