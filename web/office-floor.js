@@ -74,38 +74,48 @@
 
   function ensureStage() {
     if (stage) return stage
+    // A normal page, not a modal: fill the content pane to the RIGHT of the
+    // sidebar (which stays visible). The office is a full-page view you land
+    // on from the sidebar nav item, sized on open to the pane width.
     stage = el('div')
     stage.id = 'office-stage'
     stage.style.cssText =
-      'position:fixed;inset:0;z-index:100200;display:none;align-items:center;justify-content:center;' +
-      'background:rgba(4,6,14,.74);backdrop-filter:blur(4px);'
-    var card = el('div')
-    card.style.cssText =
-      'position:relative;width:min(92vw,1220px);height:min(88vh,840px);background:#0b1020;' +
-      'border:1px solid rgba(148,163,184,.3);border-radius:14px;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.6);'
-    stageHost = el('div')
-    stageHost.id = 'office-canvas-host'
-    stageHost.style.cssText = 'position:absolute;inset:0;'
+      'position:fixed;top:0;bottom:0;right:0;left:240px;z-index:1000;display:none;' +
+      'flex-direction:column;background:#0b1020;border-left:1px solid rgba(148,163,184,.22);'
+    var header = el('div')
+    header.style.cssText =
+      'flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:8px 12px;' +
+      'background:#0d1220;border-bottom:1px solid rgba(148,163,184,.2);'
+    header.appendChild(el('span',
+      'font:800 13px ui-sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#e6e8ee;',
+      '🏢 Office'))
+    header.appendChild(el('span', 'font-size:11px;color:#8a93a6;', 'agents & animated room'))
     var close = el('button')
     close.id = 'office-close'
+    close.type = 'button'
     close.textContent = '✕'
     close.style.cssText =
-      'position:absolute;top:10px;right:12px;z-index:20;cursor:pointer;width:32px;height:32px;border-radius:50%;' +
-      'border:1px solid rgba(255,255,255,.3);background:rgba(0,0,0,.5);color:#fff;font-size:15px;line-height:1;'
+      'margin-left:auto;cursor:pointer;width:28px;height:28px;border-radius:8px;' +
+      'border:1px solid rgba(255,255,255,.25);background:transparent;color:#fff;font-size:13px;'
     close.onclick = closeOffice
-    card.appendChild(stageHost)
-    card.appendChild(close)
-    stage.appendChild(card)
+    header.appendChild(close)
+    stageHost = el('div')
+    stageHost.id = 'office-canvas-host'
+    stageHost.style.cssText = 'flex:1 1 auto;position:relative;min-height:0;background:#0b1020;'
+    stage.appendChild(header)
+    stage.appendChild(stageHost)
     document.body.appendChild(stage)
     return stage
   }
   function openStage() {
     ensureStage()
+    var nw = 240
+    var n = document.querySelector('[aria-label="Navigation"]')
+    if (n) { var r = n.getBoundingClientRect(); if (r.width) nw = r.width }
+    stage.style.left = nw + 'px'
     stage.style.display = 'flex'
-    // size the canvas host to its laid-out box, then (re)size the game
     if (stageHost && stageHost.clientWidth) {
-      var host = stageHost
-      var w = host.clientWidth, h = host.clientHeight
+      var w = stageHost.clientWidth, h = stageHost.clientHeight
       if (game && game.scale && game.scale.resize) { try { game.scale.resize(w, h) } catch (e) {} }
     }
   }
