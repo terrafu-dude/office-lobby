@@ -114,7 +114,10 @@ var MVFILES=[
   {label:'MV Walls (A4 autotile, 16x15)',url:'/office-assets/modern-office/mv/Modern_Office_MV_Walls_TILESET_A4.png',kind:'a4'}
 ]
 function paintMvSel(){ var s=$('mvsel'); s.innerHTML=''; MVFILES.forEach(function(f,i){var o=document.createElement('option');o.value=i;o.textContent=f.label;s.appendChild(o)}) }
-$('mvimport').onclick=function(){ var i=parseInt($('mvsel').value); if(isNaN(i)||!MVFILES[i])return alert('pick an MV file'); var f=MVFILES[i]; __mvActivate=true; regSheet('MV '+f.label.replace(/^MV /,''),f.url,f) }
+$('mvimport').onclick=function(){ var i=parseInt($('mvsel').value); if(isNaN(i)||!MVFILES[i])return alert('pick an MV file'); var f=MVFILES[i];
+  var ex=sheets.find(function(x){return x.url===f.url})
+  if(ex){ active=ex.id; if(f.kind==='bcde') autoSliceNonEmpty(ex.id); paintSheetSel(); draw(); return }
+  __mvActivate=true; regSheet(f.label,f.url,f) }
 
 var __mvActivate=false
 function regSheet(name,url,meta){
@@ -260,7 +263,14 @@ function exportIt(){
 }
 $('export').onclick=exportIt
 
-buildPalette();paintSheetSel();paintMvSel();BASES.forEach(function(b){regSheet(b.name,b.url)});restore()
+buildPalette();paintSheetSel();paintMvSel();
+// Preload the Modern Office sheets AND the RPG Maker MV tilesets, so all of
+// them show in the "Sheet active" dropdown immediately (no Import needed to
+// see them). MV sheets load without auto-slicing; "Import MV" still triggers
+// auto-slice on the active set.
+BASES.forEach(function(b){regSheet(b.name,b.url)});
+MVFILES.forEach(function(f){regSheet(f.label,f.url)});
+restore()
 })()
 </script>
 </body>
