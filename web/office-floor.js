@@ -267,7 +267,11 @@
       }
     }
     if (!host) return
-    var list = host.closest('[role=navigation], nav, [class*="nav"]') || host.parentElement
+    // Append directly INTO the sidebar aside (0..sidebarWidth). Do NOT walk
+    // up with closest() — a root class containing "nav" matched an outer
+    // container and the buttons landed over the content, and host.parentElement
+    // is the outer flex row. The aside itself is always the right target.
+    var list = host
     var it = el('button')
     it.id = 'office-nav-item'
     it.style.cssText =
@@ -290,6 +294,11 @@
     new MutationObserver(function () { try { ensureNav() } catch (e) {} })
       .observe(document.body || document, { subtree: true, childList: true })
   }
+  // The SPA mounts its sidebar lazily; a MutationObserver can race React's
+  // commit (the item lands, then the aside is replaced and the observer misses
+  // the final render). A light interval re-runs ensureNav (guarded, no dupes)
+  // so Office + Sprite Studio always appear in the settled sidebar.
+  setInterval(function () { try { ensureNav() } catch (e) {} }, 800)
   // The office is a page you navigate to and away from: clicking any OTHER
   // sidebar/nav item hides the office so that page shows (it must not
   // "take over" the rest of the app). Capture phase so it fires before the
