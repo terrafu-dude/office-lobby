@@ -9,8 +9,9 @@ Locked decisions (design grill):
 
 1. **Layout** — a **single-floor building**, designable by the user; default room
    is **desks in rows + a lobby** where idle agents go.
-2. **Engine/style** — **Phaser 3** (embedded, camera-driven canvas), **isometric
-   2D pixel-art** over a square grid. Zoomable + pannable.
+2. **Engine/style** — **Phaser 3** (embedded, camera-driven canvas), **flat
+   top-down 2D (pixel-art)** over a square grid. Zoomable + pannable.
+   Art direction and every sheet ordered in `SPRITES.md`.
 3. **Gamification** — light now (XP/level/leaderboard/achievements), architected
    to grow later.
 4. **Designability** — the room **grows**: place/remove/move desks, **assign a

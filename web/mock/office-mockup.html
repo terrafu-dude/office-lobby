@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>office-lobby — sprite mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{ color-scheme:dark; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:#0b1016; color:#dce3ec; font:13px/1.4 ui-sans-serif,system-ui,sans-serif; }
+  header{ padding:16px 22px; border-bottom:1px solid rgba(255,255,255,.08); background:rgba(0,0,0,.2); }
+  header h1{ margin:0 0 2px; font-size:18px; letter-spacing:.02em; }
+  header p{ margin:0; color:#8a94a3; font-size:12px; }
+  .stage{ padding:26px; display:flex; justify-content:center; overflow:auto; }
+  .office{ position:relative; /* 8 cols x 5 rows of 64px cells */ width:525px; height:336px;
+    background:#0e1216; }
+  /* wall / floor / furniture cell = one 64x64 tile */
+  .cell{ position:absolute; width:64px; height:64px; image-rendering:pixelated; }
+  .name{ position:absolute; left:0; right:0; top:66px; text-align:center; font:700 9px ui-sans-serif;
+    color:#cfe0f4; text-shadow:0 1px 2px #000; white-space:nowrap; }
+  /* seated bot frames: sheet has 5 horizontal frames */
+  .bot{ position:absolute; width:64px; height:64px; image-rendering:pixelated; z-index:3;
+    background-image:url('/office-assets/agent-seated-topdown.png');
+    background-repeat:no-repeat; background-size:500% 100%; }
+  .legend{ margin:6px 22px 18px; padding:10px 14px; background:rgba(255,255,255,.03);
+    border:1px solid rgba(255,255,255,.08); border-radius:10px; }
+  .legend b{ color:#dbeafe; }
+  .tiles{ display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .tile{ text-align:center; font-size:10px; color:#8a94a3; }
+  .tile img{ width:48px; height:48px; image-rendering:pixelated; display:block; border:1px solid rgba(255,255,255,.06); border-radius:4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏢 office-lobby — sprite mockup</h1>
+  <p>What the AI tile set + seated-bot sprites build: a top-down office — desk row, lobby, presentation board. (Static preview; the game composes these live under a zoom/pan camera.)</p>
+</header>
+
+<div class="stage">
+  <div class="office" id="office">
+    <!-- cells injected by JS from a tile map -->
+  </div>
+</div>
+
+<div class="legend">
+  <b>Sprite set driving this mock</b>
+  <div class="tiles" id="tiles"></div>
+</div>
+
+<script>
+// Tile row/col -> asset (from the sliced tile set; 128px sources, shown 64px)
+const T = {
+  floor:'tile_r2_c3_floor.png',
+  wall:'furn_r0_c0.png',      // wall
+  cubicle:'furn_r0_c1.png',   // cubicle partition
+  desk:'furn_r0_c2.png',      // desk
+  chair:'furn_r0_c3.png',     // chair
+  sofa:'furn_r1_c0.png',      // sofa
+  coffee:'furn_r1_c1.png',    // coffee machine
+  cooler:'furn_r1_c2.png',    // water cooler
+  plant:'furn_r1_c3.png',     // pot plant
+  tree:'furn_r2_c0.png',      // big plant
+  board:'furn_r2_c1.png',     // presentation / status board
+  shelf:'furn_r2_c2.png',     // bookshelf
+  rug:'furn_r2_c3.png',       // rug
+};
+const W=8,H=5, CELL=64;
+// map rows x cols: 'floor' | 'wall' | 'desk' | 'chair' | 'sofa' | 'coffee' | 'rug' | 'plant' | 'tree' | 'board' | 'cubicle' | 'shelf'
+const MAP = [
+  ['wall','wall','wall','wall','wall','wall','wall','wall'],
+  ['cubicle','desk','desk','desk','desk','floor','sofa','sofa'],
+  ['cubicle','chair','chair','chair','chair','floor','coffee','rug'],
+  ['shelf','floor','floor','floor','floor','floor','plant','tree'],
+  ['board','floor','floor','floor','floor','floor','plant','tree'],
+];
+const stage=document.getElementById('office');
+staged:
+for(let r=0;r<H;r++)for(let c=0;c<W;c++){
+  const kind=MAP[r][c]|| 'floor';
+  const cell=document.createElement('div');
+  cell.className='cell';
+  cell.style.left=(c*CELL)+'px'; cell.style.top=(r*CELL)+'px';
+  cell.style.backgroundImage="url('/office-assets/tiles/"+T[kind]+"')";
+  cell.style.backgroundSize='cover';
+  const nm=document.createElement('div'); nm.className='name'; nm.textContent=kind;
+  cell.appendChild(nm);
+  stage.appendChild(cell);
+  // seat a bot on each desk row (row 1, cols 1-4)
+  if(kind==='desk' && r===1){
+    const b=document.createElement('div'); b.className='bot';
+    b.style.left=(c*CELL+CELL/2-32)+'px'; b.style.top=(r*CELL-6)+'px';
+    b.style.backgroundPosition=((c%4)*25)+'% 0'; // different typing frame per desk
+    stage.appendChild(b);
+  }
+}
+// legend tiles
+const tiles=document.getElementById('tiles');
+Object.entries(T).forEach(([k,v])=>{
+  const t=document.createElement('div'); t.className='tile';
+  const img=document.createElement('img'); img.src='/office-assets/tiles/'+v; img.alt=k;
+  t.appendChild(img); t.appendChild(document.createTextNode(k)); tiles.appendChild(t);
+});
+</script>
+</body>
+</html>

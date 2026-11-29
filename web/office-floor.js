@@ -1,3 +1,283 @@
+if (true) {
+  /**
+   * office-floor — v3 Phaser M0/M1 foundation for the :9119 dashboard.
+   *
+   * Self-contained (vanilla + Phaser global) file loaded after phaser.min.js.
+   * Provides:
+   *   - a Phaser 3 canvas mounted into #office-floor-stage
+   *   - an 8x5 tile-based isometric office floor (floor, walls, furniture)
+   *   - M1 camera controls: wheel zoom-to-cursor + drag pan + world clamping
+   *   - window.officeFloor = { open(), demo() } for host control hooks
+   *
+   * NOTE: live agent-state/event logic is deferred to later milestones.
+   */
+  (function () {
+    'use strict'
+
+    var STAGE_ID = 'office-floor-stage'
+    var ASSET_BASE = '/office-assets/'
+    var TILE = 128
+    var GRID_W = 8
+    var GRID_H = 5
+    var MIN_ZOOM = 0.5
+    var MAX_ZOOM = 3
+    var START_ZOOM = 1.1
+    var WORLD = { x: 0, y: 0, w: 2400, h: 1600 }
+    var ORIGIN_X = 1200
+    var ORIGIN_Y = 360
+
+    var TILE_KEYS = {
+      floor: 'tile_r2_c3_floor.png',
+      wall: 'furn_r0_c0.png',
+      cubicle: 'furn_r0_c1.png',
+      desk: 'furn_r0_c2.png',
+      chair: 'furn_r0_c3.png',
+      sofa: 'furn_r1_c0.png',
+      coffee: 'furn_r1_c1.png',
+      cooler: 'furn_r1_c2.png',
+      potPlant: 'furn_r1_c3.png',
+      bigPlant: 'furn_r2_c0.png',
+      board: 'furn_r2_c1.png',
+      bookshelf: 'furn_r2_c2.png',
+      rug: 'furn_r2_c3.png'
+    }
+
+    var game = null
+    var stage = null
+    var sceneRef = null
+
+    function isoX(x, y) {
+      return (x - y) * TILE / 2
+    }
+
+    function isoY(x, y) {
+      return (x + y) * TILE / 4
+    }
+
+    function toWorld(x, y) {
+      return { x: ORIGIN_X + isoX(x, y), y: ORIGIN_Y + isoY(x, y) }
+    }
+
+    function ensureStage() {
+      var root = document.getElementById(STAGE_ID)
+      if (!root) {
+        root = document.createElement('div')
+        root.id = STAGE_ID
+        document.body.appendChild(root)
+      }
+      root.style.position = root.style.position || 'relative'
+      root.style.width = root.style.width || '100%'
+      root.style.height = root.style.height || '100vh'
+      root.style.minHeight = root.style.minHeight || '520px'
+      root.style.overflow = 'hidden'
+      root.style.background = '#0b1020'
+      return root
+    }
+
+    function clampCamera(camera) {
+      var maxX = camera._bounds.width - camera.displayWidth
+      var maxY = camera._bounds.height - camera.displayHeight
+
+      if (maxX < 0) camera.scrollX = (camera._bounds.width - camera.displayWidth) / 2
+      else camera.scrollX = Phaser.Math.Clamp(camera.scrollX, camera._bounds.x, camera._bounds.x + maxX)
+
+      if (maxY < 0) camera.scrollY = (camera._bounds.height - camera.displayHeight) / 2
+      else camera.scrollY = Phaser.Math.Clamp(camera.scrollY, camera._bounds.y, camera._bounds.y + maxY)
+    }
+
+    function buildLayout() {
+      var floors = []
+      var walls = []
+      var props = []
+      var x
+      var y
+
+      for (x = 0; x < GRID_W; x++) {
+        for (y = 0; y < GRID_H; y++) floors.push({ x: x, y: y, key: 'floor' })
+      }
+
+      for (x = 0; x < GRID_W; x++) {
+        walls.push({ x: x, y: 0, key: 'wall' })
+        walls.push({ x: x, y: GRID_H - 1, key: 'wall' })
+      }
+      for (y = 1; y < GRID_H - 1; y++) {
+        walls.push({ x: 0, y: y, key: 'wall' })
+        walls.push({ x: GRID_W - 1, y: y, key: 'wall' })
+      }
+
+      for (x = 2; x <= 5; x++) {
+        props.push({ x: x, y: 2, key: 'desk', name: 'desk' })
+        props.push({ x: x, y: 3, key: 'chair', name: 'chair-facing-desk' })
+      }
+
+      props.push({ x: 1, y: 3, key: 'rug', name: 'lobby-rug' })
+      props.push({ x: 1, y: 3, key: 'sofa', name: 'lobby-sofa' })
+      props.push({ x: 2, y: 3, key: 'coffee', name: 'lobby-coffee' })
+      props.push({ x: 1, y: 2, key: 'bigPlant', name: 'lobby-big-plant' })
+      props.push({ x: 2, y: 1, key: 'potPlant', name: 'lobby-pot-plant' })
+      props.push({ x: 6, y: 1, key: 'board', name: 'presentation-board' })
+      props.push({ x: 5, y: 1, key: 'bookshelf', name: 'bookshelf' })
+      props.push({ x: 6, y: 2, key: 'cooler', name: 'water-cooler' })
+      props.push({ x: 3, y: 1, key: 'cubicle', name: 'partition' })
+
+      return { floors: floors, walls: walls, props: props }
+    }
+
+    function OfficeFloorScene() {
+      Phaser.Scene.call(this, { key: 'OfficeFloorScene' })
+      this.layout = buildLayout()
+      this.dragging = false
+    }
+    OfficeFloorScene.prototype = Object.create(Phaser.Scene.prototype)
+    OfficeFloorScene.prototype.constructor = OfficeFloorScene
+
+    OfficeFloorScene.prototype.preload = function () {
+      var key
+      this.load.image('office-backdrop', ASSET_BASE + 'office-scene.png')
+      this.load.spritesheet('agent-sheet', ASSET_BASE + 'agent-sprite-sheet.png', {
+        frameWidth: 96,
+        frameHeight: 96
+      })
+      for (key in TILE_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(TILE_KEYS, key)) {
+          this.load.image(key, ASSET_BASE + 'tiles/' + TILE_KEYS[key])
+        }
+      }
+    }
+
+    OfficeFloorScene.prototype.create = function () {
+      var scene = this
+      var camera = this.cameras.main
+      sceneRef = this
+
+      camera.setBackgroundColor('#0b1020')
+      camera.setBounds(WORLD.x, WORLD.y, WORLD.w, WORLD.h)
+
+      this.add.image(ORIGIN_X, ORIGIN_Y + TILE, 'office-backdrop')
+        .setOrigin(0.5, 0.5)
+        .setAlpha(0.92)
+        .setDepth(-1000)
+
+      this.drawLayout()
+      camera.setZoom(START_ZOOM)
+      camera.centerOn(ORIGIN_X, ORIGIN_Y + TILE)
+      clampCamera(camera)
+
+      this.input.on('wheel', function (pointer, gameObjects, deltaX, deltaY) {
+        var before = camera.getWorldPoint(pointer.x, pointer.y)
+        var factor = deltaY > 0 ? 0.9 : 1.1
+        camera.setZoom(Phaser.Math.Clamp(camera.zoom * factor, MIN_ZOOM, MAX_ZOOM))
+        var after = camera.getWorldPoint(pointer.x, pointer.y)
+        camera.scrollX += before.x - after.x
+        camera.scrollY += before.y - after.y
+        clampCamera(camera)
+      })
+
+      this.input.on('pointerdown', function (pointer) {
+        if (!pointer.leftButtonDown()) return
+        scene.dragging = true
+        scene.input.setDefaultCursor('grabbing')
+      })
+      this.input.on('pointerup', function () {
+        scene.dragging = false
+        scene.input.setDefaultCursor('grab')
+      })
+      this.input.on('pointerupoutside', function () {
+        scene.dragging = false
+        scene.input.setDefaultCursor('grab')
+      })
+      this.input.on('pointermove', function (pointer) {
+        if (!scene.dragging || !pointer.isDown) return
+        camera.scrollX -= (pointer.x - pointer.prevPosition.x) / camera.zoom
+        camera.scrollY -= (pointer.y - pointer.prevPosition.y) / camera.zoom
+        clampCamera(camera)
+      })
+
+      this.input.setDefaultCursor('grab')
+      this.scale.on('resize', function () {
+        clampCamera(camera)
+      })
+    }
+
+    OfficeFloorScene.prototype.drawLayout = function () {
+      var i
+      var tile
+      var pos
+
+      for (i = 0; i < this.layout.floors.length; i++) {
+        tile = this.layout.floors[i]
+        pos = toWorld(tile.x, tile.y)
+        this.add.image(pos.x, pos.y, tile.key).setOrigin(0.5, 1).setDepth((tile.x + tile.y) * 10)
+      }
+
+      for (i = 0; i < this.layout.walls.length; i++) {
+        tile = this.layout.walls[i]
+        pos = toWorld(tile.x, tile.y)
+        this.add.image(pos.x, pos.y, tile.key).setOrigin(0.5, 1).setDepth((tile.x + tile.y) * 10 + 5)
+      }
+
+      for (i = 0; i < this.layout.props.length; i++) {
+        tile = this.layout.props[i]
+        pos = toWorld(tile.x, tile.y)
+        this.add.image(pos.x, pos.y, tile.key).setOrigin(0.5, 1).setDepth((tile.x + tile.y) * 10 + 6)
+      }
+    }
+
+    function boot() {
+      if (game) return game
+      if (typeof Phaser === 'undefined') {
+        throw new Error('office-floor: Phaser not found. Load phaser.min.js before office-floor.js.')
+      }
+
+      stage = ensureStage()
+      stage.addEventListener('wheel', function (ev) { ev.preventDefault() }, { passive: false })
+
+      game = new Phaser.Game({
+        type: Phaser.AUTO,
+        parent: stage,
+        pixelArt: true,
+        roundPixels: true,
+        backgroundColor: '#0b1020',
+        scale: {
+          mode: Phaser.Scale.RESIZE,
+          width: stage.clientWidth || window.innerWidth,
+          height: stage.clientHeight || window.innerHeight,
+          autoCenter: Phaser.Scale.CENTER_BOTH
+        },
+        scene: [OfficeFloorScene]
+      })
+
+      if (stage.querySelector('canvas')) {
+        stage.querySelector('canvas').style.imageRendering = 'pixelated'
+      }
+
+      return game
+    }
+
+    function openOffice() {
+      if (!game) boot()
+      stage = ensureStage()
+      stage.style.display = 'block'
+      if (game && game.scale) {
+        game.scale.resize(stage.clientWidth || window.innerWidth, stage.clientHeight || window.innerHeight)
+      }
+      return game
+    }
+
+    function demoOffice() {
+      var gm = openOffice()
+      if (!sceneRef) return gm
+      var cam = sceneRef.cameras.main
+      cam.setZoom(START_ZOOM)
+      cam.centerOn(ORIGIN_X, ORIGIN_Y + TILE)
+      clampCamera(cam)
+      return gm
+    }
+
+    window.officeFloor = { open: openOffice, demo: demoOffice }
+    boot()
+  })()
+} else {
 /**
  * office-floor — v2 "living floor" office for the :9119 dashboard.
  *
@@ -255,3 +535,4 @@
 
   ensureNav(); renderBubbles(); PROFILES.forEach(ensure)
 })()
+}
