@@ -183,17 +183,33 @@ if (true) {
       return { floors: floors, walls: walls, props: props }
     }
 
-    function OfficeFloorScene() {
-      Phaser.Scene.call(this, { key: 'OfficeFloorScene' })
-      this.layout = buildLayout()
-      this.dragging = false
-      this.worldRect = null
+    function hasFiniteRect(rect) {
+      return !!(
+        rect &&
+        Number.isFinite(rect.x) &&
+        Number.isFinite(rect.y) &&
+        Number.isFinite(rect.width) &&
+        Number.isFinite(rect.height) &&
+        rect.width > 0 &&
+        rect.height > 0
+      )
     }
-    OfficeFloorScene.prototype = Object.create(Phaser.Scene.prototype)
-    OfficeFloorScene.prototype.constructor = OfficeFloorScene
+
+    class OfficeFloorScene extends Phaser.Scene {
+      constructor() {
+        super({ key: 'OfficeFloorScene' })
+        this.layout = buildLayout()
+        this.dragging = false
+        this.worldRect = null
+        this.activeFrameRect = null
+      }
+    }
 
     OfficeFloorScene.prototype.preload = function () {
       var key
+      window.__loadFails = window.__loadFails || []
+      var s = this
+      s.load.on('fileerror', function (file) { window.__loadFails.push((file && file.key) + ' ERR:' + ((file && file.error) || '') + ' ' + (file && file.url)) })
       this.load.image('office-backdrop', ASSET_BASE + 'office-scene.png')
       this.load.spritesheet('agent-sheet', ASSET_BASE + 'agent-sprite-sheet.png', {
         frameWidth: 96,
@@ -207,12 +223,14 @@ if (true) {
     }
 
     OfficeFloorScene.prototype.create = function () {
+      window.__officeCreated = true
       var scene = this
       var camera = this.cameras.main
       sceneRef = this
 
       camera.setBackgroundColor('#0b1020')
       this.worldRect = null
+      this.ensureLayout()
       var backdrop = this.add.image(ORIGIN_X, ORIGIN_Y + TILE, 'office-backdrop')
         .setOrigin(0.5, 0.5)
         .setAlpha(0.92)
@@ -259,7 +277,7 @@ if (true) {
     }
 
     OfficeFloorScene.prototype.expandWorldRect = function (bounds) {
-      if (!bounds) return
+      if (!hasFiniteRect(bounds)) return
       if (!this.worldRect) {
         this.worldRect = new Phaser.Geom.Rectangle(bounds.x, bounds.y, bounds.width, bounds.height)
         return
@@ -271,9 +289,57 @@ if (true) {
       this.worldRect.setTo(minX, minY, maxX - minX, maxY - minY)
     }
 
+    OfficeFloorScene.prototype.ensureLayout = function () {
+      var layout = this.layout
+      var floors = layout && Array.isArray(layout.floors) ? layout.floors : []
+      var walls = layout && Array.isArray(layout.walls) ? layout.walls : []
+      var props = layout && Array.isArray(layout.props) ? layout.props : []
+      var hasAny = floors.length > 0 || walls.length > 0 || props.length > 0
+      if (hasAny) return
+      this.layout = buildLayout()
+      if (typeof console !== 'undefined' && console.warn) {
+        console.warn('office-floor: layout was empty; rebuilt default 8x5 layout.')
+      }
+    }
+
+    OfficeFloorScene.prototype.computeDisplayWorldRect = function () {
+      var list = (this.children && this.children.list) || []
+      var minX = Infinity
+      var minY = Infinity
+      var maxX = -Infinity
+      var maxY = -Infinity
+      var found = false
+      var i
+      for (i = 0; i < list.length; i++) {
+        var child = list[i]
+        if (!child || typeof child.getBounds !== 'function' || !child.visible) continue
+        var bounds = child.getBounds()
+        if (!hasFiniteRect(bounds)) continue
+        minX = Math.min(minX, bounds.x)
+        minY = Math.min(minY, bounds.y)
+        maxX = Math.max(maxX, bounds.x + bounds.width)
+        maxY = Math.max(maxY, bounds.y + bounds.height)
+        found = true
+      }
+      if (!found) return null
+      return new Phaser.Geom.Rectangle(minX, minY, maxX - minX, maxY - minY)
+    }
+
     OfficeFloorScene.prototype.frameCamera = function (resetZoom) {
       var camera = this.cameras.main
-      var rect = this.worldRect || new Phaser.Geom.Rectangle(ORIGIN_X - TILE, ORIGIN_Y - TILE, TILE * 2, TILE * 2)
+      var rect = null
+      var displayRect = this.computeDisplayWorldRect()
+      if (hasFiniteRect(displayRect)) rect = displayRect
+      else if (hasFiniteRect(this.worldRect)) rect = this.worldRect
+
+      if (!hasFiniteRect(rect)) {
+        rect = new Phaser.Geom.Rectangle(ORIGIN_X - TILE, ORIGIN_Y - TILE, TILE * 2, TILE * 2)
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('office-floor: no drawable bounds found; falling back to origin framing.')
+        }
+      }
+      this.activeFrameRect = new Phaser.Geom.Rectangle(rect.x, rect.y, rect.width, rect.height)
+
       var targetW = rect.width + FRAME_PADDING * 2
       var targetH = rect.height + FRAME_PADDING * 2
       var fitZoom = Math.min(camera.width / targetW, camera.height / targetH)
@@ -284,7 +350,10 @@ if (true) {
       var boundsH = rect.height + BOUNDS_PADDING * 2
 
       camera.setBounds(boundsX, boundsY, boundsW, boundsH)
-      if (resetZoom) camera.setZoom(startZoom)
+      if (resetZoom) {
+        if (hasFiniteRect(displayRect) || hasFiniteRect(this.worldRect)) camera.setZoom(startZoom)
+        else camera.setZoom(1)
+      }
       camera.centerOn(rect.centerX, rect.centerY)
       clampCamera(camera)
     }
@@ -325,19 +394,33 @@ if (true) {
       stage = ensureStage()
       stage.addEventListener('wheel', function (ev) { ev.preventDefault() }, { passive: false })
 
+      // DIRECT probe: can OfficeFloorScene be instantiated at all?
+      try {
+        var _c = new OfficeFloorScene()
+        window.__ctor = 'ok layout=' + (_c && _c.layout && _c.layout.floors ? String(_c.layout.floors.length) : 'N/A') +
+          ' instPhaser=' + (_c instanceof Phaser.Scene)
+      } catch (e) { window.__ctor = 'CTORERR:' + (e && e.message) }
       game = new Phaser.Game({
-        type: Phaser.AUTO,
+        type: Phaser.CANVAS,
         parent: stageCanvasHost,
+        backgroundColor: '#0b1020',
+        // Simple fixed-size config matching the proven-working boot shape; the
+        // RESIZE+autoCenter scale config was racing Phaser's boot (no scene
+        // ever registered), and zoom/pan live in the camera, not the scale.
         pixelArt: true,
         roundPixels: true,
-        backgroundColor: '#0b1020',
-        scale: {
-          mode: Phaser.Scale.RESIZE,
-          width: (stageCanvasHost && stageCanvasHost.clientWidth) || window.innerWidth,
-          height: (stageCanvasHost && stageCanvasHost.clientHeight) || window.innerHeight,
-          autoCenter: Phaser.Scale.CENTER_BOTH
-        },
+        width: (stageCanvasHost && stageCanvasHost.clientWidth) || 960,
+        height: (stageCanvasHost && stageCanvasHost.clientHeight) || 600,
         scene: [OfficeFloorScene]
+      })
+      window.__officeGame = game
+      // Start the scene once the game signals READY (boot-time start raced the
+      // async config add). Do NOT manually loop.start() — Phaser wires its own
+      // step callback during boot, and a bare start() sets callback=undefined,
+      // so every frame throws `this.callback is not a function` and never paints.
+      game.events.once('ready', function () {
+        try { if (!game.scene.isActive('OfficeFloorScene')) game.scene.start('OfficeFloorScene') }
+        catch (e) { window.__scStart = 'ERR:' + (e && e.message) }
       })
 
       if (stage.querySelector('canvas')) {
@@ -371,13 +454,54 @@ if (true) {
     function demoOffice() {
       var gm = openOffice()
       if (!sceneRef) return gm
-      var cam = sceneRef.cameras.main
       sceneRef.frameCamera(true)
       return gm
     }
 
-    window.officeFloor = { open: openOffice, demo: demoOffice, close: closeOffice }
-    boot()
+    function debugOffice() {
+      var data = {
+        zoom: null,
+        scrollX: null,
+        scrollY: null,
+        worldRect: null,
+        floorCount: 0,
+        wallCount: 0,
+        propCount: 0,
+        layoutBytes: 0
+      }
+      var scene = sceneRef
+      if (!scene && game && game.scene) {
+        var sceneByKey = game.scene.keys && game.scene.keys.OfficeFloorScene
+        if (sceneByKey) scene = sceneByKey
+        else if (typeof game.scene.getScene === 'function') {
+          try {
+            scene = game.scene.getScene('OfficeFloorScene')
+          } catch (err) {}
+        }
+        if (scene) sceneRef = scene
+      }
+      if (scene) {
+        var camera = scene.cameras && scene.cameras.main
+        var layout = scene.layout
+        data.zoom = camera ? camera.zoom : null
+        data.scrollX = camera ? camera.scrollX : null
+        data.scrollY = camera ? camera.scrollY : null
+        var rect = scene.activeFrameRect || scene.worldRect
+        data.worldRect = rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null
+        data.floorCount = layout && layout.floors ? layout.floors.length : 0
+        data.wallCount = layout && layout.walls ? layout.walls.length : 0
+        data.propCount = layout && layout.props ? layout.props.length : 0
+        data.layoutBytes = layout ? JSON.stringify(layout).length : 0
+      }
+      return JSON.stringify(data)
+    }
+
+    window.officeFloor = { open: openOffice, demo: demoOffice, close: closeOffice, debug: debugOffice }
+    // Defer the engine boot until the DOM is ready: booting at script-eval
+    // (head, before/without a live stage) makes Phaser fabricate the game with
+    // a detached parent, and the scene's async boot never lands (0 scenes).
+    if (document.readyState === 'complete') { boot() }
+    else { window.addEventListener('load', boot) }
   })()
 } else {
 /**
@@ -628,12 +752,12 @@ if (true) {
   var orig=WebSocket.prototype.addEventListener
   WebSocket.prototype.addEventListener=function(type,fn,opts){ if(type==='message'){ var self=this; var w=function(e){ onFrame(e.data); return fn.call(self,e) }; return orig.call(this,type,w,opts) } return orig.apply(this,arguments) }
 
-  window.officeFloor={ open:function(){ toggle() }, demo:function(){
+  window.officeFloor = window.officeFloor || {}; window.officeFloor.domDemo = function(){
     open=true; modal.style.display='flex'; PROFILES.forEach(function(p){ ensure(p) })
     ;['coder','researcher'].forEach(function(p){ var a=ensure(p); a.state='working'; a.title=p==='coder'?'Review the diff':'Inkling 2 Mini research'; goDesk(p); a.xp=210; a.tasks=8; a.tokens=4200 })
     ;['writer','sysop'].forEach(function(p){ goLobby(p); ensure(p).state='idle'; goLobby(p) })
     render()
-  } }
+  }
 
   ensureNav(); renderBubbles(); PROFILES.forEach(ensure)
 })()
