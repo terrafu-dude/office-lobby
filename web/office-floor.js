@@ -22,9 +22,10 @@ if (true) {
     var MIN_ZOOM = 0.5
     var MAX_ZOOM = 3
     var START_ZOOM = 1.1
-    var WORLD = { x: 0, y: 0, w: 2400, h: 1600 }
     var ORIGIN_X = 1200
     var ORIGIN_Y = 360
+    var FRAME_PADDING = 110
+    var BOUNDS_PADDING = 220
 
     var TILE_KEYS = {
       floor: 'tile_r2_c3_floor.png',
@@ -44,6 +45,9 @@ if (true) {
 
     var game = null
     var stage = null
+    var stageFrame = null
+    var stageCanvasHost = null
+    var stageCloseButton = null
     var sceneRef = null
 
     function isoX(x, y) {
@@ -65,24 +69,80 @@ if (true) {
         root.id = STAGE_ID
         document.body.appendChild(root)
       }
-      root.style.position = root.style.position || 'relative'
-      root.style.width = root.style.width || '100%'
-      root.style.height = root.style.height || '100vh'
-      root.style.minHeight = root.style.minHeight || '520px'
+      root.style.position = 'fixed'
+      root.style.inset = '0'
+      root.style.zIndex = '100200'
+      root.style.display = 'none'
+      root.style.padding = '24px'
+      root.style.boxSizing = 'border-box'
       root.style.overflow = 'hidden'
-      root.style.background = '#0b1020'
+      root.style.background = 'rgba(5, 8, 14, 0.88)'
+      root.style.pointerEvents = 'auto'
+
+      var frame = document.getElementById(STAGE_ID + '-frame')
+      if (!frame) {
+        frame = document.createElement('div')
+        frame.id = STAGE_ID + '-frame'
+        root.appendChild(frame)
+      }
+      frame.style.position = 'absolute'
+      frame.style.inset = '24px'
+      frame.style.overflow = 'hidden'
+      frame.style.background = '#0b1020'
+      frame.style.border = '1px solid rgba(255, 255, 255, 0.18)'
+      frame.style.borderRadius = '14px'
+      frame.style.boxShadow = '0 20px 54px rgba(0, 0, 0, 0.5)'
+
+      var host = document.getElementById(STAGE_ID + '-canvas')
+      if (!host) {
+        host = document.createElement('div')
+        host.id = STAGE_ID + '-canvas'
+        frame.appendChild(host)
+      }
+      host.style.position = 'absolute'
+      host.style.inset = '0'
+      host.style.background = '#0b1020'
+
+      var close = document.getElementById(STAGE_ID + '-close')
+      if (!close) {
+        close = document.createElement('button')
+        close.id = STAGE_ID + '-close'
+        close.type = 'button'
+        close.textContent = 'X'
+        root.appendChild(close)
+      }
+      close.style.position = 'absolute'
+      close.style.top = '34px'
+      close.style.right = '34px'
+      close.style.width = '34px'
+      close.style.height = '34px'
+      close.style.borderRadius = '999px'
+      close.style.border = '1px solid rgba(255, 255, 255, 0.28)'
+      close.style.background = 'rgba(0, 0, 0, 0.45)'
+      close.style.color = '#fff'
+      close.style.fontSize = '14px'
+      close.style.fontWeight = '700'
+      close.style.cursor = 'pointer'
+      close.style.zIndex = '2'
+      close.onclick = closeOffice
+
+      stageFrame = frame
+      stageCanvasHost = host
+      stageCloseButton = close
       return root
     }
 
     function clampCamera(camera) {
-      var maxX = camera._bounds.width - camera.displayWidth
-      var maxY = camera._bounds.height - camera.displayHeight
+      var bounds = camera && camera._bounds
+      if (!bounds) return
+      var maxX = bounds.width - camera.displayWidth
+      var maxY = bounds.height - camera.displayHeight
 
-      if (maxX < 0) camera.scrollX = (camera._bounds.width - camera.displayWidth) / 2
-      else camera.scrollX = Phaser.Math.Clamp(camera.scrollX, camera._bounds.x, camera._bounds.x + maxX)
+      if (maxX < 0) camera.scrollX = bounds.x + (bounds.width - camera.displayWidth) / 2
+      else camera.scrollX = Phaser.Math.Clamp(camera.scrollX, bounds.x, bounds.x + maxX)
 
-      if (maxY < 0) camera.scrollY = (camera._bounds.height - camera.displayHeight) / 2
-      else camera.scrollY = Phaser.Math.Clamp(camera.scrollY, camera._bounds.y, camera._bounds.y + maxY)
+      if (maxY < 0) camera.scrollY = bounds.y + (bounds.height - camera.displayHeight) / 2
+      else camera.scrollY = Phaser.Math.Clamp(camera.scrollY, bounds.y, bounds.y + maxY)
     }
 
     function buildLayout() {
@@ -127,6 +187,7 @@ if (true) {
       Phaser.Scene.call(this, { key: 'OfficeFloorScene' })
       this.layout = buildLayout()
       this.dragging = false
+      this.worldRect = null
     }
     OfficeFloorScene.prototype = Object.create(Phaser.Scene.prototype)
     OfficeFloorScene.prototype.constructor = OfficeFloorScene
@@ -151,17 +212,15 @@ if (true) {
       sceneRef = this
 
       camera.setBackgroundColor('#0b1020')
-      camera.setBounds(WORLD.x, WORLD.y, WORLD.w, WORLD.h)
-
-      this.add.image(ORIGIN_X, ORIGIN_Y + TILE, 'office-backdrop')
+      this.worldRect = null
+      var backdrop = this.add.image(ORIGIN_X, ORIGIN_Y + TILE, 'office-backdrop')
         .setOrigin(0.5, 0.5)
         .setAlpha(0.92)
         .setDepth(-1000)
+      this.expandWorldRect(backdrop.getBounds())
 
       this.drawLayout()
-      camera.setZoom(START_ZOOM)
-      camera.centerOn(ORIGIN_X, ORIGIN_Y + TILE)
-      clampCamera(camera)
+      this.frameCamera(true)
 
       this.input.on('wheel', function (pointer, gameObjects, deltaX, deltaY) {
         var before = camera.getWorldPoint(pointer.x, pointer.y)
@@ -195,8 +254,39 @@ if (true) {
 
       this.input.setDefaultCursor('grab')
       this.scale.on('resize', function () {
-        clampCamera(camera)
+        scene.frameCamera(false)
       })
+    }
+
+    OfficeFloorScene.prototype.expandWorldRect = function (bounds) {
+      if (!bounds) return
+      if (!this.worldRect) {
+        this.worldRect = new Phaser.Geom.Rectangle(bounds.x, bounds.y, bounds.width, bounds.height)
+        return
+      }
+      var minX = Math.min(this.worldRect.x, bounds.x)
+      var minY = Math.min(this.worldRect.y, bounds.y)
+      var maxX = Math.max(this.worldRect.right, bounds.x + bounds.width)
+      var maxY = Math.max(this.worldRect.bottom, bounds.y + bounds.height)
+      this.worldRect.setTo(minX, minY, maxX - minX, maxY - minY)
+    }
+
+    OfficeFloorScene.prototype.frameCamera = function (resetZoom) {
+      var camera = this.cameras.main
+      var rect = this.worldRect || new Phaser.Geom.Rectangle(ORIGIN_X - TILE, ORIGIN_Y - TILE, TILE * 2, TILE * 2)
+      var targetW = rect.width + FRAME_PADDING * 2
+      var targetH = rect.height + FRAME_PADDING * 2
+      var fitZoom = Math.min(camera.width / targetW, camera.height / targetH)
+      var startZoom = Phaser.Math.Clamp(fitZoom || START_ZOOM, MIN_ZOOM, MAX_ZOOM)
+      var boundsX = rect.x - BOUNDS_PADDING
+      var boundsY = rect.y - BOUNDS_PADDING
+      var boundsW = rect.width + BOUNDS_PADDING * 2
+      var boundsH = rect.height + BOUNDS_PADDING * 2
+
+      camera.setBounds(boundsX, boundsY, boundsW, boundsH)
+      if (resetZoom) camera.setZoom(startZoom)
+      camera.centerOn(rect.centerX, rect.centerY)
+      clampCamera(camera)
     }
 
     OfficeFloorScene.prototype.drawLayout = function () {
@@ -207,19 +297,22 @@ if (true) {
       for (i = 0; i < this.layout.floors.length; i++) {
         tile = this.layout.floors[i]
         pos = toWorld(tile.x, tile.y)
-        this.add.image(pos.x, pos.y, tile.key).setOrigin(0.5, 1).setDepth((tile.x + tile.y) * 10)
+        var floorSprite = this.add.image(pos.x, pos.y, tile.key).setOrigin(0.5, 1).setDepth((tile.x + tile.y) * 10)
+        this.expandWorldRect(floorSprite.getBounds())
       }
 
       for (i = 0; i < this.layout.walls.length; i++) {
         tile = this.layout.walls[i]
         pos = toWorld(tile.x, tile.y)
-        this.add.image(pos.x, pos.y, tile.key).setOrigin(0.5, 1).setDepth((tile.x + tile.y) * 10 + 5)
+        var wallSprite = this.add.image(pos.x, pos.y, tile.key).setOrigin(0.5, 1).setDepth((tile.x + tile.y) * 10 + 5)
+        this.expandWorldRect(wallSprite.getBounds())
       }
 
       for (i = 0; i < this.layout.props.length; i++) {
         tile = this.layout.props[i]
         pos = toWorld(tile.x, tile.y)
-        this.add.image(pos.x, pos.y, tile.key).setOrigin(0.5, 1).setDepth((tile.x + tile.y) * 10 + 6)
+        var propSprite = this.add.image(pos.x, pos.y, tile.key).setOrigin(0.5, 1).setDepth((tile.x + tile.y) * 10 + 6)
+        this.expandWorldRect(propSprite.getBounds())
       }
     }
 
@@ -234,14 +327,14 @@ if (true) {
 
       game = new Phaser.Game({
         type: Phaser.AUTO,
-        parent: stage,
+        parent: stageCanvasHost,
         pixelArt: true,
         roundPixels: true,
         backgroundColor: '#0b1020',
         scale: {
           mode: Phaser.Scale.RESIZE,
-          width: stage.clientWidth || window.innerWidth,
-          height: stage.clientHeight || window.innerHeight,
+          width: (stageCanvasHost && stageCanvasHost.clientWidth) || window.innerWidth,
+          height: (stageCanvasHost && stageCanvasHost.clientHeight) || window.innerHeight,
           autoCenter: Phaser.Scale.CENTER_BOTH
         },
         scene: [OfficeFloorScene]
@@ -259,22 +352,31 @@ if (true) {
       stage = ensureStage()
       stage.style.display = 'block'
       if (game && game.scale) {
-        game.scale.resize(stage.clientWidth || window.innerWidth, stage.clientHeight || window.innerHeight)
+        game.scale.resize(
+          (stageCanvasHost && stageCanvasHost.clientWidth) || window.innerWidth,
+          (stageCanvasHost && stageCanvasHost.clientHeight) || window.innerHeight
+        )
+      }
+      if (sceneRef && sceneRef.frameCamera) {
+        sceneRef.frameCamera(true)
       }
       return game
+    }
+
+    function closeOffice() {
+      stage = ensureStage()
+      stage.style.display = 'none'
     }
 
     function demoOffice() {
       var gm = openOffice()
       if (!sceneRef) return gm
       var cam = sceneRef.cameras.main
-      cam.setZoom(START_ZOOM)
-      cam.centerOn(ORIGIN_X, ORIGIN_Y + TILE)
-      clampCamera(cam)
+      sceneRef.frameCamera(true)
       return gm
     }
 
-    window.officeFloor = { open: openOffice, demo: demoOffice }
+    window.officeFloor = { open: openOffice, demo: demoOffice, close: closeOffice }
     boot()
   })()
 } else {

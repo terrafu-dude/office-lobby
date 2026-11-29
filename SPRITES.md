@@ -12,6 +12,8 @@ generated sheet in this style or it won't compose.
 | Seated at desk (top-down) | `assets/gen/agent-seated-topdown.png` | 1×5 | typing anim (f1-3), seated pause (f4), glance away (f5) — used when agent is working at its desk |
 | Walk cycle | `assets/gen/agent-walk-cycle.png` | 1×4 | 4-frame stride walk (own, no chair) — pathing desk ⇄ lobby |
 | Sit on furniture (flat) | `assets/gen/agent-sit-furniture-flat.png` | 2×2 | sofa sitting, sofa arm, on rug by bookshelf, at coffee table — lobby/idle poses |
+| Speaking (idle chat) | `assets/gen/agent-speaking.png` | 1×3 | mouth-open + speech marks → alternate arm → neutral — used when idle agents "talk" in the lobby |
+| Idle bob | `assets/gen/agent-idle-bob.png` | 1×2 | neutral ↔ bob-up (smaller shadow) — subtle breathing idle |
 | Angles (front/back/sides) | `assets/gen/agent-sprite-sheet.png` | 2×4 | front (south), back (north), right profile (east), left profile (west) / seated-work, seated-idle, typing, walking |
 | Tile-style (early) | `assets/gen/agent-tile-style.png` | 2×4 | facing (collapsed) + seated work/idle + walking — superseded by the sheets above but kept |
 
