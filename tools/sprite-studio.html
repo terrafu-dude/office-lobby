@@ -47,6 +47,10 @@
     <select id="sheetsel"></select>
   </label>
   <input type="file" id="file" accept="image/*" title="add any image as a new sheet">
+  <label>RPGMaker MV
+    <select id="mvsel"></select>
+  </label>
+  <button id="mvimport" title="Import an MV tileset. B-C-D-E sheets auto-slice every real tile into an object draft (empty slots skipped). A2/A4 load as grids to pick the seam-free floor/wall.">Import MV</button>
   <label>Cell<input id="cell" type="number" min="8" max="256" step="8" value="48" style="width:60px"></label>
   <label>Zoom<input id="zoom" type="range" min="0.25" max="6" step="0.25" value="1.5" style="width:100px"></label>
   <button id="export" class="primary">⬇ Export</button>
@@ -102,15 +106,52 @@ function buildPalette(){var p=$('palette');p.innerHTML='';TYPES.forEach(function
 function paintPalette(){Array.prototype.forEach.call($('palette').children,function(b){b.className=b.textContent===curType?'on':''})}
 function sh(){ return sheets.find(function(s){return s.id===active}) }
 
-function regSheet(name,url){
+var MVFILES=[
+  {label:'MV B-C-D-E #1',url:'/office-assets/modern-office/mv/Modern_Office_MV_1_TILESETS_B-C-D-E.png',kind:'bcde'},
+  {label:'MV B-C-D-E #2',url:'/office-assets/modern-office/mv/Modern_Office_MV_2_TILESETS_B-C-D-E.png',kind:'bcde'},
+  {label:'MV B-C-D-E #3',url:'/office-assets/modern-office/mv/Modern_Office_MV_3_TILESETS_B-C-D-E.png',kind:'bcde'},
+  {label:'MV Floors (A2 autotile, 16x12)',url:'/office-assets/modern-office/mv/Modern_Office_MV_Floors_TILESET_A2.png',kind:'a2'},
+  {label:'MV Walls (A4 autotile, 16x15)',url:'/office-assets/modern-office/mv/Modern_Office_MV_Walls_TILESET_A4.png',kind:'a4'}
+]
+function paintMvSel(){ var s=$('mvsel'); s.innerHTML=''; MVFILES.forEach(function(f,i){var o=document.createElement('option');o.value=i;o.textContent=f.label;s.appendChild(o)}) }
+$('mvimport').onclick=function(){ var i=parseInt($('mvsel').value); if(isNaN(i)||!MVFILES[i])return alert('pick an MV file'); var f=MVFILES[i]; __mvActivate=true; regSheet('MV '+f.label.replace(/^MV /,''),f.url,f) }
+
+var __mvActivate=false
+function regSheet(name,url,meta){
   var im=new Image()
   im.onload=function(){
     var id=name.replace(/[^a-z0-9]+/gi,'-')
     var n=1; while(sheets.some(function(s){return s.id===id})){id=name.replace(/[^a-z0-9]+/gi,'-')+'-'+n++}
-    sheets.push({id:id,name:name,url:url,img:im,cols:Math.floor(im.width/cellSize),rows:Math.floor(im.height/cellSize)})
-    if(!active)active=id; paintSheetSel(); if(active===id||sheets.length===1)draw()
+    // cache pixel data once for cheap empty-cell detection
+    var tc=document.createElement('canvas'); tc.width=im.width; tc.height=im.height
+    var tctx=tc.getContext('2d'); tctx.drawImage(im,0,0)
+    sheets.push({id:id,name:name,url:url,img:im,meta:meta||null,
+      cols:Math.floor(im.width/cellSize),rows:Math.floor(im.height/cellSize),
+      data:tctx.getImageData(0,0,im.width,im.height).data})
+    if(meta&&meta.kind==='bcde') autoSliceNonEmpty(id)
+    if(!active||__mvActivate){active=id}
+    __mvActivate=false
+    paintSheetSel(); draw()
   }
   im.onerror=function(){alert('could not load '+url)}; im.crossOrigin='anonymous'; im.src=url
+}
+function cellEmpty(s,r,c){
+  var cs=cellSize,d=s.data; if(!d)return false
+  var W=s.img.width
+  for(var y=r*cs;y<r*cs+cs;y++)for(var x=c*cs;x<c*cs+cs;x++){var o=(y*W+x)*4; if(d[o+3]>16)return false}
+  return true
+}
+function covers(id,r,c){ for(var i=0;i<objects.length;i++){var vv=objects[i].variants;for(var v=0;v<vv.length;v++){var t=vv[v];if(t.sheet===id&&c>=t.col&&c<t.col+t.w&&r>=t.row&&r<t.row+t.h)return true}} return false }
+function autoSliceNonEmpty(id){
+  var s=sheets.find(function(x){return x.id===id}); if(!s)return
+  var added=0
+  for(var r=0;r<s.rows;r++)for(var c=0;c<s.cols;c++){
+    if(cellEmpty(s,r,c))continue
+    if(covers(id,r,c))continue
+    objects.push({id:'mv'+(objects.length+1),type:'tile',name:'r'+r+'c'+c,orient:'',note:'RPG Maker MV '+s.name,variants:[{sheet:id,row:r,col:c,w:1,h:1}]})
+    added++
+  }
+  if(added)persist(); draw()
 }
 function paintSheetSel(){
   var s=$('sheetsel'); s.value=''
@@ -135,7 +176,10 @@ function draw(){
   for(var c=0;c<=s.cols;c++){ctx.beginPath();ctx.moveTo(c*cs+.5,0);ctx.lineTo(c*cs+.5,s.img.height);ctx.strokeStyle='rgba(255,255,255,.35)';ctx.stroke()}
   for(var r=0;r<=s.rows;r++){ctx.beginPath();ctx.moveTo(0,r*cs+.5);ctx.lineTo(s.img.width,r*cs+.5);ctx.stroke()}
   ctx.font=(Math.max(9,Math.floor(cs/6)))+'px monospace'; ctx.fillStyle='rgba(255,200,90,.95)'
-  for(var r2=0;r2<s.rows;r2++)for(var c2=0;c2<s.cols;c2++)ctx.fillText(r2+'#'+c2,c2*cs+2,r2*cs+Math.max(11,Math.floor(cs/6))+3)
+  for(var r2=0;r2<s.rows;r2++)for(var c2=0;c2<s.cols;c2++){
+    if(cellEmpty(s,r2,c2)){ ctx.fillStyle='rgba(0,0,0,.55)'; ctx.fillRect(c2*cs+1,r2*cs+1,cs-2,cs-2); continue }
+    ctx.fillText(r2+'#'+c2,c2*cs+2,r2*cs+Math.max(11,Math.floor(cs/6))+3)
+  }
   objects.forEach(function(o,idx){o.variants.forEach(function(vt){
     if(vt.sheet!==active)return
     var x=vt.col*cs+1,y=vt.row*cs+1,w=vt.w*cs-2,h=vt.h*cs-2,col=COLORS[o.type]||'#777'
@@ -153,6 +197,7 @@ cv.addEventListener('click',function(e){
   var r=cv.getBoundingClientRect();var sx=(e.clientX-r.left)/(r.width/cv.width);var sy=(e.clientY-r.top)/(r.height/cv.height)
   readCell();sel.r=Math.floor(sy/cellSize);sel.c=Math.floor(sx/cellSize)
   if(sel.r<0||sel.r>=s.rows||sel.c<0||sel.c>=s.cols){sel.r=-1;sel.c=-1;$('sel').textContent='no cell selected';draw();return}
+  if(cellEmpty(s,sel.r,sel.c)){ sel.r=-1;sel.c=-1;$('sel').textContent='empty cell (skipped)';draw();return }
   var o=objAt(sel.r,sel.c)
   if(o){curType=o.type;$('name').value=o.name||'';$('orient').value=o.orient||'';$('note').value=o.note||'';var v=o.variants.find(function(x){return x.sheet===active});if(v){$('w').value=v.w;$('h').value=v.h}}
   $('sel').textContent='r'+sel.r+' c'+sel.c;paintPalette();draw()
@@ -215,7 +260,7 @@ function exportIt(){
 }
 $('export').onclick=exportIt
 
-buildPalette();paintSheetSel();BASES.forEach(function(b){regSheet(b.name,b.url)});restore()
+buildPalette();paintSheetSel();paintMvSel();BASES.forEach(function(b){regSheet(b.name,b.url)});restore()
 })()
 </script>
 </body>
