@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sprite Studio — office-lobby tile annotator</title>
+<style>
+  :root{--bg:#080b12;--panel:#0e1320;--line:#232a3a;--text:#dbe4f0;--muted:#8a93a6;--accent:#5ea8ff;--ok:#22c55e}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 ui-sans-serif,system-ui,sans-serif}
+  header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+  header h1{font-size:15px;margin:0;letter-spacing:.04em}
+  header .muted{color:var(--muted);font-size:12px}
+  button,select,input{background:#131a29;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 9px;font-size:12.5px}
+  button{cursor:pointer}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#03121f;font-weight:700}
+  .layout{display:flex;height:calc(100vh - 51px);min-height:0}
+  .stagewrap{flex:1;min-width:0;position:relative;overflow:auto;background:#05070d;display:flex;align-items:flex-start;justify-content:flex-start;padding:0}
+  canvas#sheet{image-rendering:pixelated;cursor:crosshair}
+  .panel{width:330px;flex:0 0 330px;display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--panel);min-height:0}
+  .phead{padding:8px 10px;border-bottom:1px solid var(--line);font-weight:700;font-size:12px;display:flex;justify-content:space-between;align-items:center}
+  .pbody{overflow:auto;padding:10px;flex:1}
+  .row{margin-bottom:8px}
+  .row label{display:block;font-size:11px;color:var(--muted);margin-bottom:3px}
+  .sel{font-size:12px;color:var(--accent);font-weight:700}
+  .palette{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px}
+  .palette button{padding:3px 7px;font-size:11px;border-radius:5px}
+  .palette button.on{border-color:#fff;box-shadow:inset 0 0 0 1px #fff}
+  .list{display:flex;flex-direction:column;gap:4px;font-size:12px}
+  .item{display:flex;align-items:center;gap:6px;padding:3px 5px;border:1px solid var(--line);border-radius:5px;cursor:pointer}
+  .item:hover{border-color:var(--accent)}
+  .item .sw{width:16px;height:16px;border-radius:3px;flex:0 0 auto}
+  .item .tag{color:#c9d6ea;font-weight:700}
+  .item .rm{margin-left:auto;color:#f87171;cursor:pointer}
+  .legend{display:grid;grid-template-columns:auto 1fr;gap:2px 6px;font-size:11px;color:var(--muted);margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
+  .legend b{color:var(--text)}
+  .hint{font-size:11px;color:var(--muted)}
+  .badge{font-size:10px;color:var(--muted)}
+  textarea{background:#131a29;color:var(--text);border:1px solid var(--line);border-radius:6px;width:100%;min-height:46px;font-size:12px;resize:vertical}
+</style>
+</head>
+<body>
+<header>
+  <h1>🧰 Sprite Studio</h1><span class="muted">press on a tile → say what it is → export. Your annotations teach the office engine the real sprites.</span>
+  <span style="flex:1"></span>
+  <label>Source sheet
+    <select id="src"></select>
+  </label>
+  <input type="file" id="file" title="Load any image file" accept="image/*">
+  <label>Cell px <input id="cell" type="number" min="8" max="256" step="8" value="48" style="width:64px"></label>
+  <label>Zoom <input id="zoom" type="range" min="0.25" max="6" step="0.25" value="1.5" style="width:110px"></label>
+  <button id="export">⬇ Export manifest + slices</button>
+</header>
+<div class="layout">
+  <div class="stagewrap"><canvas id="sheet"></canvas></div>
+  <div class="panel">
+    <div class="phead"><span>Inspector</span><span id="count" class="badge"></span></div>
+    <div class="pbody">
+      <div class="row"><span class="sel" id="sel">no cell selected</span></div>
+      <div class="row"><label>Type (what is it?)</label>
+        <div class="palette" id="palette"></div></div>
+      <div class="row"><label>Name (e.g. "desk w/ monitor, right")</label><input id="name" placeholder="short label"></div>
+      <div class="row"><label>Orientation / facing</label>
+        <select id="orient"><option value="">any / n/a</option><option>up</option><option>down</option><option>left</option><option>right</option><option>seated-up</option></select></div>
+      <div class="row"><label>Notes — context for the engine</label><textarea id="note" placeholder="e.g. repeatable floor, should tile seamlessly; desk faces the bottom; 2x2 object"></textarea></div>
+      <div class="row"><button id="assign" class="primary">Assign this cell</button>
+        <button id="remove" style="margin-left:6px">✕ Clear cell</button></div>
+      <div class="row"><label>Assigned objects (<span class="hint">click to jump</span>)</label>
+        <div class="list" id="list"></div></div>
+      <div class="phead" style="margin-top:10px"><span>Save / Load</span></div>
+      <div class="row" style="margin-top:6px">
+        <button id="save">Save session</button>
+        <button id="dump">Load manifest.json</button>
+        <input type="file" id="lj" accept=".json,application/json" style="display:none">
+      </div>
+      <div class="legend" id="legend"></div>
+    </div>
+  </div>
+</div>
+<script>
+/* Sprite Studio — annotate a sprite sheet cell-by-cell, export a manifest the
+   office engine consumes. Vanilla, no deps, localStorage-backed. */
+(function(){
+'use strict'
+var SOURCES = [
+  {name:'Modern Office (full 48x48)', url:'/office-assets/modern-office/Modern_Office_48x48_full.png'},
+  {name:'Modern Office (Room Builder 48)', url:'/office-assets/modern-office/Room_Builder_Office_48x48.png'},
+  {name:'Modern Office (Shadowless 48)', url:'/office-assets/modern-office/Modern_Office_Shadowless_48x48.png'}
+]
+var TYPES = ['floor','wall','desk','chair','sofa','rug','plant','shelf','cooler','cubicle','door','window','board','object','obstacle','other']
+var COLORS = {floor:'#7c8b9c',wall:'#9a7b4f',desk:'#4f7a9a',chair:'#888ecf',sofa:'#7a4f9a',rug:'#9a5f4f',plant:'#4f9a5f',shelf:'#a0663d',cooler:'#4f9abf',cubicle:'#5a8a8a',door:'#8a7b3f',window:'#5f9acf',board:'#9a4f6f',object:'#7a7a7a',obstacle:'#b04f3f',other:'#555'}
+var cv=document.getElementById('sheet'), ctx=cv.getContext('2d')
+var img=null, cellSize=48, sel={r:-1,c:-1}, tiles=[], curType='desk', key=''
+var $=function(id){return document.getElementById(id)}
+
+function buildPalette(){ var p=$('palette'); p.innerHTML=''; TYPES.forEach(function(t){ var b=document.createElement('button'); b.textContent=t; b.style.borderColor=COLORS[t]; b.title=t; b.onclick=function(){ curType=t; paintPalette() }; p.appendChild(b) }) }
+function paintPalette(){ Array.prototype.forEach.call($('palette').children,function(b){ b.className=(b.textContent===curType)?'on':'' }) }
+
+function loadSelect(){ var s=$('src'); s.innerHTML=''; SOURCES.forEach(function(x,i){ var o=document.createElement('option'); o.value=i; o.textContent=x.name; s.appendChild(o) }); key=''; s.onchange=function(){ doLoad(); } }
+
+function doLoad(){
+  var i=parseInt($('src').value); var src=SOURCES[i]; if(!src)return
+  key=src.url; loadImage(src.url)
+}
+function loadImage(url){
+  var im=new Image(); im.onload=function(){ img=im; $('sel').textContent='sheet '+img.width+'x'+img.height; readCell(); draw() }
+  im.onerror=function(){ alert('could not load '+url) }; im.crossOrigin='anonymous'; im.src=url
+}
+$('file').onchange=function(){ var f=this.files[0]; if(!f)return; var u=URL.createObjectURL(f); key='file:'+f.name; loadImage(u) }
+
+function readCell(){ cellSize=parseInt($('cell').value)||48; }
+function cols(){ return img?Math.floor(img.width/cellSize):0 }
+function rows(){ return img?Math.floor(img.height/cellSize):0 }
+function inBounds(r,c){ return c>=0&&c<cols()&&r>=0&&r<rows() }
+function tileAt(r,c){ for(var i=0;i<tiles.length;i++) if(tiles[i].row===r&&tiles[i].col===c) return i; return -1 }
+
+function draw(){
+  if(!img){ return }
+  readCell()
+  cv.width=img.width; cv.height=img.height
+  ctx.imageSmoothingEnabled=false
+  ctx.drawImage(img,0,0)
+  var cs=cellSize, CC=cols(), RR=rows()
+  // grid
+  ctx.lineWidth=1; ctx.strokeStyle='rgba(255,255,255,.35)'
+  for(var c=0;c<=CC;c++){ ctx.beginPath(); ctx.moveTo(c*cs+.5,0); ctx.lineTo(c*cs+.5,img.height); ctx.stroke() }
+  for(var r=0;r<=RR;r++){ ctx.beginPath(); ctx.moveTo(0,r*cs+.5); ctx.lineTo(img.width,r*cs+.5); ctx.stroke() }
+  // cell labels (small)
+  ctx.font=Math.max(9,Math.floor(cs/6))+'px monospace'; ctx.fillStyle='rgba(255,200,90,.95)'
+  for(var r2=0;r2<RR;r2++) for(var c2=0;c2<CC;c2++){ ctx.fillText(r2+','+c2,(c2*cs)+2,(r2*cs)+cs2-3) }
+  // assigned overlays
+  tiles.forEach(function(t,idx){
+    var x=t.col*cs+1,y=t.row*cs+1; var col=COLORS[t.kind]||'#777'
+    ctx.fillStyle=col+'55'; ctx.fillRect(x,y,cs-2,cs-2)
+    ctx.strokeStyle=col; ctx.lineWidth=2; ctx.strokeRect(x,y,cs-2,cs-2)
+    ctx.fillStyle='#fff'; ctx.font='bold '+(Math.max(8,Math.floor(cs/4)))+'px monospace'
+    ctx.fillText(String(idx+1),x+3,y+ (Math.max(10,Math.floor(cs/4))+2))
+  })
+  // selection
+  if(sel.r>=0&&sel.c>=0){ var sx=sel.c*cs+1,sy=sel.r*cs+1; ctx.fillStyle='rgba(94,168,255,.25)'; ctx.fillRect(sx,sy,cs-2,cs-2); ctx.strokeStyle='#5ea8ff'; ctx.lineWidth=3; ctx.strokeRect(sx,sy,cs-2,cs-2) }
+  // keep the on-screen size in step with the zoom slider
+  var z=parseFloat($('zoom').value)||1
+  cv.style.width=(img.width*z)+'px'; cv.style.height=(img.height*z)+'px'
+  paintLegend(); paintList()
+}
+function cs2(){ return Math.max(8,Math.floor(cellSize/4)) }
+
+// pointer → cell
+cv.addEventListener('mousemove',function(e){ })
+cv.addEventListener('mousemove-debounce',()=>{})
+cv.addEventListener('click',function(e){
+  if(!img)return
+  var rect=cv.getBoundingClientRect()
+  var sx=(e.clientX-rect.left)/(rect.width/cv.width)
+  var sy=(e.clientY-rect.top)/(rect.height/cv.height)
+  readCell(); sel.r=Math.floor(sy/cellSize); sel.c=Math.floor(sx/cellSize)
+  if(!inBounds(sel.r,sel.c)){ sel.r=-1; sel.c=-1; $('sel').textContent='no cell selected'; draw(); return }
+  $('sel').textContent='cell r'+sel.r+' c'+sel.c
+  var t=tileAt(sel.r,sel.c)
+  if(t>=0){ var o=tiles[t]; curType=o.kind; $('name').value=o.name||''; $('note').value=o.note||''; $('orient').value=o.orient||'' }
+  paintPalette(); draw()
+})
+
+$('assign').onclick=function(){
+  if(sel.r<0){ return }
+  var t=tileAt(sel.r,sel.c)
+  var o={id:'t'+(tiles.length+1),kind:curType,name:$('name').value.trim(),row:sel.r,col:sel.c,orient:$('orient').value,note:$('note').value.trim()}
+  if(t>=0){ o={...o,id:tiles[t].id}; tiles[t]=o } else { tiles.push(o) }
+  persist(); draw()
+}
+$('remove').onclick=function(){ if(sel.r<0)return; var t=tileAt(sel.r,sel.c); if(t>=0)tiles.splice(t,1); persist(); draw(); $('sel').textContent='cell r'+sel.r+' c'+sel.c }
+$('name').onkeydown=function(e){ if(e.key==='Enter')$('assign').click() }
+$('cell').onchange=function(){ draw() }
+$('zoom').oninput=function(){ var z=parseFloat($('zoom').value); cv.style.width=(img?img.width*z:0)+'px'; cv.style.height=(img?img.height*z:0)+'px' }
+
+function paintList(){
+  $('count').textContent=tiles.length+' objects'
+  var l=$('list'); l.innerHTML=''
+  tiles.forEach(function(o,idx){
+    var it=document.createElement('div'); it.className='item'
+    var sw=document.createElement('span'); sw.className='sw'; sw.style.background=COLORS[o.kind]||'#777'
+    var tag=document.createElement('span'); tag.className='tag'; tag.textContent=(idx+1)+' · '+o.kind+(o.name?' · '+o.name:'')
+    var rm=document.createElement('span'); rm.className='rm'; rm.textContent='✕'
+    it.appendChild(sw); it.appendChild(tag); it.appendChild(rm)
+    it.onclick=function(){ sel={r:o.row,c:o.col}; $('sel').textContent='cell r'+o.row+' c'+o.col; draw() }
+    rm.onclick=function(ev){ ev.stopPropagation(); var t=tileAt(o.row,o.col); if(t>=0)tiles.splice(t,1); persist(); draw() }
+    l.appendChild(it)
+  })
+}
+function paintLegend(){ var lg=$('legend'); lg.innerHTML=''; TYPES.forEach(function(t){ lg.appendChild(document.createElement('b')).textContent=t; lg.appendChild(document.createTextNode(COLORS[t]||'?')) }) }
+
+function persist(){ try{ localStorage.setItem('sprite-studio:'+key,JSON.stringify({cell:cellSize,tiles:tiles})) }catch(e){} }
+function restore(){ try{ var s=localStorage.getItem('sprite-studio:'+key); if(s){ var d=JSON.parse(s); if(d.cell){ $('cell').value=d.cell; readCell() } if(d.tiles){ tiles=d.tiles } } }catch(e){} }
+$('save').onclick=function(){ persist(); alert('session saved') }
+$('dump').onclick=function(){ $('lj').click() }
+$('lj').onchange=function(){ var f=this.files[0]; if(!f)return; var fr=new FileReader(); fr.onload=function(){ try{ var d=JSON.parse(fr.result); if(Array.isArray(d.tiles)){ tiles=d.tiles; if(d.cellSize){ $('cell').value=d.cellSize; readCell() } persist(); draw(); alert('loaded '+d.tiles.length+' objects') } else { alert('manifest needs a "tiles" array') } }catch(e){ alert('bad json: '+e.message) } }; fr.readAsText(f) }
+
+function exportIt(){
+  if(!img)return
+  readCell()
+  var manifest={name:'office-tiles',sheet:key,cellSize:cellSize,cols:cols(),rows:rows(),tiles:tiles}
+  blobDownload('office-tiles-manifest.json',JSON.stringify(manifest,null,2))
+  tiles.forEach(function(o,idx){
+    var cs=cellSize; var c=document.createElement('canvas'); c.width=cs; c.height=cs
+    var c2=c.getContext('2d'); c2.drawImage(img,o.col*cs,o.row*cs,cs,cs,0,0,cs,cs)
+    c.toBlob(function(b){ var nm=(o.name||o.kind).replace(/[^a-z0-9]+/gi,'-'); blobDownload('slice-'+String(idx+1)+'-'+o.kind+'-'+nm+'-r'+o.row+'c'+o.col+'.png',b,'image/png') },'image/png')
+  })
+  alert('Downloaded manifest.json + one PNG slice per object.')
+}
+function blobDownload(name,data,type){ var b=(data instanceof Blob)?data:new Blob([data],{type:type||'application/json'}); var a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=name; a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href) },4000) }
+$('export').onclick=exportIt
+
+buildPalette(); paintPalette(); loadSelect(); doLoad(); restore(); $('zoom').oninput(); draw()
+})()
+</script>
+</body>
+</html>

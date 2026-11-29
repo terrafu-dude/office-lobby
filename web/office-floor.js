@@ -277,6 +277,14 @@
     it.innerHTML = '<span>🏢</span><span>Office</span>'
     it.onclick = function () { openOffice() }
     list.appendChild(it)
+    // a second nav entry for the sprite studio (annotate the sheet -> engine)
+    var st = el('button')
+    st.id = 'sprite-studio-nav-item'
+    st.style.cssText = it.style.cssText
+    st.innerHTML = '<span>🧰</span><span>Sprite Studio</span>'
+    st.onclick = function () { window.open('/sprite-studio.html', '_blank') || (window.location.href = '/sprite-studio.html') }
+    list.appendChild(st)
+    return it
   }
   if (typeof MutationObserver !== 'undefined') {
     new MutationObserver(function () { try { ensureNav() } catch (e) {} })
