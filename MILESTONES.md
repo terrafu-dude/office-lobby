@@ -27,6 +27,26 @@ loaded and every asset available — the shell everything else hangs off.
   - Network shows `/office-lib/phaser.min.js` + the 4 assets loading 200.
 - **Non-goals:** gameplay, interactivity, persistence.
 
+## M0b — Asset & content generation (tile set + sprites)
+**Goal:** a coherent, slice-generated art library so the map can be composed
+from tiles that provably work together — no mismatched art later.
+
+- **Tasks**
+  - **Slice pipeline**: generate a full coherent scene → slice into small tiles
+    → a matching tile set (floor, wall, cubicle, desk, chair, sofa, coffee,
+    cooler, plants, rug, bookshelf, presentation board). Script it (PIL) so
+    regenerating/adding art is repeatable, not manual.
+  - **Multi-angle furniture**: chairs/desks at 4 rotations (up/down/left/right)
+    so they orient to a seated agent.
+  - Agent sprite sheet remade **to match the tile style** with facing
+    directions AND **seated poses** (seated-at-desk working, sitting idle) so
+    agents visibly sit when working.
+  - Verify tiles tile/seam together and share a palette.
+- **Done when**
+  - The tile set is committed as assets + a small `scripts/slice.py`; a test
+    map composed of tiles renders without seams or mismatched colors.
+- **Non-goals:** game logic; this is art only.
+
 ## M1 — Floor & camera (the game view)
 **Goal:** a zoomable, pannable isometric room — the first thing that makes it
 feel like a game, not a dashboard panel.
@@ -66,12 +86,17 @@ bubbles follow its real Hermes activity.
 manage a desk — without fighting the pan/zoom.
 
 - **Tasks**
-  - Disambiguate **tap (click) vs drag** (drag threshold): tap a desk → **assign
-    menu**; tap an agent → **stats panel** (state, task, tasks/tokens, xp, level).
-  - Render the panels as DOM overlays over the canvas (easy forms/styling).
+  - Disambiguate **tap (click) vs drag** (drag threshold): tap a desk's
+    **monitor** → **screen-peek**; tap the desk body → **assign menu**; tap an
+    agent → **stats panel** (state, task, tasks/tokens, xp, level).
+  - **Screen-peek**: a desk's monitor opens that agent's live screen (session
+    title, streaming thinking + reply, recent tool calls, tokens) styled like
+    the Hermes desktop; follows the agent live; marks idle/offline. The
+    **presentation board** tile hosts the leaderboard/stats summary.
+  - Render panels as DOM overlays over the canvas.
 - **Done when**
-  - Tap selects the right agent/desk even after panning/zooming; drag still pans.
-  - Assign menu + stats panel both work.
+  - Tap selects the right agent/monitor/desk after panning/zooming; drag still pans.
+  - Screen-peek, assign menu, and stats panel all work live.
 - **Non-goals:** editing the floor layout.
 
 ## M4 — Design mode (build your office)
