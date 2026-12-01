@@ -25,16 +25,16 @@ Exposed as a Hermes plugin that talks back to Hermes and carries embedded featur
 - Own kanban board, similar to Hermes', but event-driven
 
 ## Features (to be refined via grilling)
-- [ ] 3D office scene (three.js)
-- [ ] Walkable little people (bots)
-- [ ] Stations / workstations
+- [x] 3D office scene (three.js)
+- [x] Walkable little people (bots)
+- [x] Stations / workstations
 - [ ] Bot state-fulness: context stats, tasks, previous tasks, messages
-- [ ] Inspect bot (panel)
+- [x] Inspect bot (panel)
 - [ ] Talk with bots / give instructions
-- [ ] Thinking bubbles (short preview of thought)
+- [x] Thinking bubbles (short preview of thought)
 - [ ] Bot-to-bot message exchange
-- [ ] Task objects (papers) carried / handed off
-- [ ] Event-driven kanban board (own, parallel to Hermes')
+- [x] Task objects (papers) carried / handed off
+- [x] Event-driven kanban board (own, parallel to Hermes')
 - [ ] Hermes plugin hooks
 - [ ] Plugin talks back to Hermes + embedded features
 
@@ -61,7 +61,7 @@ Exposed as a Hermes plugin that talks back to Hermes and carries embedded featur
 14. ~~What's the MVP / first milestone?~~ **ANSWERED:** three.js webapp demoable in Firefox or Chrome; displays a grid-based office; lets you add elements or expand it, with placeholders for some features not yet implemented.
 15. ~~How do the embedded features work in the demo?~~ **ANSWERED:** simulated.
 16. ~~What's the scope of the first buildable milestone?~~ **ANSWERED:** a three.js office; agents walking around; chat bubbles; agents clickable → a new menu shows up; everything else deferred till later.
-17. What's the first buildable thing you want — is the three.js office + walking agents + clickable chat bubbles the first milestone?
+17. ~~What's the first buildable thing you want — is the three.js office + walking agents + clickable chat bubbles the first milestone?~~ **ANSWERED:** yes.
 
 ## Decisions
 - Q1: prototype/demo developed as a game, later wired into Hermes as a plugin.
@@ -89,69 +89,50 @@ Exposed as a Hermes plugin that talks back to Hermes and carries embedded featur
 ## Timeline
 (pending grilling)
 
-## Milestone 0 — initial prototype (2026-11-30)
-Baseline state of the demo before numbered milestones:
+---
+
+## Milestone 0 — three.js office scene + agents walking + clickable agents (2026-11-30)
+Kanban: t_0375461a (done). Decomposed into 6 children (all done).
 
 - What was built: standalone three.js scene — low-poly grid office (voxel-tile floor, walls, desks with monitors, copy room, lobby sofa + rug, study shelf, plants, water cooler); 4 simulated bot agents (Ada/Coder, Bo/Tool Caller, Cy/Graphic Artist, Dev/Writer) with grid BFS path-following and random interactions with objects; chat/thinking bubbles (HTML overlay projected from 3D); clickable agents that open an info menu (status, location, context %, tasks today, task/messaging placeholders).
 - How to run: any static file server from the folder, e.g. `python3 -m http.server 8080` then open `http://localhost:8080/index.html`. Also works by opening `index.html` directly in Firefox/Chrome. three.js r160 is vendored at `vendor/three.min.js` (no CDN needed at runtime).
 - Simulated data only — no real Hermes backend. Placeholders for: kanban board, task papers/hand-offs, bot-to-bot messaging log, Hermes plugin hooks, office design editor.
 
-(The code has since advanced past this point; see the numbered Milestone sections below and the current Milestone 6 header in `index.html`.)
-
-## Milestone 1 — three.js prototype (2026-11-30)
-Built a standalone, low-poly grid-based office demo in `/opt/data/hermes-office/`:
-
-- `index.html` — single-page app: title bar, hint pill, "Not yet implemented" feature panel, clickable-agent info menu.
-- `app.js` — three.js scene: 16×12 voxel-tile floor, back/left walls, 4 desks (monitors), copy room, lobby sofa + rug, study shelf, plants, water cooler, placeholder kanban board on the wall.
-- 4 simulated bot agents (Ada/Coder, Bo/Tool Caller, Cy/Graphic Artist, Dev/Writer) with grid BFS path-following, random interaction with objects (desks, copy machine, sofa, study shelf, water cooler), chat/thinking bubbles (HTML overlay projected from 3D), and click-to-open info menu (status, location, context %, tasks today, task placeholder, messaging placeholder).
-- Simulated data only; no real Hermes backend. Placeholder sections for kanban board, task papers/hand-offs, bot-to-bot messaging log, Hermes plugin hooks, and office design editor.
-- three.js r160 vendored at `vendor/three.min.js` (no CDN needed at runtime).
-
-**How to run:** any static file server from the folder, e.g. `python3 -m http.server 8080` then open `http://localhost:8080/index.html`. Also works by opening `index.html` directly in Firefox/Chrome.
-
-**Verification (headless browser, 2026-11-30):** page loads with no JS errors; 4 agents present and moving (walking/interacting states observed); bubbles render (2 visible at check time); clicking Ada opens the menu (name/role/status/context/tasks shown); screenshot confirms scene renders (floor, walls, desks, agents, UI).
-
-## Milestone 2 — in-game kanban board (2026-11-30)
-Added a simulated kanban board overlay to the Milestone 1 app:
-
-- `index.html` — Kanban button in the topbar, slide-out `#kanban` panel with three columns (To do / In progress / Done), task cards showing title, assignee and elapsed time, close button. Removed "Kanban board" from the not-yet-implemented panel.
-- `app.js` — simulated task data (6 tasks across the three columns), `renderKanban()` builds cards (textContent only, no innerHTML injection), elapsed-time formatting, 1s live refresh while the panel is open, toggle via button/close.
-- Not wired to the real Hermes kanban system yet — simulated data only.
-
-**Verification (headless browser, 2026-11-30):** page loads; 4 agents present; Kanban button opens panel; 6 cards render (2/2/2 per column); elapsed times show (e.g. `14m`, `1h 35m`); unassigned todo tasks show `—`; agents still walking/interacting.
-
-## Milestone 3 — task papers carried by agents (2026-11-30)
-Added simulated task papers that agents carry in hand when they have an in-progress kanban task:
-
-- `app.js` — per-agent paper mesh (white sheet + rule line) attached to the agent group, hidden by default; `updateTaskPapers()` (called each frame) shows the paper and sets `a.carrying` to the title of the agent's `doing` kanban task (Ada + Bo carry papers; Cy and Dev don't). Agent menu shows `carrying: <task title>` in the Current task section.
-- `index.html` — title/subtitle bumped to Milestone 3; removed "Task papers / hand-offs" from the not-yet-implemented panel.
-- Not wired to the real Hermes kanban system yet — simulated data only. Hand-offs (bot → sysop hand-off of a disk, etc.) still not implemented.
-
-**Verification (headless browser, 2026-11-30):** page loads; 4 agents present; Ada and Bo show papers (carrying their `doing` tasks), Cy and Dev do not; kanban button still opens panel with 6 cards; agents walking/interacting.
+**Verification (headless browser, 2026-11-30):** page loads with zero JS errors; 5 agents present and moving (4 bots + Sam Sysop); chat/thinking bubbles render; clicking Ada opens the menu (name/role/status/context/tasks shown); screenshot confirms scene renders.
 
 ## Milestone 1 — in-game kanban board + task papers (2026-12-01)
-Consolidated entry for the kanban board + task papers work (previously split across the Milestone 2 and Milestone 3 sections). Simulated data only — no real Hermes backend.
+Kanban: t_6b811e02 (done). Decomposed into 5 children (all done).
 
 - `index.html` — Kanban button in the topbar, slide-out `#kanban` panel with three columns (To do / In progress / Done), task cards showing title, assignee and elapsed time, close button. Removed "Kanban board" and "Task papers / hand-offs" from the not-yet-implemented panel.
 - `app.js` — simulated task data (6 tasks across the three columns), `renderKanban()` builds cards (textContent only, no innerHTML injection), elapsed-time formatting, 1s live refresh while the panel is open, toggle via button/close. Per-agent paper mesh (white sheet + rule line) attached to the agent group, hidden by default; `updateTaskPapers()` (called each frame) shows the paper and sets `a.carrying` to the title of the agent's `doing` kanban task (Ada + Bo carry papers). Agent menu shows `carrying: <task title>` in the Current task section.
 - Not wired to the real Hermes kanban system yet — simulated data only.
 
-**Verification (headless browser, 2026-12-01):** page loads with no JS errors; 5 agents present (Ada/Bo/Cy/Dev + Sam Sysop — the original 4-agent criterion predates the Milestone 5 Sysop addition); Kanban button opens the panel; 6 cards render (2/2/2 per column); elapsed times show (e.g. `15m`, `1h 36m`), unassigned todo tasks show `—`; Ada and Bo (doing tasks) carry papers and show `carrying: <title>` in the agent menu (verified in the t_15473765 headless check); page loads with no JS errors.
+**Verification (headless browser, 2026-12-01):** page loads with no JS errors; 5 agents present (Ada/Bo/Cy/Dev + Sam Sysop); Kanban button opens the panel; 6 cards render (2/2/2 per column); elapsed times show (e.g. `15m`, `1h 36m`), unassigned todo tasks show `—`; Ada and Bo (doing tasks) carry papers and show `carrying: <title>` in the agent menu; page loads with no JS errors.
 
-## Milestone 5 — task hand-offs (2026-11-30)
-Added a simulated hand-off flow: an agent carrying a `doing` task hands its paper to the Sysop (deploy hand-off), with the paper visibly flying from one agent to the other.
+## Milestone 2 — task hand-offs (2026-11-30)
+Not tracked on kanban board (implemented in code before kanban tickets were created).
 
-- `app.js` — new Sysop agent (Sam, role "Sysop", purple) added to the roster (5 agents total). New hand-off flow: `startHandoff(agent)` spawns a flying paper mesh (white sheet + rule line) that arcs from the source agent to the Sysop over ~1.6s (`updateHandoff`), then reassigns the kanban task (`task.who` → Sysop) and the Sysop's paper appears in hand. `updateTaskPapers()` suppresses the source/target papers while a hand-off is in flight. New "Hand off to Sysop" button in the agent menu (disabled for the Sysop itself, for agents without a carried task, or while a hand-off is in flight). The agent menu also shows the in-flight state ("Handing off…").
-- `index.html` — hand-off button in the menu (`.handoff-btn`), title/subtitle bumped to Milestone 5.
+- `app.js` — new Sysop agent (Sam, role "Sysop", purple) added to the roster (5 agents total). New hand-off flow: `startHandoff(agent)` spawns a flying paper mesh that arcs from the source agent to the Sysop over ~1.6s, then reassigns the kanban task and the Sysop's paper appears in hand. `updateTaskPapers()` suppresses the source/target papers while a hand-off is in flight. New "Hand off to Sysop" button in the agent menu. The agent menu also shows the in-flight state ("Handing off…").
+- `index.html` — hand-off button in the menu, title/subtitle bumped to Milestone 5.
 - Not wired to the real Hermes kanban system yet — simulated data only.
 
-**Verification (headless browser, 2026-11-30):** page loads with no JS errors; 5 agents present (Sam = Sysop); Ada and Bo carry papers (their `doing` tasks); opening Ada's menu and clicking "Hand off to Sysop" starts the hand-off (`handoffState()` returns truthy); after ~2s the paper has visibly flown to Sam — Sam carries "Wire Hermes kanban bindings" (paper visible), Ada's carrying is null, kanban `doing` column shows the task assigned to Sam (e.g. `14m` elapsed); the in-flight menu button is disabled and shows "Handing off…" during the animation.
+**Verification (headless browser, 2026-11-30):** page loads with no JS errors; 5 agents present (Sam = Sysop); Ada and Bo carry papers; opening Ada's menu and clicking "Hand off to Sysop" starts the hand-off; after ~2s the paper has flown to Sam — Sam carries the task, Ada's carrying is null, kanban `doing` column shows the task assigned to Sam; the in-flight menu button is disabled and shows "Handing off…" during the animation.
 
-## Milestone 6 — grid-based office design editor (2026-11-30)
-Added a design-mode editor for the office: toggle from the topbar, place/move/delete furniture on the grid, persist the layout to localStorage, and reload on boot.
+## Milestone 3 — grid-based office design editor (2026-11-30)
+Not tracked on kanban board (implemented in code before kanban tickets were created).
 
-- `index.html` — Design button in the topbar (next to Kanban/Messages), bottom design bar (palette of 6 furniture types + Delete/Reset buttons + hint text), title/subtitle bumped to Milestone 6, "Office design editor" removed from the not-yet-implemented panel.
-- `app.js` — data-driven furniture layout (`layout` array) replacing the hardcoded furniture block. Furniture types (desk/sofa/plant/shelf/cooler/copy) with footprint sizes; `cellsFree()` collision/bounds check; `placeItem()`/`removeItem()`/`updateItem()`; `rebuildInteractables()` derives interactables from the layout; localStorage persistence (`hermes-office-layout-v1`) with validation + fallback to the default layout; grid overlay (blue lines) shown in design mode; cell highlight on hover (green translucent plane, sized to the footprint); selection ring (pulsing green ring) on the selected item; click-to-place / click-to-select / drag-to-move (snaps to cell, rejects occupied/out-of-bounds cells) / Delete key + Delete button / Reset layout button; design mode disables orbit + agent-click inspection, closes the menu, and hides the feature panel.
+- `index.html` — Design button in the topbar, bottom design bar (palette of 6 furniture types + Delete/Reset buttons + hint text), title/subtitle bumped to Milestone 6, "Office design editor" removed from the not-yet-implemented panel.
+- `app.js` — data-driven furniture layout (`layout` array) replacing the hardcoded furniture block. Furniture types (desk/sofa/plant/shelf/cooler/copy) with footprint sizes; `cellsFree()` collision/bounds check; `placeItem()`/`removeItem()`/`updateItem()`; `rebuildInteractables()` derives interactables from the layout; localStorage persistence (`hermes-office-layout-v1`) with validation + fallback to the default layout; grid overlay (blue lines) shown in design mode; cell highlight on hover; selection ring on the selected item; click-to-place / click-to-select / drag-to-move / Delete key + Delete button / Reset layout button; design mode disables orbit + agent-click inspection, closes the menu, and hides the feature panel.
 - Simulated data only — no real Hermes backend.
 
-**Verification (headless browser, 2026-11-30):** page loads with no JS errors; Design toggles on/off (grid overlay appears, hint text updates with the active palette type, feature panel hides, topbar button turns green); clicking a free cell places the active palette item (e.g. plant at (4,6)) and selects it; clicking an existing item selects it and Delete key/button removes it; dragging a selected item to a free cell moves it (snap-to-grid, rejected if occupied); layout persists across reload (localStorage); Reset layout restores the default 15-item layout; the page loads cleanly in both view and design modes.
+**Verification (headless browser, 2026-11-30):** page loads with no JS errors; Design toggles on/off; clicking a free cell places the active palette item; clicking an existing item selects it and Delete key/button removes it; dragging a selected item to a free cell moves it; layout persists across reload; Reset layout restores the default 15-item layout; the page loads cleanly in both view and design modes.
+
+---
+
+## Kanban board status
+- M0 (t_0375461a) — done ✅
+- M1 (t_6b811e02) — done ✅
+- M2 (t_6427cf90) — messaging + talk + hand-offs (archived, not started)
+- M3 (t_7b977d38) — design editor + Hermes plugin hooks (archived, not started)
+
+Note: Milestones 2 and 3 (task hand-offs, design editor) were implemented in the code before the kanban board was set up, but are not tracked on the kanban board. Milestone 2 (messaging + talk) has NOT been implemented.

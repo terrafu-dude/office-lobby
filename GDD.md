@@ -31,7 +31,7 @@ A three.js webapp demoable in Firefox or Chrome that:
 
 Everything else is deferred until later.
 
-**Milestone 0 (initial prototype, 2026-11-30):** the first build was the standalone three.js scene — low-poly grid office, simulated agents walking/interacting, chat bubbles, clickable agents opening an info menu (status, location, context %, tasks today, task/messaging placeholders). Simulated data only: no real Hermes backend; placeholders for kanban board, task papers/hand-offs, bot-to-bot messaging log, Hermes plugin hooks, and the office design editor. Runs via a static file server (`python3 -m http.server 8080`, open `http://localhost:8080/index.html`) or by opening `index.html` directly. The code has since advanced past this point (current header: Milestone 6).
+**Milestone 0 (initial prototype, 2026-11-30):** the first build was the standalone three.js scene — low-poly grid office, simulated agents walking/interacting, chat bubbles, clickable agents opening an info menu (status, location, context %, tasks today, task/messaging placeholders). Simulated data only: no real Hermes backend; placeholders for kanban board, task papers/hand-offs, bot-to-bot messaging log, Hermes plugin hooks, and the office design editor. Runs via a static file server (`python3 -m http.server 8080`, open `http://localhost:8080/index.html`) or by opening `index.html` directly. The code has since advanced past this point (see DEVLOG.md for milestone details).
 
 ## 5. Visual style
 - Low poly, a bit toward pixel art on objects
