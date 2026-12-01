@@ -30,9 +30,9 @@ Exposed as a Hermes plugin that talks back to Hermes and carries embedded featur
 - [x] Stations / workstations
 - [ ] Bot state-fulness: context stats, tasks, previous tasks, messages
 - [x] Inspect bot (panel)
-- [ ] Talk with bots / give instructions
+- [x] Talk with bots / give instructions
 - [x] Thinking bubbles (short preview of thought)
-- [ ] Bot-to-bot message exchange
+- [x] Bot-to-bot message exchange
 - [x] Task objects (papers) carried / handed off
 - [x] Event-driven kanban board (own, parallel to Hermes')
 - [ ] Hermes plugin hooks
@@ -109,6 +109,15 @@ Kanban: t_6b811e02 (done). Decomposed into 5 children (all done).
 
 **Verification (headless browser, 2026-12-01):** page loads with no JS errors; 5 agents present (Ada/Bo/Cy/Dev + Sam Sysop); Kanban button opens the panel; 6 cards render (2/2/2 per column); elapsed times show (e.g. `15m`, `1h 36m`), unassigned todo tasks show `—`; Ada and Bo (doing tasks) carry papers and show `carrying: <title>` in the agent menu; page loads with no JS errors.
 
+## Milestone 2 — messaging log panel + Talk section (2026-12-01)
+Kanban: t_efae3d51 (messaging log) + t_0c34af94 (Talk section), decomposed into t_bc78fd7d (panel cleanup); all done. (Note: the earlier "Milestone 2 — task hand-offs" entry below was implemented before the kanban board existed and is untracked; the kanban-tracked M2 is this messaging + Talk milestone.)
+
+- `index.html` — Messages button in the topbar; slide-out `#messages` panel (mirrors kanban panel pattern) with close button; `#messages-list` container; Talk section in the agent info menu (text input + Send button, Enter also works, note text). Not-yet-implemented panel now lists only "Hermes plugin hooks" — "Bot-to-bot messaging log" and "Talk-with-bots + instructions" were never in the panel (verified in git history), so no removal was needed.
+- `app.js` — `renderMessages()` populates `#messages-list` with 6 simulated bot-to-bot messages (Ada→Bo, Bo→Cy, Cy→Dev, Dev→Ada, Sam→Ada, Ada→Sam), each showing sender→recipient and text; `#messages-btn` toggles the panel open/closed, `#messages-close` closes it; panel re-renders on open. Talk: `sendTalkInstruction()` reads `#talk-input`, sets a visible chat bubble (`On it — <instruction>`, opacity 1) on the selected agent, clears its interact target, walks it to a random free target cell via a real BFS path (`state=walking`), and falls back to `state=thinking` if no path; input clears after send; Enter key works.
+- Not wired to the real Hermes backend yet — simulated data only.
+
+**Verification (headless browser, 2026-12-01, served at http://127.0.0.1:8141/index.html):** page loads with no JS errors; clicking the Messages button opens the panel and renders 6 simulated messages (Ada→Bo, Bo→Cy, Cy→Dev, Dev→Ada, Sam→Ada, Ada→Sam); close button closes it; selecting Ada and sending a Talk instruction ("Go to the copy room") produces a visible bubble ("On it — Go to the copy room", opacity 1) and `state=walking` with a real path (len 5); the not-yet-implemented panel shows only "Hermes plugin hooks"; the page loads cleanly with zero JS errors.
+
 ## Milestone 2 — task hand-offs (2026-11-30)
 Not tracked on kanban board (implemented in code before kanban tickets were created).
 
@@ -132,7 +141,7 @@ Not tracked on kanban board (implemented in code before kanban tickets were crea
 ## Kanban board status
 - M0 (t_0375461a) — done ✅
 - M1 (t_6b811e02) — done ✅
-- M2 (t_6427cf90) — messaging + talk + hand-offs (archived, not started)
+- M2 (t_6427cf90) — messaging + talk (done via t_efae3d51 / t_0c34af94 / t_bc78fd7d; ticket archived)
 - M3 (t_7b977d38) — design editor + Hermes plugin hooks (archived, not started)
 
-Note: Milestones 2 and 3 (task hand-offs, design editor) were implemented in the code before the kanban board was set up, but are not tracked on the kanban board. Milestone 2 (messaging + talk) has NOT been implemented.
+Note: Milestones 2 and 3 (task hand-offs, design editor) were implemented in the code before the kanban board was set up, but are not tracked on the kanban board. Milestone 2 (messaging + talk) is implemented — see the Milestone 2 entry above.

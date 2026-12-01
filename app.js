@@ -958,6 +958,41 @@
     if (selectedAgent) startHandoff(selectedAgent);
   });
 
+  // ---------- Talk / instructions ----------
+  function sendTalkInstruction() {
+    const a = selectedAgent;
+    if (!a) return;
+    const input = el('talk-input');
+    const text = (input.value || '').trim();
+    if (!text) return;
+    const short = text.length > 60 ? text.slice(0, 57) + '…' : text;
+    setBubble(a, 'On it — ' + short, 'chat', 3);
+    a.interactTarget = null;
+    // walk toward a random free target cell
+    let target = null;
+    for (let i = 0; i < 12; i++) {
+      const cx = 1 + Math.floor(Math.random() * (GRID_W - 2));
+      const cz = 1 + Math.floor(Math.random() * (GRID_H - 2));
+      if (!isBlocked(cx, cz) && !(cx === a.cx && cz === a.cz)) { target = { cx, cz }; break; }
+    }
+    let walked = false;
+    if (target) {
+      const path = findPath(a.cx, a.cz, target.cx, target.cz);
+      if (path && path.length >= 2) {
+        a.path = path; a.pathIndex = 1;
+        a.state = 'walking';
+        walked = true;
+      }
+    }
+    if (!walked) { a.state = 'thinking'; a.stateTimer = 1.6; }
+    input.value = '';
+    refreshMenu();
+  }
+  document.getElementById('talk-send').addEventListener('click', sendTalkInstruction);
+  document.getElementById('talk-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') sendTalkInstruction();
+  });
+
   // ---------- Bubble positioning ----------
   const v = new THREE.Vector3();
   function updateBubbles() {
@@ -1108,6 +1143,40 @@
   document.getElementById('kanban-btn').addEventListener('click', () => toggleKanban());
   document.getElementById('kanban-close').addEventListener('click', () => toggleKanban(false));
   setInterval(() => { if (kanbanEl.classList.contains('open')) renderKanban(); }, 1000);
+
+  // ---------- Bot-to-bot messaging log (simulated) ----------
+  const messages = [
+    { from: 'Ada', to: 'Bo', text: 'ping!', at: '09:12:04' },
+    { from: 'Bo', to: 'Cy', text: 'on my way!', at: '09:12:31' },
+    { from: 'Cy', to: 'Dev', text: 'mockups nearly done — take a look?', at: '09:13:05' },
+    { from: 'Dev', to: 'Ada', text: 'DEVLOG entry drafted, almost ready', at: '09:14:18' },
+    { from: 'Sam', to: 'Ada', text: 'hand-off complete — paper received', at: '09:15:02' },
+    { from: 'Ada', to: 'Sam', text: 'thanks, back to the board', at: '09:15:40' },
+  ];
+  const messagesEl = document.getElementById('messages');
+  const messagesList = document.getElementById('messages-list');
+  function renderMessages() {
+    messagesList.replaceChildren();
+    messages.forEach(m => {
+      const div = document.createElement('div');
+      div.className = 'msg';
+      const head = document.createElement('div'); head.className = 'head';
+      const who = document.createElement('span'); who.className = 'who';
+      who.textContent = m.from + ' → ' + m.to;
+      const at = document.createElement('span'); at.textContent = m.at;
+      head.appendChild(who); head.appendChild(at);
+      const body = document.createElement('div'); body.className = 'body'; body.textContent = m.text;
+      div.appendChild(head); div.appendChild(body);
+      messagesList.appendChild(div);
+    });
+  }
+  function toggleMessages(force) {
+    const open = force !== undefined ? force : !messagesEl.classList.contains('open');
+    messagesEl.classList.toggle('open', open);
+    if (open) renderMessages();
+  }
+  document.getElementById('messages-btn').addEventListener('click', () => toggleMessages());
+  document.getElementById('messages-close').addEventListener('click', () => toggleMessages(false));
 
   // Diagnostics/debug hook (harmless in production)
   window.__hermes = { agents, scene, camera, renderer, updateCamera, openMenu, startHandoff, getSysop, handoffState: () => handoffAnim, getLayout: () => layout, designMode: () => designMode, setDesignMode, getSelected: () => selectedItemId, cellScreenPos: (cx, cz) => { const v = new THREE.Vector3(cx - halfW + 0.5, 0, cz - halfH + 0.5); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight }; } };

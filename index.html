@@ -82,6 +82,12 @@
   #design-bar .pal-btn { pointer-events: auto; background:#232633; color:#e8e6df; border:1px solid #3a3f4d; border-radius:6px; padding:6px 10px; font-size:11px; cursor:pointer; letter-spacing:.5px; }
   #design-bar .pal-btn:hover { background:#2e3242; }
   #design-bar .pal-btn.active { border-color:#8fd3ff; color:#8fd3ff; }
+  .talk-row { display:flex; gap:6px; margin-top:8px; }
+  #talk-input { flex:1; min-width:0; background:#1d2029; border:1px solid #3a3f4d; border-radius:6px; color:#e8e6df; padding:7px 9px; font-size:12px; outline:none; }
+  #talk-input:focus { border-color:#8fd3ff; }
+  #talk-send { background:#232633; border:1px solid #3a3f4d; color:#f3ead2; border-radius:6px; padding:7px 12px; cursor:pointer; font-size:12px; letter-spacing:1px; text-transform:uppercase; }
+  #talk-send:hover { background:#2e3242; }
+  .talk-note { font-size:10px; color:#6b7280; margin-top:6px; }
   #design-bar .hint-text { font-size: 11px; color: #9aa3b2; text-align: center; margin: 0; letter-spacing:.3px; max-width: 100%; }
   #design-bar .actions { display: flex; gap: 6px; }
   #design-bar button { pointer-events: auto; background:#232633; color:#e8e6df; border:1px solid #3a3f4d; border-radius:6px; padding:6px 10px; font-size:11px; cursor:pointer; }
@@ -146,8 +152,12 @@
   <button id="handoff-btn" class="handoff-btn">Hand off to Sysop</button>
   <div class="sec">Recent messages</div>
   <div class="placeholder" id="menu-msgs">(see Messages panel — simulated log)</div>
-  <div class="sec">Placeholder: talk / instructions</div>
-  <div class="placeholder">Talk-with-bots + instructions: not implemented in Milestone 1.</div>
+  <div class="sec">Talk</div>
+  <div class="talk-row">
+    <input id="talk-input" type="text" maxlength="140" placeholder="Send an instruction…" autocomplete="off">
+    <button id="talk-send">Send</button>
+  </div>
+  <div class="talk-note">Send an instruction — the agent will react (bubble + move).</div>
 </div>
 
 <div id="messages">
