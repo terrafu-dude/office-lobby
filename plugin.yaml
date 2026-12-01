@@ -1,10 +1,10 @@
 # Hermes plugin manifest — Hermes Office Lobby (three.js office scene)
 name: office-lobby
 version: 0.1.0
-description: "A three.js office scene for the Hermes fleet: active profiles sit at their desks with live thought + reply bubbles, idle ones wait in the lobby. Exposed as a Hermes plugin that subscribes to tasks, agent state changes, and context updates."
+description: "A Hermes Desktop plugin that renders every profile as an occupant of an office: active profiles at their desks with live thought + reply bubbles, idle ones in the lobby. Subscribes to tasks, agent state changes, and context updates."
 author: "terrafu-dude"
 license: MIT
-entry_point: app.js
+entry_point: desktop/plugin.js
 kind: standalone
 capabilities:
   - tasks
