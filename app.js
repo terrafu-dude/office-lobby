@@ -1085,15 +1085,17 @@
     ['todo', 'doing', 'done'].forEach(col => {
       const body = document.querySelector('.col-body[data-col="' + col + '"]');
       if (!body) return;
-      body.innerHTML = '';
+      body.replaceChildren();
       kanbanTasks.filter(t => t.col === col).forEach(t => {
         const card = document.createElement('div');
         card.className = 'task-card' + (col === 'done' ? ' done' : '');
         const elapsed = t.startedAt ? fmtElapsed(Date.now() - t.startedAt) : '—';
-        card.innerHTML = '<div class="t"></div><div class="meta"><span class="who"></span><span class="elapsed"></span></div>';
-        card.querySelector('.t').textContent = t.title;
-        card.querySelector('.who').textContent = t.who || 'unassigned';
-        card.querySelector('.elapsed').textContent = elapsed;
+        const tDiv = document.createElement('div'); tDiv.className = 't'; tDiv.textContent = t.title;
+        const meta = document.createElement('div'); meta.className = 'meta';
+        const who = document.createElement('span'); who.className = 'who'; who.textContent = t.who || 'unassigned';
+        const el = document.createElement('span'); el.className = 'elapsed'; el.textContent = elapsed;
+        meta.appendChild(who); meta.appendChild(el);
+        card.appendChild(tDiv); card.appendChild(meta);
         body.appendChild(card);
       });
     });

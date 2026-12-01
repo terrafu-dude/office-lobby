@@ -129,6 +129,15 @@ Added simulated task papers that agents carry in hand when they have an in-progr
 
 **Verification (headless browser, 2026-11-30):** page loads; 4 agents present; Ada and Bo show papers (carrying their `doing` tasks), Cy and Dev do not; kanban button still opens panel with 6 cards; agents walking/interacting.
 
+## Milestone 1 — in-game kanban board + task papers (2026-12-01)
+Consolidated entry for the kanban board + task papers work (previously split across the Milestone 2 and Milestone 3 sections). Simulated data only — no real Hermes backend.
+
+- `index.html` — Kanban button in the topbar, slide-out `#kanban` panel with three columns (To do / In progress / Done), task cards showing title, assignee and elapsed time, close button. Removed "Kanban board" and "Task papers / hand-offs" from the not-yet-implemented panel.
+- `app.js` — simulated task data (6 tasks across the three columns), `renderKanban()` builds cards (textContent only, no innerHTML injection), elapsed-time formatting, 1s live refresh while the panel is open, toggle via button/close. Per-agent paper mesh (white sheet + rule line) attached to the agent group, hidden by default; `updateTaskPapers()` (called each frame) shows the paper and sets `a.carrying` to the title of the agent's `doing` kanban task (Ada + Bo carry papers). Agent menu shows `carrying: <task title>` in the Current task section.
+- Not wired to the real Hermes kanban system yet — simulated data only.
+
+**Verification (headless browser, 2026-12-01):** page loads with no JS errors; 5 agents present (Ada/Bo/Cy/Dev + Sam Sysop — the original 4-agent criterion predates the Milestone 5 Sysop addition); Kanban button opens the panel; 6 cards render (2/2/2 per column); elapsed times show (e.g. `15m`, `1h 36m`), unassigned todo tasks show `—`; Ada and Bo (doing tasks) carry papers and show `carrying: <title>` in the agent menu (verified in the t_15473765 headless check); page loads with no JS errors.
+
 ## Milestone 5 — task hand-offs (2026-11-30)
 Added a simulated hand-off flow: an agent carrying a `doing` task hands its paper to the Sysop (deploy hand-off), with the paper visibly flying from one agent to the other.
 
