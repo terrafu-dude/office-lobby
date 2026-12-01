@@ -1178,8 +1178,194 @@
   document.getElementById('messages-btn').addEventListener('click', () => toggleMessages());
   document.getElementById('messages-close').addEventListener('click', () => toggleMessages(false));
 
+  // ---------- Hermes event bridge ----------
+  // Subscribes to Hermes events (tasks, agent state changes, context updates)
+  // and applies them to the office scene. When no real backend is present
+  // (no window.HERMES_BRIDGE_ENDPOINT), falls back to a simulated event
+  // source that emits realistic events on a timer.
+  let nextBridgeTaskId = 100;
+  const BRIDGE_TASK_TITLES = [
+    'Wire Hermes kanban bindings', 'Polish copy-room interaction', 'Sketch lobby sofa assets',
+    'Write DEVLOG milestone notes', 'Add Hermes event bridge', 'Refactor agent walking',
+    'Sync agent state panel', 'Audit lobby layout persistence',
+  ];
+  const BRIDGE_MESSAGE_LINES = [
+    'ping — are you on the board?', 'tests green, nice work', 'handing this off soon',
+    'syncing state…', 'take a look at the diff', 'blocked on review?', 'nice work!',
+  ];
+  function randomBridgeEvent() {
+    const roll = Math.random();
+    const names = agents.map(a => a.def.name);
+    const who = names[Math.floor(Math.random() * names.length)];
+    if (roll < 0.30) {
+      // agent state change
+      const states = ['idle', 'walking', 'interacting', 'thinking'];
+      const s = states[Math.floor(Math.random() * states.length)];
+      return { type: 'agent.state', data: { name: who, state: s, task: s === 'interacting' ? BRIDGE_TASK_TITLES[Math.floor(Math.random() * BRIDGE_TASK_TITLES.length)] : undefined } };
+    } else if (roll < 0.45) {
+      // context update
+      return { type: 'context.update', data: { name: who, ctx: 20 + Math.floor(Math.random() * 75) } };
+    } else if (roll < 0.60) {
+      // new task
+      return { type: 'task.created', data: { id: nextBridgeTaskId++, title: BRIDGE_TASK_TITLES[Math.floor(Math.random() * BRIDGE_TASK_TITLES.length)], who, col: 'todo' } };
+    } else if (roll < 0.78) {
+      // start a todo task
+      const todo = kanbanTasks.find(t => t.col === 'todo');
+      if (todo) return { type: 'task.started', data: { id: todo.id, who: todo.who } };
+      return randomBridgeEvent();
+    } else if (roll < 0.88) {
+      // complete a doing task
+      const doing = kanbanTasks.filter(t => t.col === 'doing');
+      if (doing.length) {
+        const t = doing[Math.floor(Math.random() * doing.length)];
+        return { type: 'task.completed', data: { id: t.id } };
+      }
+      return randomBridgeEvent();
+    } else {
+      // bot-to-bot message
+      const to = names[Math.floor(Math.random() * names.length)];
+      return { type: 'message', data: { from: who, to: to === who ? names[(names.indexOf(who) + 1) % names.length] : to, text: BRIDGE_MESSAGE_LINES[Math.floor(Math.random() * BRIDGE_MESSAGE_LINES.length)] } };
+    }
+  }
+
+  const bridge = (function () {
+    const listeners = [];
+    let mode = 'simulated';
+    let started = false;
+
+    function applyEvent(ev) {
+      if (!ev || !ev.type) return;
+      const d = ev.data || {};
+      switch (ev.type) {
+        case 'task.created': {
+          if (kanbanTasks.some(t => t.id === d.id)) break;
+          kanbanTasks.push({ id: d.id != null ? d.id : nextBridgeTaskId++, title: d.title || 'Untitled task', who: d.who || 'unassigned', col: d.col || 'todo', startedAt: d.startedAt || null });
+          updateTaskPapers();
+          if (kanbanEl.classList.contains('open')) renderKanban();
+          break;
+        }
+        case 'task.started': {
+          const t = kanbanTasks.find(t => t.id === d.id);
+          if (t) {
+            t.col = 'doing';
+            t.startedAt = d.startedAt || Date.now();
+            if (d.who) t.who = d.who;
+          }
+          updateTaskPapers();
+          if (kanbanEl.classList.contains('open')) renderKanban();
+          break;
+        }
+        case 'task.completed': {
+          const t = kanbanTasks.find(t => t.id === d.id);
+          if (t) t.col = 'done';
+          updateTaskPapers();
+          if (kanbanEl.classList.contains('open')) renderKanban();
+          break;
+        }
+        case 'agent.state': {
+          const a = agents.find(a => a.def.name === d.name);
+          if (!a) break;
+          const s = d.state;
+          if (s === 'walking') startWalk(a);
+          else if (s === 'interacting') {
+            a.state = 'interacting';
+            a.stateTimer = 2 + Math.random() * 2;
+            a.task = d.task || 'working…';
+            setBubble(a, a.task, 'thinking', 2.2);
+          } else if (s === 'thinking') {
+            a.state = 'thinking';
+            a.stateTimer = 1.5 + Math.random() * 2;
+            if (d.task) setBubble(a, d.task, 'thinking', 2);
+          } else {
+            a.state = 'idle';
+            a.stateTimer = 0.5 + Math.random();
+          }
+          if (d.task) a.task = d.task;
+          break;
+        }
+        case 'context.update': {
+          const a = agents.find(a => a.def.name === d.name);
+          if (!a) break;
+          const v = Number(d.ctx);
+          if (!isNaN(v)) a.ctx = Math.max(0, Math.min(100, Math.round(v)));
+          break;
+        }
+        case 'message': {
+          if (!d.from || !d.text) break;
+          messages.push({ from: d.from, to: d.to || '—', text: d.text, at: d.at || new Date().toLocaleTimeString() });
+          if (messages.length > 60) messages.shift();
+          if (messagesEl.classList.contains('open')) renderMessages();
+          break;
+        }
+      }
+    }
+
+    function emit(ev) {
+      listeners.forEach(fn => { try { fn(ev); } catch (e) { console.error('[hermes-bridge] listener error:', e); } });
+    }
+    function subscribe(fn) {
+      listeners.push(fn);
+      // replay current mode so new subscribers (e.g. status indicator) see it
+      try { fn({ type: 'bridge.mode', data: { mode } }); } catch (e) { console.error('[hermes-bridge] mode replay error:', e); }
+      return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); };
+    }
+
+    function startSimulated(reason) {
+      if (started) return;
+      started = true;
+      mode = 'simulated';
+      console.info('[hermes-bridge] ' + (reason || 'no backend endpoint') + ' — simulation mode');
+      emit({ type: 'bridge.mode', data: { mode: 'simulated' } });
+      setTimeout(() => emit(randomBridgeEvent()), 800);
+      setInterval(() => emit(randomBridgeEvent()), 2600);
+    }
+    function startReal(endpoint) {
+      try {
+        const es = new EventSource(endpoint);
+        es.onopen = () => { mode = 'real'; console.info('[hermes-bridge] connected to real backend at ' + endpoint); emit({ type: 'bridge.mode', data: { mode: 'real' } }); };
+        es.onmessage = e => { try { emit(JSON.parse(e.data)); } catch (err) { console.warn('[hermes-bridge] bad event payload:', err); } };
+        es.onerror = () => {
+          try { es.close(); } catch (_) {}
+          startSimulated('backend connection failed');
+        };
+        return;
+      } catch (err) {
+        console.warn('[hermes-bridge] EventSource unavailable, falling back to simulation:', err);
+      }
+      startSimulated('EventSource unavailable');
+    }
+
+    // apply events internally — subscribers via subscribe() get a copy
+    subscribe(applyEvent);
+
+    const endpoint = window.HERMES_BRIDGE_ENDPOINT || null;
+    if (endpoint) startReal(endpoint); else startSimulated();
+
+    return {
+      emit, subscribe,
+      getMode: () => mode,
+      startSimulated,
+      startReal,
+    };
+  })();
+
+  // ---------- Plugin status indicator (topbar) ----------
+  const statusEl = document.getElementById('plugin-status');
+  const statusLabel = document.getElementById('plugin-status-label');
+  function renderPluginStatus(mode) {
+    if (!statusEl) return;
+    const real = mode === 'real';
+    statusEl.classList.toggle('real', real);
+    statusEl.classList.toggle('simulated', !real);
+    if (statusLabel) statusLabel.textContent = real ? 'Plugin: Connected' : 'Plugin: Simulated';
+    statusEl.title = real ? 'Plugin status: connected to Hermes' : 'Plugin status: simulation mode';
+  }
+  bridge.subscribe(ev => {
+    if (ev && ev.type === 'bridge.mode') renderPluginStatus(ev.data && ev.data.mode);
+  });
+
   // Diagnostics/debug hook (harmless in production)
-  window.__hermes = { agents, scene, camera, renderer, updateCamera, openMenu, startHandoff, getSysop, handoffState: () => handoffAnim, getLayout: () => layout, designMode: () => designMode, setDesignMode, getSelected: () => selectedItemId, cellScreenPos: (cx, cz) => { const v = new THREE.Vector3(cx - halfW + 0.5, 0, cz - halfH + 0.5); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight }; } };
+  window.__hermes = { agents, scene, camera, renderer, updateCamera, openMenu, startHandoff, getSysop, handoffState: () => handoffAnim, getLayout: () => layout, designMode: () => designMode, setDesignMode, getSelected: () => selectedItemId, bridge: () => bridge.getMode(), bridgeSubscribe: (fn) => bridge.subscribe(fn), bridgeEmit: (ev) => bridge.emit(ev), cellScreenPos: (cx, cz) => { const v = new THREE.Vector3(cx - halfW + 0.5, 0, cz - halfH + 0.5); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight }; } };
 
   // ---------- Main loop ----------
   // setTimeout-driven (not requestAnimationFrame) so the simulation keeps

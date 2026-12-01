@@ -47,6 +47,11 @@
   #kanban-btn:hover { background:#2e3242; }
   #messages-btn { pointer-events: auto; background:#232633; color:#f3ead2; border:1px solid #3a3f4d; border-radius:8px; padding:6px 12px; font-size:12px; cursor:pointer; letter-spacing:1px; }
   #messages-btn:hover { background:#2e3242; }
+  .plugin-status { display:flex; align-items:center; gap:6px; font-size:11px; letter-spacing:1px; text-transform:uppercase; color:#9aa3b2; padding:4px 10px; border:1px solid #3a3f4d; border-radius:8px; background:#232633; }
+  .plugin-status .dot { width:10px; height:10px; border-radius:50%; background:#f5a623; box-shadow:0 0 6px rgba(245,166,35,.7); flex:none; }
+  .plugin-status.real .dot { background:#3fae6a; box-shadow:0 0 6px rgba(63,174,106,.7); }
+  .plugin-status.real { color:#8fd3a8; }
+  .plugin-status.simulated { color:#e8c98a; }
   #messages { position: fixed; z-index: 25; top: 56px; right: 12px; bottom: 12px; width: 420px; background: rgba(15,17,26,.96); border: 1px solid #2b2f3d; border-radius: 10px; padding: 12px; transform: translateX(115%); transition: transform .25s ease; display: flex; flex-direction: column; }
   #messages.open { transform: translateX(0); }
   #messages h2 { margin: 0 0 8px; font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: #c8b98a; display:flex; justify-content: space-between; align-items:center; }
@@ -107,6 +112,7 @@
     <button id="design-btn">Design</button>
     <button id="kanban-btn">Kanban</button>
     <button id="messages-btn">Messages</button>
+    <div class="plugin-status" id="plugin-status" title="Plugin status"><span class="dot"></span><span id="plugin-status-label">Plugin: …</span></div>
     <div class="sub" id="clock"></div>
   </div>
 </div>
@@ -129,13 +135,6 @@
       <button id="design-reset">Reset layout</button>
     </div>
   </div>
-</div>
-
-<div class="hud" id="feature-panel">
-  <h3>Not yet implemented</h3>
-  <ul style="margin:0; padding:0;">
-    <li>Hermes plugin hooks</li>
-  </ul>
 </div>
 
 <div id="menu">

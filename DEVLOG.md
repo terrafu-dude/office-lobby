@@ -35,7 +35,7 @@ Exposed as a Hermes plugin that talks back to Hermes and carries embedded featur
 - [x] Bot-to-bot message exchange
 - [x] Task objects (papers) carried / handed off
 - [x] Event-driven kanban board (own, parallel to Hermes')
-- [ ] Hermes plugin hooks
+- [x] Hermes plugin hooks
 - [ ] Plugin talks back to Hermes + embedded features
 
 ## Architecture (draft)
@@ -118,6 +118,24 @@ Kanban: t_efae3d51 (messaging log) + t_0c34af94 (Talk section), decomposed into 
 
 **Verification (headless browser, 2026-12-01, served at http://127.0.0.1:8141/index.html):** page loads with no JS errors; clicking the Messages button opens the panel and renders 6 simulated messages (Ada→Bo, Bo→Cy, Cy→Dev, Dev→Ada, Sam→Ada, Ada→Sam); close button closes it; selecting Ada and sending a Talk instruction ("Go to the copy room") produces a visible bubble ("On it — Go to the copy room", opacity 1) and `state=walking` with a real path (len 5); the not-yet-implemented panel shows only "Hermes plugin hooks"; the page loads cleanly with zero JS errors.
 
+## Milestone 3 — Hermes plugin hooks (2026-12-01)
+Kanban: t_4c56b0a3 (this task); built on t_5e2a4982 (plugin.yaml) + t_0826f419 (event bridge) + t_8afff401 (status indicator); all done. (Note: the pre-kanban "Milestone 3 — grid-based office design editor" entry below is an untracked 2026-11-30 build and is not the same thing — this kanban-tracked Milestone 3 is the plugin hooks work.)
+
+- `plugin.yaml` — rewritten as a proper Hermes plugin manifest: kept name/version/description/author, added license (MIT), entry_point (`app.js`), kind (`standalone`), capabilities (tasks / agent-state / context-updates), listens (`tasks`, `agent.state`, `context.update`, plus the gateway event names from `desktop/plugin.js`: `reasoning.delta`, `thinking.delta`, `message.delta`, `tool.start`, `turn_started_at`), and tags (office, threejs, visualization). Note: Hermes's manifest loader ignores unknown fields, so `entry_point` is advisory metadata; `listens`/`capabilities` are the declared subscription surface. Validated as parseable YAML with PyYAML.
+- `app.js` — Hermes event bridge (`window.__hermes.bridge()` / `bridgeSubscribe(fn)` / `bridgeEmit(ev)`): subscribes to tasks (created/started/completed), agent.state changes, context.update, and message events; applies them to the office scene (agent states/bubbles, kanban columns, task papers, context stats, message log). Real backend path via EventSource to `window.HERMES_BRIDGE_ENDPOINT`; falls back to a simulated event source (one event ~every 2.6s) when no endpoint is present or the connection fails. `subscribe()` replays the current bridge mode to new listeners.
+- `index.html` — Plugin status indicator in the topbar (dot + label): amber dot + "Plugin: Simulated" in simulation mode, green dot + "Plugin: Connected" when the bridge reports real; wired to `bridge.subscribe` and updates on `bridge.mode` events.
+- `index.html` — removed "Hermes plugin hooks" from the not-yet-implemented panel (it's now implemented).
+
+**Verification steps (headless browser / local static server, 2026-12-01):**
+1. `python3 -m http.server 8080` from `/opt/data/office-lobby`, open `http://localhost:8080/index.html` (or open `index.html` directly in Firefox/Chrome).
+2. Confirm the page loads with zero JS console errors.
+3. Confirm the topbar shows the amber dot + "Plugin: Simulated" label (default simulated mode).
+4. Run `window.__hermes.bridgeEmit({ type: 'bridge.mode', data: { mode: 'real' } })` in the console — indicator flips to green dot + "Plugin: Connected"; emit `mode: 'simulated'` — returns to amber.
+5. Run `window.__hermes.bridgeEmit({ type: 'task.created', data: {...} })` (or watch the simulation) — the kanban board gains the task, the carrying agent's paper appears, and an agent bubble/state updates; `context.update` changes a bot's context %; `message` events land in the message log; `agent.state` changes the agent's bubble/state.
+6. Reload the page and confirm the indicator replays the current mode (subscribe replay) and the scene is still error-free.
+
+**Verification (headless Chromium, 2026-12-01, per parent tasks):** `node --check app.js` OK; headless load with no console errors; bridge mode `simulated` by default; manual `bridgeEmit` for task.created / context.update / message / agent.state all applied (task card added, Bo ctx 42, message in log, Cy thinking); timer-driven simulation observed changing agent states; `subscribe()` replays current mode to new listeners; indicator flips amber↔green on bridge.mode toggles.
+
 ## Milestone 2 — task hand-offs (2026-11-30)
 Not tracked on kanban board (implemented in code before kanban tickets were created).
 
@@ -142,6 +160,6 @@ Not tracked on kanban board (implemented in code before kanban tickets were crea
 - M0 (t_0375461a) — done ✅
 - M1 (t_6b811e02) — done ✅
 - M2 (t_6427cf90) — messaging + talk (done via t_efae3d51 / t_0c34af94 / t_bc78fd7d; ticket archived)
-- M3 (t_7b977d38) — design editor + Hermes plugin hooks (archived, not started)
+- M3 (t_4c56b0a3) — Hermes plugin hooks (plugin.yaml + event bridge + status indicator) — done ✅ (t_7b977d38 archived, not started)
 
 Note: Milestones 2 and 3 (task hand-offs, design editor) were implemented in the code before the kanban board was set up, but are not tracked on the kanban board. Milestone 2 (messaging + talk) is implemented — see the Milestone 2 entry above.
