@@ -206,13 +206,33 @@
     return g;
   }
 
+  // Writing station: a small table with a typewriter + sheet (used by agents
+  // working text tasks — docs, notes, DEVLOG, reports).
+  function buildTypewriter(item) {
+    const g = new THREE.Group();
+    box(1.0, 0.1, 0.7, M.deskTop, 0, 0.74, 0, g);
+    box(0.1, 0.7, 0.6, M.desk, -0.4, 0.38, 0, g);
+    box(0.1, 0.7, 0.6, M.desk, 0.4, 0.38, 0, g);
+    box(0.62, 0.22, 0.44, M.copy, 0, 0.9, 0, g);          // machine body
+    for (let r = 0; r < 2; r++) for (let k = 0; k < 6; k++) {
+      box(0.055, 0.04, 0.055, M.paper, -0.225 + k * 0.09, 1.02, 0.02 + r * 0.1, g); // keys
+    }
+    box(0.5, 0.05, 0.08, M.screen, 0, 1.06, -0.22, g);    // carriage
+    box(0.34, 0.3, 0.02, M.paper, 0, 1.24, -0.26, g);     // sheet of paper
+    const chairSide = item.facing === 'N' ? -1 : 1;
+    box(0.42, 0.08, 0.42, M.chair, 0, 0.42, chairSide * 0.7, g);
+    box(0.42, 0.4, 0.1, M.chair, 0, 0.62, chairSide * 0.92, g);
+    return g;
+  }
+
   const FURNITURE_TYPES = {
-    desk:   { label: 'Desk',         w: 1, h: 1, build: buildDesk,  defaultFacing: 'S' },
-    sofa:   { label: 'Sofa',         w: 2, h: 1, build: buildSofa },
-    plant:  { label: 'Plant',        w: 1, h: 1, build: buildPlant },
-    shelf:  { label: 'Shelf',        w: 1, h: 1, build: buildShelf },
-    cooler: { label: 'Water cooler', w: 1, h: 1, build: buildCooler },
-    copy:   { label: 'Copy machine', w: 1, h: 1, build: buildCopy },
+    desk:       { label: 'Desk',         w: 1, h: 1, build: buildDesk,       defaultFacing: 'S' },
+    typewriter: { label: 'Typewriter',   w: 1, h: 1, build: buildTypewriter, defaultFacing: 'S' },
+    sofa:       { label: 'Sofa',         w: 2, h: 1, build: buildSofa },
+    plant:      { label: 'Plant',        w: 1, h: 1, build: buildPlant },
+    shelf:      { label: 'Shelf',        w: 1, h: 1, build: buildShelf },
+    cooler:     { label: 'Water cooler', w: 1, h: 1, build: buildCooler },
+    copy:       { label: 'Copy machine', w: 1, h: 1, build: buildCopy },
   };
 
   const DEFAULT_LAYOUT = [
@@ -223,6 +243,8 @@
     { type: 'desk',  cx: 11, cz: 5, facing: 'S' },
     { type: 'desk',  cx: 9,  cz: 8, facing: 'N' },
     { type: 'desk',  cx: 11, cz: 8, facing: 'N' },
+    { type: 'typewriter', cx: 9,  cz: 10, facing: 'N' },
+    { type: 'typewriter', cx: 11, cz: 10, facing: 'N' },
     { type: 'sofa',  cx: 1,  cz: 8 },
     { type: 'shelf', cx: 13, cz: 8 },
     { type: 'plant', cx: 0,  cz: 0 },
@@ -241,7 +263,7 @@
     if (!Number.isFinite(cx) || !Number.isFinite(cz)) return null;
     if (cx < 0 || cz < 0 || cx + t.w > GRID_W || cz + t.h > GRID_H) return null;
     const facing = it.facing === 'N' ? 'N' : 'S';
-    return { id: typeof it.id === 'number' ? it.id : nextItemId++, type: it.type, cx, cz, facing: t.build === buildDesk ? facing : undefined };
+    return { id: typeof it.id === 'number' ? it.id : nextItemId++, type: it.type, cx, cz, facing: t.defaultFacing ? facing : undefined };
   }
 
   function loadLayout() {
@@ -321,6 +343,7 @@
       const cells = [];
       for (let dx = 0; dx < t.w; dx++) for (let dz = 0; dz < t.h; dz++) cells.push([it.cx + dx, it.cz + dz]);
       if (it.type === 'desk') interactables.push({ id: 'desk', label: 'desk', cells });
+      else if (it.type === 'typewriter') interactables.push({ id: 'typewriter', label: 'typewriter', cells });
       else if (it.type === 'copy') interactables.push({ id: 'copy', label: 'copy machine', cells });
       else if (it.type === 'sofa') interactables.push({ id: 'lobby', label: 'lobby sofa', cells });
       else if (it.type === 'shelf') interactables.push({ id: 'study', label: 'study shelf', cells });
@@ -434,6 +457,7 @@
     mesh.add(paper);
     const agent = {
       def, mesh, bubble,
+      seatIndex: i,
       cx: startCell.cx, cz: startCell.cz,
       path: [], pathIndex: 0,
       state: 'idle',          // idle | walking | interacting | thinking
@@ -462,39 +486,69 @@
     agent.bubble.style.opacity = '1';
   }
 
-  // Pick a random interactable and a path to it (or just a wander target)
-  function pickNewGoal(agent) {
-    const r = Math.random();
-    if (r < 0.62) {
-      // go interact with something
-      const it = interactables[Math.floor(Math.random() * interactables.length)];
-      const cell = it.cells[Math.floor(Math.random() * it.cells.length)];
-      const adj = adjacentCells(cell[0], cell[1]);
-      if (adj.length) {
-        const target = adj[Math.floor(Math.random() * adj.length)];
-        agent.interactTarget = { id: it.id, label: it.label };
-        return target;
-      }
-    }
-    // wander
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const cx = 1 + Math.floor(Math.random() * (GRID_W - 2));
-      const cz = 1 + Math.floor(Math.random() * (GRID_H - 2));
-      if (!isBlocked(cx, cz)) { agent.interactTarget = null; return { cx, cz }; }
+  // ---------- Intent-driven behaviour ----------
+  // Movement follows real work: an agent with an in-progress task walks to the
+  // typewriter (text tasks) or a desk (everything else) and works there; an
+  // idle agent settles on the lobby sofa. No more random wandering.
+  const WRITING_RE = /writ|docs?|devlog|note|readme|draft|essay|prose|blog|script|report|spec/i;
+  function doingFor(name) { return kanbanTasks.filter(t => t.who === name && t.col === 'doing'); }
+  function interactableById(id) { for (let i = 0; i < interactables.length; i++) if (interactables[i].id === id) return interactables[i]; return null; }
+  function seatCellFor(it, index) {
+    if (!it || !it.cells.length) return null;
+    const start = (index || 0) % it.cells.length;
+    for (let k = 0; k < it.cells.length; k++) {
+      const cell = it.cells[(start + k) % it.cells.length];
+      const adj = adjacentCells(cell[0], cell[1]).filter(c => !isBlocked(c.cx, c.cz));
+      if (adj.length) return adj[0];
     }
     return null;
   }
+  function intentFor(agent) {
+    const tasks = doingFor(agent.def.name);
+    if (!tasks.length) {
+      const sofa = interactableById('lobby');
+      const cell = seatCellFor(sofa, agent.seatIndex);
+      return cell ? { kind: 'rest', cx: cell.cx, cz: cell.cz, id: 'lobby', label: 'lobby sofa' } : null;
+    }
+    const writing = tasks.some(t => WRITING_RE.test(String(t.title || '')));
+    const it = interactableById(writing ? 'typewriter' : 'desk') || interactableById('desk');
+    if (!it) return null;
+    const cell = seatCellFor(it, agent.seatIndex);
+    return cell ? { kind: 'work', cx: cell.cx, cz: cell.cz, id: it.id, label: it.label, task: tasks[0] } : null;
+  }
+
+  function arriveAtGoal(agent, goal) {
+    goal = goal || { kind: 'rest', id: 'idle', label: 'idle' };
+    agent.intent = goal;
+    agent.interactTarget = { id: goal.id, label: goal.label };
+    if (goal.kind === 'work') {
+      agent.state = 'interacting';
+      agent.stateTimer = 25 + Math.random() * 25;
+      agent.task = (goal.task && goal.task.title) || 'working…';
+      setBubble(agent, agent.task, 'thinking', 3);
+    } else if (goal.kind === 'talk') {
+      agent.state = 'interacting';
+      agent.stateTimer = 6 + Math.random() * 8;
+      agent.task = goal.label || 'talking';
+      setBubble(agent, '💬 ' + (goal.label || 'chatting'), 'chat', 3);
+    } else {
+      agent.state = 'interacting';
+      agent.stateTimer = 15 + Math.random() * 25;
+      agent.task = 'relaxing';
+      setBubble(agent, '☕ relaxing', 'chat', 2.4);
+    }
+  }
 
   function startWalk(agent) {
-    const goal = pickNewGoal(agent);
+    const goal = agent.pendingGoal || intentFor(agent);
+    agent.pendingGoal = null;
     if (!goal) { agent.state = 'idle'; agent.stateTimer = 1; return; }
     const path = findPath(agent.cx, agent.cz, goal.cx, goal.cz);
-    if (!path || path.length < 2) { agent.state = 'idle'; agent.stateTimer = 0.6; return; }
+    if (!path || path.length < 2) { arriveAtGoal(agent, goal); return; }
     agent.path = path; agent.pathIndex = 1; // path includes start
     agent.state = 'walking';
-    if (Math.random() < 0.55) {
-      setBubble(agent, CHAT_LINES[Math.floor(Math.random() * CHAT_LINES.length)], 'chat', 2.2);
-    }
+    agent.intent = goal;
+    agent.interactTarget = { id: goal.id, label: goal.label };
   }
 
   function updateAgent(agent, dt) {
@@ -514,15 +568,7 @@
           // arrived
           const last = agent.path[agent.path.length - 1];
           agent.cx = last.cx; agent.cz = last.cz;
-          if (agent.interactTarget) {
-            agent.state = 'interacting';
-            agent.stateTimer = 2 + Math.random() * 3;
-            agent.task = TASK_LINES[Math.floor(Math.random() * TASK_LINES.length)];
-            setBubble(agent, agent.task, 'thinking', 2.6);
-          } else {
-            agent.state = 'idle';
-            agent.stateTimer = 0.5 + Math.random() * 1.5;
-          }
+          arriveAtGoal(agent, agent.intent);
           break;
         }
         const target = agent.path[agent.pathIndex];
@@ -549,8 +595,9 @@
       case 'interacting':
         if (agent.stateTimer <= 0) {
           agent.state = 'idle';
-          agent.stateTimer = 0.4 + Math.random() * 1.2;
+          agent.stateTimer = 0.8 + Math.random() * 1.5;
           agent.interactTarget = null;
+          agent.intent = null;
           agent.task = '—';
         }
         break;
@@ -1051,6 +1098,35 @@
       a.paper.visible = !!t;
       a.carrying = t ? t.title : null;
     });
+    syncShadows();
+  }
+
+  // ---------- Duplicate agents for multi-task workers ----------
+  // An agent with N in-progress tasks gets (N-1) clones, each on a spare desk,
+  // so parallel work is visible at a glance.
+  const shadows = {};
+  function syncShadows() {
+    agents.forEach(a => {
+      const extra = Math.max(0, doingFor(a.def.name).length - 1);
+      const list = shadows[a.def.name] || (shadows[a.def.name] = []);
+      while (list.length < extra) {
+        const mesh = a.mesh.clone(true);
+        mesh.position.copy(a.mesh.position);
+        scene.add(mesh);
+        list.push({ mesh });
+      }
+      while (list.length > extra) {
+        const s = list.pop();
+        if (s.mesh.parent) s.mesh.parent.remove(s.mesh);
+      }
+      const desk = interactableById('desk');
+      list.forEach((s, idx) => {
+        if (!desk || !desk.cells.length) return;
+        const cell = desk.cells[(a.seatIndex + idx + 1) % desk.cells.length];
+        const w = cellToWorld(cell[0], cell[1]);
+        s.mesh.position.set(w.x, 0, w.z);
+      });
+    });
   }
 
   // ---------- Hand-off flow (Milestone 5) ----------
@@ -1338,6 +1414,25 @@
         messages.push({ from: d.from, to: d.to || '—', text: d.text, at: d.at || new Date().toLocaleTimeString() });
         if (messages.length > 60) messages.shift();
         if (messagesEl.classList.contains('open')) renderMessages();
+        // Messaging another bot: show the bubble and walk over to them.
+        const fromA = agents.find(a => a.def.name === d.from);
+        const toA = d.to ? agents.find(a => a.def.name === d.to) : null;
+        if (fromA) {
+          setBubble(fromA, d.text, 'chat', 2.6);
+          if (toA && toA !== fromA) {
+            setBubble(toA, '💬 ' + d.text, 'chat', 2.6);
+            const adj = adjacentCells(toA.cx, toA.cz).filter(c => !isBlocked(c.cx, c.cz));
+            if (adj.length) {
+              const p = findPath(fromA.cx, fromA.cz, adj[0].cx, adj[0].cz);
+              if (p && p.length > 1) {
+                fromA.path = p; fromA.pathIndex = 1;
+                fromA.state = 'walking';
+                fromA.intent = { kind: 'talk', id: 'talk', label: 'talking to ' + d.to };
+                fromA.interactTarget = { id: 'talk', label: 'talking to ' + d.to };
+              }
+            }
+          }
+        }
         break;
       }
     }
