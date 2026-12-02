@@ -145,10 +145,27 @@ node tests/check.mjs
 `node --check` on the app, no CDN, no 6-digit hex colours, manifests name
 `office-lobby`, vendored three.js.
 
+## Furniture catalog (3D Voxel Office Pack)
+
+119 voxel models (chairs, couches, tables, cubicles, cabinets, plants, electronics,
+coffee, decor) live in `plugins/office-lobby/dashboard/web/assets/catalog/`.
+`tools/build-catalog.py` imports them from the pack, measures each bounding box,
+derives a grid footprint + uniform fit scale, guesses a role, and writes
+`catalog.json`. In the app every model registers as a furniture type `m:<id>`, so
+the design editor places them like any other item (pick from the **Catalog**
+dropdown in Design mode).
+
+- Models are stored as `*.model.json` (`{obj, mtl}` text) because the dashboard's
+  plugin-asset allowlist serves `.json`, not `.obj`/`.mtl`.
+- Assets are tracked with **Git LFS** (`.gitattributes`).
+- **Attribution: MariaIsMe, CC BY 4.0 — see [CREDITS.md](CREDITS.md).**
+
 ## Repo layout
 
 ```
-plugins/office-lobby/   the product (dashboard + desktop hosts, web app)
+plugins/office-lobby/   the product (dashboard + desktop hosts, web app + catalog)
 tests/check.mjs         static checks
+tools/build-catalog.py  import/measure the voxel pack -> catalog.json
+CREDITS.md              3D asset attribution (CC BY 4.0)
 package.json            dev-only (three.js dependency)
 ```

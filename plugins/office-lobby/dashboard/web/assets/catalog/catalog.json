@@ -1,0 +1,2150 @@
+{
+ "pack": "3D Voxel Office Pack",
+ "author": "MariaIsMe",
+ "license": "CC BY 4.0",
+ "source": "https://itch.io (3D Voxel Office Pack)",
+ "models": [
+  {
+   "id": "Chairs/Office_Chair_Black_01",
+   "label": "Chair Black 01",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Chair_Black_01.model.json",
+   "tex": "Chairs/Office_Chair_Black_01.png",
+   "size": [
+    0.9,
+    1.5,
+    1.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.9091,
+   "role": "chair"
+  },
+  {
+   "id": "Chairs/Office_Chair_Black_02",
+   "label": "Chair Black 02",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Chair_Black_02.model.json",
+   "tex": "Chairs/Office_Chair_Black_02.png",
+   "size": [
+    0.9,
+    1.5,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": "chair"
+  },
+  {
+   "id": "Chairs/Office_Chair_Brown_01",
+   "label": "Chair Brown 01",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Chair_Brown_01.model.json",
+   "tex": "Chairs/Office_Chair_Brown_01.png",
+   "size": [
+    0.9,
+    1.2,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": "chair"
+  },
+  {
+   "id": "Chairs/Office_Chair_Brown_02",
+   "label": "Chair Brown 02",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Chair_Brown_02.model.json",
+   "tex": "Chairs/Office_Chair_Brown_02.png",
+   "size": [
+    0.9,
+    1.5,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": "chair"
+  },
+  {
+   "id": "Chairs/Office_Chair_Brown_03",
+   "label": "Chair Brown 03",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Chair_Brown_03.model.json",
+   "tex": "Chairs/Office_Chair_Brown_03.png",
+   "size": [
+    0.7,
+    1.4,
+    1.0
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": "chair"
+  },
+  {
+   "id": "Chairs/Office_Chair_Brown_04",
+   "label": "Chair Brown 04",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Chair_Brown_04.model.json",
+   "tex": "Chairs/Office_Chair_Brown_04.png",
+   "size": [
+    0.9,
+    1.4,
+    1.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.9091,
+   "role": "chair"
+  },
+  {
+   "id": "Chairs/Office_Chair_White_01",
+   "label": "Chair White 01",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Chair_White_01.model.json",
+   "tex": "Chairs/Office_Chair_White_01.png",
+   "size": [
+    0.9,
+    1.5,
+    1.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.9091,
+   "role": "chair"
+  },
+  {
+   "id": "Chairs/Office_Chair_White_02",
+   "label": "Chair White 02",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Chair_White_02.model.json",
+   "tex": "Chairs/Office_Chair_White_02.png",
+   "size": [
+    0.9,
+    1.5,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": "chair"
+  },
+  {
+   "id": "Chairs/Office_Chair_White_03",
+   "label": "Chair White 03",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Chair_White_03.model.json",
+   "tex": "Chairs/Office_Chair_White_03.png",
+   "size": [
+    0.7,
+    1.4,
+    1.0
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": "chair"
+  },
+  {
+   "id": "Chairs/Office_Chair_White_04",
+   "label": "Chair White 04",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Chair_White_04.model.json",
+   "tex": "Chairs/Office_Chair_White_04.png",
+   "size": [
+    0.9,
+    1.4,
+    1.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.9091,
+   "role": "chair"
+  },
+  {
+   "id": "Chairs/Office_Couch_Black_01",
+   "label": "Couch Black 01",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Couch_Black_01.model.json",
+   "tex": "Chairs/Office_Couch_Black_01.png",
+   "size": [
+    2.7,
+    1.3,
+    1.4
+   ],
+   "cells": [
+    3,
+    1
+   ],
+   "fit": 0.7143,
+   "role": "lobby"
+  },
+  {
+   "id": "Chairs/Office_Couch_Black_02",
+   "label": "Couch Black 02",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Couch_Black_02.model.json",
+   "tex": "Chairs/Office_Couch_Black_02.png",
+   "size": [
+    2.7,
+    1.3,
+    1.4
+   ],
+   "cells": [
+    3,
+    1
+   ],
+   "fit": 0.7143,
+   "role": "lobby"
+  },
+  {
+   "id": "Chairs/Office_Couch_Brown_01",
+   "label": "Couch Brown 01",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Couch_Brown_01.model.json",
+   "tex": "Chairs/Office_Couch_Brown_01.png",
+   "size": [
+    2.7,
+    1.3,
+    1.4
+   ],
+   "cells": [
+    3,
+    1
+   ],
+   "fit": 0.7143,
+   "role": "lobby"
+  },
+  {
+   "id": "Chairs/Office_Couch_Brown_02",
+   "label": "Couch Brown 02",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Couch_Brown_02.model.json",
+   "tex": "Chairs/Office_Couch_Brown_02.png",
+   "size": [
+    2.7,
+    1.3,
+    1.4
+   ],
+   "cells": [
+    3,
+    1
+   ],
+   "fit": 0.7143,
+   "role": "lobby"
+  },
+  {
+   "id": "Chairs/Office_Couch_White_01",
+   "label": "Couch White 01",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Couch_White_01.model.json",
+   "tex": "Chairs/Office_Couch_White_01.png",
+   "size": [
+    2.7,
+    1.3,
+    1.4
+   ],
+   "cells": [
+    3,
+    1
+   ],
+   "fit": 0.7143,
+   "role": "lobby"
+  },
+  {
+   "id": "Chairs/Office_Couch_White_02",
+   "label": "Couch White 02",
+   "category": "Chairs",
+   "obj": "Chairs/Office_Couch_White_02.model.json",
+   "tex": "Chairs/Office_Couch_White_02.png",
+   "size": [
+    2.7,
+    1.3,
+    1.4
+   ],
+   "cells": [
+    3,
+    1
+   ],
+   "fit": 0.7143,
+   "role": "lobby"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Dark_01",
+   "label": "Cubicle Dark 01",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Dark_01.model.json",
+   "tex": "Cubicles/Office_Cubicle_Dark_01.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Dark_02",
+   "label": "Cubicle Dark 02",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Dark_02.model.json",
+   "tex": "Cubicles/Office_Cubicle_Dark_02.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Dark_03",
+   "label": "Cubicle Dark 03",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Dark_03.model.json",
+   "tex": "Cubicles/Office_Cubicle_Dark_03.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Dark_04",
+   "label": "Cubicle Dark 04",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Dark_04.model.json",
+   "tex": "Cubicles/Office_Cubicle_Dark_04.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Dark_05",
+   "label": "Cubicle Dark 05",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Dark_05.model.json",
+   "tex": "Cubicles/Office_Cubicle_Dark_05.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Light_01",
+   "label": "Cubicle Light 01",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Light_01.model.json",
+   "tex": "Cubicles/Office_Cubicle_Light_01.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Light_02",
+   "label": "Cubicle Light 02",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Light_02.model.json",
+   "tex": "Cubicles/Office_Cubicle_Light_02.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Light_03",
+   "label": "Cubicle Light 03",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Light_03.model.json",
+   "tex": "Cubicles/Office_Cubicle_Light_03.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Light_04",
+   "label": "Cubicle Light 04",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Light_04.model.json",
+   "tex": "Cubicles/Office_Cubicle_Light_04.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Light_05",
+   "label": "Cubicle Light 05",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Light_05.model.json",
+   "tex": "Cubicles/Office_Cubicle_Light_05.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Regular_01",
+   "label": "Cubicle Regular 01",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Regular_01.model.json",
+   "tex": "Cubicles/Office_Cubicle_Regular_01.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Regular_02",
+   "label": "Cubicle Regular 02",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Regular_02.model.json",
+   "tex": "Cubicles/Office_Cubicle_Regular_02.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Regular_03",
+   "label": "Cubicle Regular 03",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Regular_03.model.json",
+   "tex": "Cubicles/Office_Cubicle_Regular_03.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Regular_04",
+   "label": "Cubicle Regular 04",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Regular_04.model.json",
+   "tex": "Cubicles/Office_Cubicle_Regular_04.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_Regular_05",
+   "label": "Cubicle Regular 05",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_Regular_05.model.json",
+   "tex": "Cubicles/Office_Cubicle_Regular_05.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_White_01",
+   "label": "Cubicle White 01",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_White_01.model.json",
+   "tex": "Cubicles/Office_Cubicle_White_01.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_White_02",
+   "label": "Cubicle White 02",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_White_02.model.json",
+   "tex": "Cubicles/Office_Cubicle_White_02.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_White_03",
+   "label": "Cubicle White 03",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_White_03.model.json",
+   "tex": "Cubicles/Office_Cubicle_White_03.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_White_04",
+   "label": "Cubicle White 04",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_White_04.model.json",
+   "tex": "Cubicles/Office_Cubicle_White_04.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Cubicles/Office_Cubicle_White_05",
+   "label": "Cubicle White 05",
+   "category": "Cubicles",
+   "obj": "Cubicles/Office_Cubicle_White_05.model.json",
+   "tex": "Cubicles/Office_Cubicle_White_05.png",
+   "size": [
+    3.2,
+    2.4,
+    3.2
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 0.9375,
+   "role": "cubicle"
+  },
+  {
+   "id": "Misc/Office_Misc_Cabinet_01",
+   "label": "Cabinet 01",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Cabinet_01.model.json",
+   "tex": "Misc/Office_Misc_Cabinet_01.png",
+   "size": [
+    1.1,
+    2.2,
+    0.7
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.9091,
+   "role": "study"
+  },
+  {
+   "id": "Misc/Office_Misc_Cabinet_02",
+   "label": "Cabinet 02",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Cabinet_02.model.json",
+   "tex": "Misc/Office_Misc_Cabinet_02.png",
+   "size": [
+    1.1,
+    2.2,
+    0.7
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.9091,
+   "role": "study"
+  },
+  {
+   "id": "Misc/Coffee/Office_Misc_Coffee_Machine_01",
+   "label": "Coffee Machine 01",
+   "category": "Misc",
+   "obj": "Misc/Coffee/Office_Misc_Coffee_Machine_01.model.json",
+   "tex": "Misc/Coffee/Office_Misc_Coffee_Machine_01.png",
+   "size": [
+    1.1,
+    1.3,
+    1.2
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "cooler"
+  },
+  {
+   "id": "Misc/Coffee/Office_Misc_Coffee_Machine_02",
+   "label": "Coffee Machine 02",
+   "category": "Misc",
+   "obj": "Misc/Coffee/Office_Misc_Coffee_Machine_02.model.json",
+   "tex": "Misc/Coffee/Office_Misc_Coffee_Machine_02.png",
+   "size": [
+    1.1,
+    1.1,
+    1.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.9091,
+   "role": "cooler"
+  },
+  {
+   "id": "Misc/Coffee/Office_Misc_Coffee_Machine_03",
+   "label": "Coffee Machine 03",
+   "category": "Misc",
+   "obj": "Misc/Coffee/Office_Misc_Coffee_Machine_03.model.json",
+   "tex": "Misc/Coffee/Office_Misc_Coffee_Machine_03.png",
+   "size": [
+    1.1,
+    1.1,
+    1.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.9091,
+   "role": "cooler"
+  },
+  {
+   "id": "Misc/Coffee/Office_Misc_Coffee_Machine_04",
+   "label": "Coffee Machine 04",
+   "category": "Misc",
+   "obj": "Misc/Coffee/Office_Misc_Coffee_Machine_04.model.json",
+   "tex": "Misc/Coffee/Office_Misc_Coffee_Machine_04.png",
+   "size": [
+    1.4,
+    1.5,
+    1.2
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.7143,
+   "role": "cooler"
+  },
+  {
+   "id": "Misc/Coffee/Office_Misc_Coffee_Mug",
+   "label": "Coffee Mug",
+   "category": "Misc",
+   "obj": "Misc/Coffee/Office_Misc_Coffee_Mug.model.json",
+   "tex": "Misc/Coffee/Office_Misc_Coffee_Mug.png",
+   "size": [
+    0.3,
+    0.3,
+    0.4
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Coffee/Office_Misc_Coffee_Pot_01",
+   "label": "Coffee Pot 01",
+   "category": "Misc",
+   "obj": "Misc/Coffee/Office_Misc_Coffee_Pot_01.model.json",
+   "tex": "Misc/Coffee/Office_Misc_Coffee_Pot_01.png",
+   "size": [
+    0.5,
+    0.5,
+    0.7
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Coffee/Office_Misc_Coffee_Pot_02",
+   "label": "Coffee Pot 02",
+   "category": "Misc",
+   "obj": "Misc/Coffee/Office_Misc_Coffee_Pot_02.model.json",
+   "tex": "Misc/Coffee/Office_Misc_Coffee_Pot_02.png",
+   "size": [
+    0.5,
+    0.5,
+    0.7
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Coffee/Office_Misc_Coffee_Stream",
+   "label": "Coffee Stream",
+   "category": "Misc",
+   "obj": "Misc/Coffee/Office_Misc_Coffee_Stream.model.json",
+   "tex": "Misc/Coffee/Office_Misc_Coffee_Stream.png",
+   "size": [
+    0.1,
+    0.7,
+    0.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_GameQoob",
+   "label": "Console GameQoob",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_GameQoob.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_GameQoob.png",
+   "size": [
+    0.7,
+    0.5,
+    0.8
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_GameQoob_Remote",
+   "label": "Console GameQoob Remote",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_GameQoob_Remote.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_GameQoob_Remote.png",
+   "size": [
+    0.5,
+    0.1,
+    0.4
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_Swotch_01",
+   "label": "Console Swotch 01",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_Swotch_01.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_Swotch_01.png",
+   "size": [
+    0.9,
+    0.7,
+    0.3
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_Swotch_02",
+   "label": "Console Swotch 02",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_Swotch_02.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_Swotch_02.png",
+   "size": [
+    0.9,
+    0.1,
+    0.6
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_Swotch_03",
+   "label": "Console Swotch 03",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_Swotch_03.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_Swotch_03.png",
+   "size": [
+    0.7,
+    0.5,
+    0.3
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_Swotch_04",
+   "label": "Console Swotch 04",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_Swotch_04.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_Swotch_04.png",
+   "size": [
+    0.7,
+    0.7,
+    0.3
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_Swotch_Remote_01",
+   "label": "Console Swotch Remote 01",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_Swotch_Remote_01.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_Swotch_Remote_01.png",
+   "size": [
+    0.1,
+    0.1,
+    0.6
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_Swotch_Remote_02",
+   "label": "Console Swotch Remote 02",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_Swotch_Remote_02.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_Swotch_Remote_02.png",
+   "size": [
+    0.1,
+    0.1,
+    0.6
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_Woo_01",
+   "label": "Console Woo 01",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_Woo_01.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_Woo_01.png",
+   "size": [
+    0.8,
+    0.8,
+    1.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.9091,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_Woo_02",
+   "label": "Console Woo 02",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_Woo_02.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_Woo_02.png",
+   "size": [
+    0.4,
+    0.8,
+    0.8
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_Woo_03",
+   "label": "Console Woo 03",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_Woo_03.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_Woo_03.png",
+   "size": [
+    0.7,
+    0.2,
+    0.7
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Console_Woo_Remote",
+   "label": "Console Woo Remote",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Console_Woo_Remote.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Console_Woo_Remote.png",
+   "size": [
+    0.1,
+    0.1,
+    0.7
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Door_01",
+   "label": "Door 01",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Door_01.model.json",
+   "tex": "Misc/Office_Misc_Door_01.png",
+   "size": [
+    1.4,
+    2.8,
+    0.3
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.7143,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Door_02",
+   "label": "Door 02",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Door_02.model.json",
+   "tex": "Misc/Office_Misc_Door_02.png",
+   "size": [
+    1.4,
+    2.8,
+    0.3
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.7143,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Fax",
+   "label": "Fax",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Fax.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Fax.png",
+   "size": [
+    1.2,
+    0.7,
+    1.2
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.8333,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Notebook",
+   "label": "Notebook",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Notebook.model.json",
+   "tex": "Misc/Office_Misc_Notebook.png",
+   "size": [
+    0.7,
+    0.2,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Notepad",
+   "label": "Notepad",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Notepad.model.json",
+   "tex": "Misc/Office_Misc_Notepad.png",
+   "size": [
+    0.3,
+    0.2,
+    0.3
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Organizer",
+   "label": "Organizer",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Organizer.model.json",
+   "tex": "Misc/Office_Misc_Organizer.png",
+   "size": [
+    1.0,
+    0.8,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_PC_01",
+   "label": "PC 01",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_PC_01.model.json",
+   "tex": "Misc/Electronics/Office_Misc_PC_01.png",
+   "size": [
+    1.3,
+    1.0,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.7692,
+   "role": "typewriter"
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_PC_02",
+   "label": "PC 02",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_PC_02.model.json",
+   "tex": "Misc/Electronics/Office_Misc_PC_02.png",
+   "size": [
+    1.0,
+    0.9,
+    0.8
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": "typewriter"
+  },
+  {
+   "id": "Misc/Office_Misc_Papers",
+   "label": "Papers",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Papers.model.json",
+   "tex": "Misc/Office_Misc_Papers.png",
+   "size": [
+    0.7,
+    0.3,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Phone",
+   "label": "Phone",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Phone.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Phone.png",
+   "size": [
+    0.6,
+    0.2,
+    0.5
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_PictureFrame_01",
+   "label": "PictureFrame 01",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_PictureFrame_01.model.json",
+   "tex": "Misc/Office_Misc_PictureFrame_01.png",
+   "size": [
+    0.5,
+    0.5,
+    0.2
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_PictureFrame_02",
+   "label": "PictureFrame 02",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_PictureFrame_02.model.json",
+   "tex": "Misc/Office_Misc_PictureFrame_02.png",
+   "size": [
+    0.4,
+    0.5,
+    0.2
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Plant_01",
+   "label": "Plant 01",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Plant_01.model.json",
+   "tex": "Misc/Office_Misc_Plant_01.png",
+   "size": [
+    0.5,
+    0.8,
+    0.5
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": "plant"
+  },
+  {
+   "id": "Misc/Office_Misc_Plant_02",
+   "label": "Plant 02",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Plant_02.model.json",
+   "tex": "Misc/Office_Misc_Plant_02.png",
+   "size": [
+    0.7,
+    0.8,
+    0.7
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": "plant"
+  },
+  {
+   "id": "Misc/Office_Misc_Plant_03",
+   "label": "Plant 03",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Plant_03.model.json",
+   "tex": "Misc/Office_Misc_Plant_03.png",
+   "size": [
+    0.8,
+    2.3,
+    0.8
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": "plant"
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Printer",
+   "label": "Printer",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Printer.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Printer.png",
+   "size": [
+    1.1,
+    0.7,
+    1.2
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "copy"
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_TV_Stand_01",
+   "label": "TV Stand 01",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_TV_Stand_01.model.json",
+   "tex": "Misc/Electronics/Office_Misc_TV_Stand_01.png",
+   "size": [
+    2.2,
+    1.4,
+    0.5
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.9091,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_TV_Stand_02",
+   "label": "TV Stand 02",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_TV_Stand_02.model.json",
+   "tex": "Misc/Electronics/Office_Misc_TV_Stand_02.png",
+   "size": [
+    2.2,
+    1.4,
+    0.5
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.9091,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_TV_Stand_03",
+   "label": "TV Stand 03",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_TV_Stand_03.model.json",
+   "tex": "Misc/Electronics/Office_Misc_TV_Stand_03.png",
+   "size": [
+    2.2,
+    1.4,
+    0.5
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.9091,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_TV_Wall_01",
+   "label": "TV Wall 01",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_TV_Wall_01.model.json",
+   "tex": "Misc/Electronics/Office_Misc_TV_Wall_01.png",
+   "size": [
+    2.2,
+    1.2,
+    0.3
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.9091,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_TV_Wall_02",
+   "label": "TV Wall 02",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_TV_Wall_02.model.json",
+   "tex": "Misc/Electronics/Office_Misc_TV_Wall_02.png",
+   "size": [
+    2.2,
+    1.2,
+    0.3
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.9091,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_TV_Wall_03",
+   "label": "TV Wall 03",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_TV_Wall_03.model.json",
+   "tex": "Misc/Electronics/Office_Misc_TV_Wall_03.png",
+   "size": [
+    2.2,
+    1.2,
+    0.3
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.9091,
+   "role": null
+  },
+  {
+   "id": "Misc/Electronics/Office_Misc_Tablet",
+   "label": "Tablet",
+   "category": "Misc",
+   "obj": "Misc/Electronics/Office_Misc_Tablet.model.json",
+   "tex": "Misc/Electronics/Office_Misc_Tablet.png",
+   "size": [
+    0.5,
+    0.1,
+    0.6
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Blue",
+   "label": "Traschcan Recycle Blue",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Blue.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Blue.png",
+   "size": [
+    0.9,
+    1.4,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Green",
+   "label": "Traschcan Recycle Green",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Green.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Green.png",
+   "size": [
+    0.9,
+    1.4,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Red",
+   "label": "Traschcan Recycle Red",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Red.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Red.png",
+   "size": [
+    0.9,
+    1.4,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Yellow",
+   "label": "Traschcan Recycle Yellow",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Yellow.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Traschcan_Recycle_Yellow.png",
+   "size": [
+    0.9,
+    1.4,
+    0.9
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Trashcan_Big_01",
+   "label": "Trashcan Big 01",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Trashcan_Big_01.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Trashcan_Big_01.png",
+   "size": [
+    0.7,
+    1.4,
+    0.7
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Trashcan_Big_02",
+   "label": "Trashcan Big 02",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Trashcan_Big_02.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Trashcan_Big_02.png",
+   "size": [
+    0.7,
+    1.4,
+    0.6
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Trashcan_Big_03",
+   "label": "Trashcan Big 03",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Trashcan_Big_03.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Trashcan_Big_03.png",
+   "size": [
+    0.7,
+    1.1,
+    0.7
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Trashcan_Big_04",
+   "label": "Trashcan Big 04",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Trashcan_Big_04.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Trashcan_Big_04.png",
+   "size": [
+    0.6,
+    1.4,
+    0.7
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Trashcan_Big_05",
+   "label": "Trashcan Big 05",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Trashcan_Big_05.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Trashcan_Big_05.png",
+   "size": [
+    0.7,
+    1.2,
+    0.5
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Trashcan_Small_01",
+   "label": "Trashcan Small 01",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Trashcan_Small_01.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Trashcan_Small_01.png",
+   "size": [
+    0.7,
+    0.6,
+    0.5
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Trashcan_Small_02",
+   "label": "Trashcan Small 02",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Trashcan_Small_02.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Trashcan_Small_02.png",
+   "size": [
+    0.6,
+    0.6,
+    0.6
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Trashcans/Office_Misc_Trashcan_Small_03",
+   "label": "Trashcan Small 03",
+   "category": "Misc",
+   "obj": "Misc/Trashcans/Office_Misc_Trashcan_Small_03.model.json",
+   "tex": "Misc/Trashcans/Office_Misc_Trashcan_Small_03.png",
+   "size": [
+    0.6,
+    0.6,
+    0.6
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Wall_Clock_01",
+   "label": "Wall Clock 01",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Wall_Clock_01.model.json",
+   "tex": "Misc/Office_Misc_Wall_Clock_01.png",
+   "size": [
+    0.9,
+    0.9,
+    0.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 1.0,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Wall_Clock_02",
+   "label": "Wall Clock 02",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Wall_Clock_02.model.json",
+   "tex": "Misc/Office_Misc_Wall_Clock_02.png",
+   "size": [
+    1.1,
+    0.7,
+    0.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.9091,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Wall_Corkboard_01",
+   "label": "Wall Corkboard 01",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Wall_Corkboard_01.model.json",
+   "tex": "Misc/Office_Misc_Wall_Corkboard_01.png",
+   "size": [
+    1.3,
+    1.0,
+    0.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.7692,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Wall_Corkboard_02",
+   "label": "Wall Corkboard 02",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Wall_Corkboard_02.model.json",
+   "tex": "Misc/Office_Misc_Wall_Corkboard_02.png",
+   "size": [
+    1.3,
+    1.0,
+    0.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.7692,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Wall_Graph",
+   "label": "Wall Graph",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Wall_Graph.model.json",
+   "tex": "Misc/Office_Misc_Wall_Graph.png",
+   "size": [
+    1.3,
+    1.0,
+    0.1
+   ],
+   "cells": [
+    1,
+    1
+   ],
+   "fit": 0.7692,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Whiteboard_01",
+   "label": "Whiteboard 01",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Whiteboard_01.model.json",
+   "tex": "Misc/Office_Misc_Whiteboard_01.png",
+   "size": [
+    2.2,
+    1.2,
+    0.2
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.9091,
+   "role": null
+  },
+  {
+   "id": "Misc/Office_Misc_Whiteboard_02",
+   "label": "Whiteboard 02",
+   "category": "Misc",
+   "obj": "Misc/Office_Misc_Whiteboard_02.model.json",
+   "tex": "Misc/Office_Misc_Whiteboard_02.png",
+   "size": [
+    2.2,
+    1.2,
+    0.2
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.9091,
+   "role": null
+  },
+  {
+   "id": "Tables/Office_Table_Brown_1x1_01",
+   "label": "Table Brown 1x1 01",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_Brown_1x1_01.model.json",
+   "tex": "Tables/Office_Table_Brown_1x1_01.png",
+   "size": [
+    1.6,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_Brown_1x1_02",
+   "label": "Table Brown 1x1 02",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_Brown_1x1_02.model.json",
+   "tex": "Tables/Office_Table_Brown_1x1_02.png",
+   "size": [
+    1.6,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_Brown_2x1_01",
+   "label": "Table Brown 2x1 01",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_Brown_2x1_01.model.json",
+   "tex": "Tables/Office_Table_Brown_2x1_01.png",
+   "size": [
+    3.2,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    3,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_Brown_2x1_02",
+   "label": "Table Brown 2x1 02",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_Brown_2x1_02.model.json",
+   "tex": "Tables/Office_Table_Brown_2x1_02.png",
+   "size": [
+    3.2,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    3,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_Brown_2x2_01",
+   "label": "Table Brown 2x2 01",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_Brown_2x2_01.model.json",
+   "tex": "Tables/Office_Table_Brown_2x2_01.png",
+   "size": [
+    3.0,
+    1.1,
+    3.0
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 1.0,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_Brown_2x2_02",
+   "label": "Table Brown 2x2 02",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_Brown_2x2_02.model.json",
+   "tex": "Tables/Office_Table_Brown_2x2_02.png",
+   "size": [
+    3.0,
+    1.1,
+    3.0
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 1.0,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_Brown_3x1_01",
+   "label": "Table Brown 3x1 01",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_Brown_3x1_01.model.json",
+   "tex": "Tables/Office_Table_Brown_3x1_01.png",
+   "size": [
+    4.8,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    5,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_Brown_3x1_02",
+   "label": "Table Brown 3x1 02",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_Brown_3x1_02.model.json",
+   "tex": "Tables/Office_Table_Brown_3x1_02.png",
+   "size": [
+    4.8,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    5,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_Coffee_01_Black",
+   "label": "Table Coffee 01 Black",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_Coffee_01_Black.model.json",
+   "tex": "Tables/Office_Table_Coffee_01_Black.png",
+   "size": [
+    2.5,
+    0.5,
+    1.2
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.8,
+   "role": "coffee-table"
+  },
+  {
+   "id": "Tables/Office_Table_Coffee_02_White",
+   "label": "Table Coffee 02 White",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_Coffee_02_White.model.json",
+   "tex": "Tables/Office_Table_Coffee_02_White.png",
+   "size": [
+    2.5,
+    0.5,
+    1.2
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.8,
+   "role": "coffee-table"
+  },
+  {
+   "id": "Tables/Office_Table_Coffee_03_Brown",
+   "label": "Table Coffee 03 Brown",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_Coffee_03_Brown.model.json",
+   "tex": "Tables/Office_Table_Coffee_03_Brown.png",
+   "size": [
+    2.5,
+    0.5,
+    1.2
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.8,
+   "role": "coffee-table"
+  },
+  {
+   "id": "Tables/Office_Table_White_1x1_01",
+   "label": "Table White 1x1 01",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_White_1x1_01.model.json",
+   "tex": "Tables/Office_Table_White_1x1_01.png",
+   "size": [
+    1.6,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_White_1x1_02",
+   "label": "Table White 1x1 02",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_White_1x1_02.model.json",
+   "tex": "Tables/Office_Table_White_1x1_02.png",
+   "size": [
+    1.6,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    2,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_White_2x1_01",
+   "label": "Table White 2x1 01",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_White_2x1_01.model.json",
+   "tex": "Tables/Office_Table_White_2x1_01.png",
+   "size": [
+    3.2,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    3,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_White_2x1_02",
+   "label": "Table White 2x1 02",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_White_2x1_02.model.json",
+   "tex": "Tables/Office_Table_White_2x1_02.png",
+   "size": [
+    3.2,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    3,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_White_2x2_01",
+   "label": "Table White 2x2 01",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_White_2x2_01.model.json",
+   "tex": "Tables/Office_Table_White_2x2_01.png",
+   "size": [
+    3.0,
+    1.1,
+    3.0
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 1.0,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_White_2x2_02",
+   "label": "Table White 2x2 02",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_White_2x2_02.model.json",
+   "tex": "Tables/Office_Table_White_2x2_02.png",
+   "size": [
+    3.0,
+    1.1,
+    3.0
+   ],
+   "cells": [
+    3,
+    3
+   ],
+   "fit": 1.0,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_White_3x1_01",
+   "label": "Table White 3x1 01",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_White_3x1_01.model.json",
+   "tex": "Tables/Office_Table_White_3x1_01.png",
+   "size": [
+    4.8,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    5,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  },
+  {
+   "id": "Tables/Office_Table_White_3x1_02",
+   "label": "Table White 3x1 02",
+   "category": "Tables",
+   "obj": "Tables/Office_Table_White_3x1_02.model.json",
+   "tex": "Tables/Office_Table_White_3x1_02.png",
+   "size": [
+    4.8,
+    1.1,
+    1.2
+   ],
+   "cells": [
+    5,
+    1
+   ],
+   "fit": 0.8333,
+   "role": "desk"
+  }
+ ]
+}

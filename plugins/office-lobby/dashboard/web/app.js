@@ -255,6 +255,146 @@
     { type: 'cooler',cx: 7,  cz: 11 },
   ];
 
+  // ---------- Voxel model catalog (3D Voxel Office Pack — MariaIsMe, CC BY 4.0) ----------
+  // Models live under assets/catalog/ and are measured + footprinted by
+  // tools/build-catalog.py. Each one is registered as a furniture type 'm:<id>'
+  // so palette, placement, persistence and interactables all work unchanged.
+  const CATALOG_BASE = 'assets/catalog/';
+  const CATALOG = (function () {
+    try {
+      if (typeof XMLHttpRequest === 'undefined') return null;
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', CATALOG_BASE + 'catalog.json', false);
+      xhr.send(null);
+      if (xhr.status >= 200 && xhr.status < 300) return JSON.parse(xhr.responseText);
+      console.warn('[catalog] catalog.json -> HTTP ' + xhr.status + '; procedural furniture only');
+    } catch (e) { console.warn('[catalog] unavailable: ' + e.message); }
+    return null;
+  })();
+  const MODEL_BY_TYPE = {};   // 'm:<id>' -> catalog entry
+  const MODEL_CACHE = {};     // obj path -> THREE.Mesh (shared geometry/material)
+
+  // Minimal OBJ -> BufferGeometry (positions/uv/normals, fan-triangulated faces).
+  // Voxel packs are flat-shaded and single-material, so this is enough and avoids
+  // depending on an ESM three.js loader.
+  function parseOBJ(text) {
+    const v = [], vt = [], vn = [];
+    const P = [], U = [], N = [];
+    const lines = text.split('\n');
+    for (let li = 0; li < lines.length; li++) {
+      const s = lines[li].trim();
+      if (!s || s[0] === '#') continue;
+      const parts = s.split(/\s+/);
+      if (parts[0] === 'v') { v.push(+parts[1], +parts[2], +parts[3]); }
+      else if (parts[0] === 'vt') { vt.push(+parts[1], +parts[2]); }
+      else if (parts[0] === 'vn') { vn.push(+parts[1], +parts[2], +parts[3]); }
+      else if (parts[0] === 'f') {
+        const f = parts.slice(1).map((tok) => {
+          const a = tok.split('/');
+          return { vi: (+a[0] - 1) | 0, ti: a[1] ? ((+a[1] - 1) | 0) : -1, ni: a[2] ? ((+a[2] - 1) | 0) : -1 };
+        });
+        for (let i = 1; i < f.length - 1; i++) {
+          const tri = [f[0], f[i], f[i + 1]];
+          for (let k = 0; k < 3; k++) {
+            const c = tri[k];
+            P.push(v[c.vi * 3], v[c.vi * 3 + 1], v[c.vi * 3 + 2]);
+            U.push(c.ti >= 0 ? vt[c.ti * 2] : 0, c.ti >= 0 ? vt[c.ti * 2 + 1] : 0);
+            if (c.ni >= 0) N.push(vn[c.ni * 3], vn[c.ni * 3 + 1], vn[c.ni * 3 + 2]);
+          }
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+    if (N.length) geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    else geo.computeVertexNormals();
+    return geo;
+  }
+
+  function loadModel(entry) {
+    return new Promise((resolve) => {
+      if (MODEL_CACHE[entry.obj]) return resolve(MODEL_CACHE[entry.obj]);
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', CATALOG_BASE + entry.obj, true);
+      xhr.onload = () => {
+        if (xhr.status < 200 || xhr.status >= 300) return resolve(null);
+        try {
+          const tex = new THREE.TextureLoader().load(CATALOG_BASE + entry.tex);
+          tex.magFilter = THREE.NearestFilter;
+          tex.minFilter = THREE.NearestFilter;
+          tex.colorSpace = THREE.SRGBColorSpace;
+          const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0, flatShading: true });
+          const mesh = new THREE.Mesh(parseOBJ(JSON.parse(xhr.responseText).obj || ''), mat);
+          mesh.scale.setScalar(entry.fit || 1);
+          mesh.castShadow = true; mesh.receiveShadow = true;
+          mesh.userData.agentRef = false;
+          MODEL_CACHE[entry.obj] = mesh;
+          resolve(mesh);
+        } catch (e) { console.warn('[catalog] parse failed ' + entry.obj + ': ' + e.message); resolve(null); }
+      };
+      xhr.onerror = () => resolve(null);
+      xhr.send(null);
+    });
+  }
+
+  function buildModelItem(item) {
+    const g = new THREE.Group();
+    const entry = MODEL_BY_TYPE[item.type];
+    if (!entry) return g;
+    if (MODEL_CACHE[entry.obj]) { g.add(MODEL_CACHE[entry.obj].clone(true)); return g; }
+    // placeholder until the OBJ arrives
+    const ph = box(Math.max(0.3, entry.size[0] * 0.8), 0.12, Math.max(0.3, entry.size[2] * 0.8), M.desk, 0, 0.06, 0, g);
+    loadModel(entry).then((mesh) => {
+      if (!mesh || !ph.parent) return;
+      ph.parent.remove(ph);
+      g.add(mesh.clone(true));
+    });
+    return g;
+  }
+
+  if (CATALOG && Array.isArray(CATALOG.models)) {
+    CATALOG.models.forEach((e) => {
+      const type = 'm:' + e.id;
+      MODEL_BY_TYPE[type] = e;
+      FURNITURE_TYPES[type] = {
+        label: e.label,
+        w: e.cells[0],
+        h: e.cells[1],
+        build: buildModelItem,
+        defaultFacing: 'S',
+        role: e.role || null,
+      };
+    });
+  }
+
+  // Default scene built from the voxel pack (falls back to procedural furniture).
+  const MODEL_LAYOUT = [
+    { type: 'm:Misc/Electronics/Office_Misc_Printer', cx: 1, cz: 1 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 8,  cz: 2 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 12, cz: 2 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 8,  cz: 5 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 12, cz: 5 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 8,  cz: 8 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 12, cz: 8 },
+    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 8,  cz: 3 },
+    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 12, cz: 3 },
+    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 8,  cz: 6 },
+    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 12, cz: 6 },
+    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 8,  cz: 9 },
+    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 12, cz: 9 },
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 9,  cz: 10 },
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 11, cz: 10 },
+    { type: 'm:Chairs/Office_Couch_Brown_01', cx: 1, cz: 8 },
+    { type: 'm:Misc/Office_Misc_Cabinet_01', cx: 14, cz: 8 },
+    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Machine_01', cx: 7, cz: 11 },
+    { type: 'm:Misc/Office_Misc_Plant_01', cx: 0,  cz: 0 },
+    { type: 'm:Misc/Office_Misc_Plant_01', cx: 15, cz: 0 },
+    { type: 'm:Misc/Office_Misc_Plant_01', cx: 0,  cz: 11 },
+    { type: 'm:Misc/Office_Misc_Plant_02', cx: 15, cz: 11 },
+    { type: 'm:Misc/Office_Misc_Plant_02', cx: 7,  cz: 0 },
+  ];
+
   let nextItemId = 1;
   function normalizeItem(it) {
     const t = FURNITURE_TYPES[it.type];
@@ -288,7 +428,8 @@
   }
 
   function defaultLayout() {
-    return DEFAULT_LAYOUT.map((it, i) => ({ id: i + 1, type: it.type, cx: it.cx, cz: it.cz, facing: it.facing }));
+    const source = (CATALOG && Array.isArray(CATALOG.models) && CATALOG.models.length) ? MODEL_LAYOUT : DEFAULT_LAYOUT;
+    return source.map((it, i) => ({ id: i + 1, type: it.type, cx: it.cx, cz: it.cz, facing: it.facing }));
   }
 
   let layout = loadLayout() || defaultLayout();
@@ -342,7 +483,16 @@
       const t = FURNITURE_TYPES[it.type];
       const cells = [];
       for (let dx = 0; dx < t.w; dx++) for (let dz = 0; dz < t.h; dz++) cells.push([it.cx + dx, it.cz + dz]);
-      if (it.type === 'desk') interactables.push({ id: 'desk', label: 'desk', cells });
+      const role = (FURNITURE_TYPES[it.type] || {}).role;
+      if (it.type.indexOf('m:') === 0) {
+        if (role === 'desk') interactables.push({ id: 'desk', label: 'desk', cells });
+        else if (role === 'typewriter') interactables.push({ id: 'typewriter', label: 'typewriter', cells });
+        else if (role === 'lobby') interactables.push({ id: 'lobby', label: 'lobby sofa', cells });
+        else if (role === 'copy') interactables.push({ id: 'copy', label: 'copy machine', cells });
+        else if (role === 'cooler') interactables.push({ id: 'cooler', label: 'water cooler', cells });
+        else if (role === 'study') interactables.push({ id: 'study', label: 'study shelf', cells });
+      }
+      else if (it.type === 'desk') interactables.push({ id: 'desk', label: 'desk', cells });
       else if (it.type === 'typewriter') interactables.push({ id: 'typewriter', label: 'typewriter', cells });
       else if (it.type === 'copy') interactables.push({ id: 'copy', label: 'copy machine', cells });
       else if (it.type === 'sofa') interactables.push({ id: 'lobby', label: 'lobby sofa', cells });
@@ -812,9 +962,36 @@
     btn.addEventListener('click', () => {
       pendingType = btn.dataset.type;
       document.querySelectorAll('#design-bar .pal-btn').forEach(b => b.classList.toggle('active', b === btn));
+      const sel = document.getElementById('model-pick');
+      if (sel) sel.selectedIndex = 0;
       if (designMode) updateHint();
     });
   });
+
+  // Catalog picker: every imported voxel model is placeable from here.
+  (function initModelPicker() {
+    const sel = document.getElementById('model-pick');
+    if (!sel || !CATALOG || !Array.isArray(CATALOG.models)) return;
+    const groups = {};
+    CATALOG.models.forEach(e => { (groups[e.category] = groups[e.category] || []).push(e); });
+    Object.keys(groups).sort().forEach(cat => {
+      const og = document.createElement('optgroup');
+      og.label = cat;
+      groups[cat].forEach(e => {
+        const o = document.createElement('option');
+        o.value = 'm:' + e.id;
+        o.textContent = e.label;
+        og.appendChild(o);
+      });
+      sel.appendChild(og);
+    });
+    sel.addEventListener('change', () => {
+      if (!sel.value) return;
+      pendingType = sel.value;
+      document.querySelectorAll('#design-bar .pal-btn').forEach(b => b.classList.remove('active'));
+      if (designMode) updateHint();
+    });
+  })();
 
   document.getElementById('design-delete').addEventListener('click', () => {
     if (selectedItemId === null) return;

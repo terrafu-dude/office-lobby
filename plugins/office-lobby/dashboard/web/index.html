@@ -99,6 +99,7 @@
   #design-bar .pal-btn { pointer-events: auto; background:rgb(35,38,51); color:rgb(232,230,223); border:1px solid rgb(58,63,77); border-radius:6px; padding:6px 10px; font-size:11px; cursor:pointer; letter-spacing:.5px; }
   #design-bar .pal-btn:hover { background:rgb(46,50,66); }
   #design-bar .pal-btn.active { border-color:rgb(143,211,255); color:rgb(143,211,255); }
+  #model-pick { pointer-events: auto; background:rgb(35,38,51); color:rgb(232,230,223); border:1px solid rgb(58,63,77); border-radius:6px; padding:6px 8px; font-size:11px; max-width:230px; }
   .talk-row { display:flex; gap:6px; margin-top:8px; }
   #talk-input { flex:1; min-width:0; background:rgb(29,32,41); border:1px solid rgb(58,63,77); border-radius:6px; color:rgb(232,230,223); padding:7px 9px; font-size:12px; outline:none; }
   #talk-input:focus { border-color:rgb(143,211,255); }
@@ -143,6 +144,9 @@
       <button class="pal-btn" data-type="cooler">Cooler</button>
       <button class="pal-btn" data-type="copy">Copy</button>
     </div>
+    <select id="model-pick" title="Catalog models — 3D Voxel Office Pack (MariaIsMe, CC BY 4.0)">
+      <option value="">— Catalog —</option>
+    </select>
     <div class="actions">
       <button id="design-delete" disabled>Delete</button>
       <button id="design-reset">Reset layout</button>
