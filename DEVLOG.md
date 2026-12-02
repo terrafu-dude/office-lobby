@@ -163,3 +163,12 @@ Not tracked on kanban board (implemented in code before kanban tickets were crea
 - M3 (t_4c56b0a3) — Hermes plugin hooks (plugin.yaml + event bridge + status indicator) — done ✅ (t_7b977d38 archived, not started)
 
 Note: Milestones 2 and 3 (task hand-offs, design editor) were implemented in the code before the kanban board was set up, but are not tracked on the kanban board. Milestone 2 (messaging + talk) is implemented — see the Milestone 2 entry above.
+
+---
+
+## Next — Dashboard integration (spec'd, not started)
+
+Standalone prototype is at M3. The next track wires it into the running Hermes
+**web dashboard** with real fleet/kanban/chat data: **[docs/MILESTONES-DASHBOARD.md](docs/MILESTONES-DASHBOARD.md)**
+(`D0` contract → `D1` ship as a dashboard plugin → `D2` real profiles →
+`D3` real kanban → `D5` live WS bridge → `D4` real Talk → `D6` persistence/theming/packaging).
