@@ -2,7 +2,7 @@
 /**
  * Static checks for office-lobby. No deps.
  *
- * One app, one copy — everything lives under plugins/office-lobby/:
+ * One app, one copy — everything lives under :
  * - node --check the app (dashboard/web/app.js, source.js) and the desktop
  *   host (desktop/plugin.js, checked as ESM)
  * - index.html must not load a CDN (three.js is vendored)
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const P = (...p) => join(root, ...p)
-const PKG = 'plugins/office-lobby'
+const PKG = '.'
 let fail = 0
 const ok = (m) => console.log(`ok - ${m}`)
 const bad = (m) => { console.error(`FAIL - ${m}`); fail++ }

@@ -13,7 +13,7 @@ import re
 import shutil
 
 SRC = "/home/david/Downloads/3D Voxel Office Pack - Obj File"
-DST = "plugins/office-lobby/dashboard/web/assets/catalog"
+DST = "dashboard/web/assets/catalog"
 
 ROLES = [
     (r"^Chairs/Office_Couch", "lobby"),

@@ -14,21 +14,23 @@ There is no second UI.
 ## One product, two hosts
 
 ```
-plugins/office-lobby/                    ← the ONE product
-├─ plugin.yaml                           manifest (desktop entry point)
+office-lobby/                            ← this repo IS the plugin (root = package)
+├─ plugin.yaml                           manifest (name, entry point, listens)
+├─ __init__.py                           package marker (plugin loader)
 ├─ dashboard/
 │  ├─ manifest.json                      "Office" tab (dashboard loader)
 │  ├─ entry.js                           dashboard host: iframe → web/
 │  └─ web/                               THE APP (single copy)
 │     ├─ index.html  app.js  source.js
 │     ├─ vendor/three.min.js
+│     ├─ assets/catalog/                 voxel models + catalog.json (Git LFS)
 │     └─ fixtures/hermes-sample.json
 └─ desktop/
    └─ plugin.js                          desktop host: iframe → web/ (same doc)
 ```
 
 - **Dashboard host** — `dashboard/entry.js` registers the `Office` tab and embeds
-  `web/index.html` at `/dashboard-plugins/office-lobby/web/index.html`.
+  `web/index.html` at `/dashboard-web/index.html`.
 - **Desktop host** — `desktop/plugin.js` registers `/office` + a sidebar row and
   embeds the *same* `web/index.html` URL in an iframe.
 - Both hosts are thin; all behaviour lives in `web/app.js` (+ `web/source.js`).
@@ -43,20 +45,21 @@ Desktop base URL: resolves from `localStorage['office.base']` → `host.state.ga
 
 **Dashboard (local-hermes container)**
 ```bash
-docker compose cp plugins/office-lobby hermes:/opt/data/plugins/office-lobby   # or tar
-docker compose exec -u 1000:1000 hermes hermes config set plugins.enabled '["services","office-lobby"]'
+# install straight from GitHub (the repo root is the plugin package)
+docker compose exec -T hermes hermes plugins install terrafu-dude/office-lobby --enable
 docker compose restart hermes
+# or: web dashboard → Plugins → Install → identifier `terrafu-dude/office-lobby`
 # open http://127.0.0.1:9120 → log in → Office tab
 ```
 The plugin must be in `plugins.enabled` or asset routes 404 ("Plugin not found").
 
 **Desktop app** — install the unified package (or copy the desktop half to
-`~/.hermes/desktop-plugins/office-lobby/plugin.js`); set `office.base` if the
+`~/.hermes/desktop-plugin.js`); set `office.base` if the
 dashboard isn't on `http://127.0.0.1:9120`.
 
 **Standalone dev (simulated, no Hermes)**
 ```bash
-cd plugins/office-lobby/dashboard/web && python3 -m http.server 8080
+cd dashboard/web && python3 -m http.server 8080
 # open http://localhost:8080/index.html
 ```
 
@@ -148,7 +151,7 @@ node tests/check.mjs
 ## Furniture catalog (3D Voxel Office Pack)
 
 119 voxel models (chairs, couches, tables, cubicles, cabinets, plants, electronics,
-coffee, decor) live in `plugins/office-lobby/dashboard/web/assets/catalog/`.
+coffee, decor) live in `dashboard/web/assets/catalog/`.
 `tools/build-catalog.py` imports them from the pack, measures each bounding box,
 derives a grid footprint + uniform fit scale, guesses a role, and writes
 `catalog.json`. In the app every model registers as a furniture type `m:<id>`, so
@@ -182,7 +185,7 @@ dropdown in Design mode).
 ## Repo layout
 
 ```
-plugins/office-lobby/   the product (dashboard + desktop hosts, web app + catalog)
+   the product (dashboard + desktop hosts, web app + catalog)
 tests/check.mjs         static checks
 tools/build-catalog.py  import/measure the voxel pack -> catalog.json
 CREDITS.md              3D asset attribution (CC BY 4.0)

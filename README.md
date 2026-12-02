@@ -10,5 +10,5 @@ contract, game design, and milestone status.
 
 ```bash
 node tests/check.mjs                         # static checks
-cd plugins/office-lobby/dashboard/web && python3 -m http.server 8080   # standalone demo
+cd dashboard/web && python3 -m http.server 8080   # standalone demo
 ```
