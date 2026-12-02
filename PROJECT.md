@@ -1,0 +1,154 @@
+# Hermes Office Lobby
+
+A three.js office for your Hermes fleet: profiles appear as people — active ones at
+their desks with live thought/reply bubbles, idle ones in the lobby — plus an
+event-driven kanban board, a message log, and task papers that get carried and
+handed off.
+
+**One app, two hosts.** The office is a single embedded three.js app; the Hermes
+**web dashboard** and the Hermes **Desktop app** each embed the *same* document.
+There is no second UI.
+
+---
+
+## One product, two hosts
+
+```
+plugins/office-lobby/                    ← the ONE product
+├─ plugin.yaml                           manifest (desktop entry point)
+├─ dashboard/
+│  ├─ manifest.json                      "Office" tab (dashboard loader)
+│  ├─ entry.js                           dashboard host: iframe → web/
+│  └─ web/                               THE APP (single copy)
+│     ├─ index.html  app.js  source.js
+│     ├─ vendor/three.min.js
+│     └─ fixtures/hermes-sample.json
+└─ desktop/
+   └─ plugin.js                          desktop host: iframe → web/ (same doc)
+```
+
+- **Dashboard host** — `dashboard/entry.js` registers the `Office` tab and embeds
+  `web/index.html` at `/dashboard-plugins/office-lobby/web/index.html`.
+- **Desktop host** — `desktop/plugin.js` registers `/office` + a sidebar row and
+  embeds the *same* `web/index.html` URL in an iframe.
+- Both hosts are thin; all behaviour lives in `web/app.js` (+ `web/source.js`).
+
+Desktop base URL: resolves from `localStorage['office.base']` → `host.state.gateway`
+→ default `http://127.0.0.1:9120`. Session token: `window.HERMES_DASHBOARD_SESSION_TOKEN`
+→ `window.__HERMES_SESSION_TOKEN__` → `localStorage['office.token']` → gateway state.
+
+---
+
+## Run
+
+**Dashboard (local-hermes container)**
+```bash
+docker compose cp plugins/office-lobby hermes:/opt/data/plugins/office-lobby   # or tar
+docker compose exec -u 1000:1000 hermes hermes config set plugins.enabled '["services","office-lobby"]'
+docker compose restart hermes
+# open http://127.0.0.1:9120 → log in → Office tab
+```
+The plugin must be in `plugins.enabled` or asset routes 404 ("Plugin not found").
+
+**Desktop app** — install the unified package (or copy the desktop half to
+`~/.hermes/desktop-plugins/office-lobby/plugin.js`); set `office.base` if the
+dashboard isn't on `http://127.0.0.1:9120`.
+
+**Standalone dev (simulated, no Hermes)**
+```bash
+cd plugins/office-lobby/dashboard/web && python3 -m http.server 8080
+# open http://localhost:8080/index.html
+```
+
+---
+
+## Data layer (`web/source.js`)
+
+One interface, two adapters — the scene never knows which:
+
+| method | purpose |
+|---|---|
+| `roster()` | agents: `{name, role, color, skin, sysop?}` (D2: from `/api/status`) |
+| `tasks()` | board: `{id, title, who, col, startedAt, real?}` (D3: from kanban) |
+| `messages()` | message log |
+| `createTask(input)` / `assign(id, who)` | write to the real board (D3) |
+| `talk(profile, text)` | instruction → profile session (D4, configurable endpoint) |
+| `subscribe(fn)` | events; replays current `bridge.mode` |
+| `start()` / `getMode()` | lifecycle / `simulated` \| `real` |
+
+Globals: `HERMES_SOURCE_ADAPTER` (`simulated`\|`hermes`), `HERMES_SOURCE_FIXTURE`,
+`HERMES_API_BASE`, `HERMES_TALK_PATH`.
+
+### Event envelope
+```json
+{ "type": "agent.state", "ts": 1735740001234, "data": { "name": "Ada", "state": "thinking" } }
+```
+Types: `agent.state`, `agent.context`, `task.created|started|completed|assigned`,
+`message.delta`, `thinking.delta`, `tool.start`, `bridge.mode`.
+
+### Live bridge (D5)
+`subscribe()` opens the dashboard WebSocket `/api/ws?token=<session token>`,
+maps office-relevant events, reconnects with exponential backoff, and falls back
+to 15 s polling when the socket is unavailable.
+
+### Real kanban (D3)
+`GET /api/plugins/kanban/board`, `POST /api/plugins/kanban/tasks`,
+`PATCH /api/plugins/kanban/tasks/{id}` — Bearer session token. Hermes statuses map
+to office columns: `todo|triage|scheduled|ready` → **todo**; `running|blocked|review`
+→ **doing**; `done|archived` → **done**. Timestamps are epoch **seconds** (rebased ×1000).
+
+---
+
+## Game design
+
+- **Vision:** a gamified office that reflects the real state of the fleet (tasks,
+  context, messages, thinking) and lets you direct it.
+- **Player:** observes and instructs bots; creates bots (= profiles); designs the office.
+- **Core loop:** give the AI a task → it asks when needed → otherwise you watch the
+  office and build rooms. Items represent tool calls; a bot claims a task paper,
+  carries it, hands it off (e.g. a disk to the sysop for deploys).
+- **Style:** low poly, leaning pixel-art/voxel on objects.
+- **Rooms:** desks/cubicles (seat assignment), copy room (tool callers), lobby (rest),
+  study (skills), talking area (graphic artist). Grid-based, expandable.
+- **Kanban:** in-game board mirroring Hermes columns, extended with assignee +
+  elapsed time; extends the real Hermes board rather than forking it.
+
+---
+
+## Milestones
+
+| ID | Milestone | Status |
+|---|---|---|
+| M0 | three.js office, walking agents, clickable info menu | ✅ |
+| M1 | in-game kanban + task papers | ✅ |
+| M2 | messaging log + Talk | ✅ |
+| M3 | Hermes plugin hooks / event bridge (simulated → real) | ✅ |
+| D0 | event/API contract + source adapter + fixture | ✅ |
+| D1 | packaged as Hermes dashboard plugin (single app) | ✅ |
+| D2 | real roster — profiles → agents | ✅ |
+| D3 | real kanban — extend the Hermes board | ✅ |
+| D5 | live event bridge over `/api/ws` | ✅ |
+| D4 | real Talk + message log | ✅ (endpoint configurable — confirm route) |
+| D6 | persistence, theming, packaging + checks | ✅ (layout still localStorage) |
+
+**Open items:** confirm the real profile-turn endpoint for D4; move layout
+persistence server-side; instanced meshes/LOD beyond ~8 agents; stable
+`DASHBOARD_SESSION_TOKEN` so the WS survives gateway restarts.
+
+---
+
+## Checks
+
+```bash
+node tests/check.mjs
+```
+`node --check` on the app, no CDN, no 6-digit hex colours, manifests name
+`office-lobby`, vendored three.js.
+
+## Repo layout
+
+```
+plugins/office-lobby/   the product (dashboard + desktop hosts, web app)
+tests/check.mjs         static checks
+package.json            dev-only (three.js dependency)
+```

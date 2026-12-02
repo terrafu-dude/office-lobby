@@ -1,16 +1,18 @@
-# Hermes plugin manifest — Hermes Office Lobby (three.js office scene)
+# Hermes Office Lobby — ONE plugin, TWO hosts.
 #
-# This plugin ships the office scene as a web-dashboard extension: an "Office"
-# nav tab (dashboard/manifest.json) hosting the scene from dashboard/web/.
-# The dashboard loader keys it by directory name, so `name` must be
+# ONE three.js app lives in dashboard/web/. Two thin hosts embed it:
+#   - dashboard/entry.js  -> dashboard "Office" tab (iframe of web/)
+#   - desktop/plugin.js   -> Hermes Desktop "Office" page (iframe of the SAME
+#                            web/ document served at /dashboard-plugins/<id>/)
+# The dashboard loader keys plugins by directory name, so `name` must be
 # "office-lobby" (see _dashboard_name_taken in web_server_dashboard.py).
 name: office-lobby
-version: 0.2.0
-description: "A three.js office scene for the Hermes fleet: active profiles sit at their desks with live thought + reply bubbles, idle ones wait in the lobby. Dashboard tab host for the standalone office app (web/)."
+version: 0.3.0
+description: "A three.js office for the Hermes fleet: profiles as people at desks or in the lobby, live thought/reply bubbles, an event-driven kanban and message log. One app, embedded by both the web dashboard tab and the Desktop app."
 author: "terrafu-dude"
 license: MIT
 kind: standalone
-entry_point: dashboard/web/app.js
+entry_point: desktop/plugin.js
 capabilities:
   - tasks
   - agent-state
@@ -28,4 +30,5 @@ tags:
   - office
   - threejs
   - dashboard
+  - desktop
   - visualization
