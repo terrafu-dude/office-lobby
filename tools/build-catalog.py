@@ -20,7 +20,7 @@ ROLES = [
     (r"^Chairs/Office_Chair", "chair"),
     (r"^Tables/Office_Table_Coffee", "coffee-table"),
     (r"^Tables/Office_Table", "desk"),
-    (r"^Cubicles/", "cubicle"),
+    (r"^Cubicles/", "desk"),
     (r"^Misc/Electronics/Office_Misc_Printer", "copy"),
     (r"^Misc/Electronics/Office_Misc_PC", "typewriter"),
     (r"^Misc/Coffee/Office_Misc_Coffee_Machine", "cooler"),

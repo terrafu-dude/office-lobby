@@ -368,31 +368,75 @@
     });
   }
 
-  // Default scene built from the voxel pack (falls back to procedural furniture).
+  // Designed default office: cubicle pods (east), open desks (west), lounge,
+  // coffee station and copy corner (south). `rot` orients a model (chairs face
+  // their desk, couch faces the room); `y` lifts countertop items onto a surface.
   const MODEL_LAYOUT = [
-    { type: 'm:Misc/Electronics/Office_Misc_Printer', cx: 1, cz: 1 },
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 8,  cz: 2 },
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 12, cz: 2 },
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 8,  cz: 5 },
+    // ---- cubicle pods: 3x3 cells, open side faces south (+Z) ----
+    { type: 'm:Cubicles/Office_Cubicle_Regular_01', cx: 9,  cz: 1 },
+    { type: 'm:Cubicles/Office_Cubicle_White_01',   cx: 12, cz: 1 },
+    { type: 'm:Cubicles/Office_Cubicle_Dark_01',    cx: 9,  cz: 5 },
+    { type: 'm:Cubicles/Office_Cubicle_Light_01',   cx: 12, cz: 5 },
+    // desks inside the pods (the cubicle models are hollow shells)
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 9,  cz: 1 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 12, cz: 1 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 9,  cz: 5 },
     { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 12, cz: 5 },
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 8,  cz: 8 },
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 12, cz: 8 },
-    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 8,  cz: 3 },
-    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 12, cz: 3 },
-    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 8,  cz: 6 },
-    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 12, cz: 6 },
-    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 8,  cz: 9 },
-    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 12, cz: 9 },
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 9,  cz: 10 },
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 11, cz: 10 },
-    { type: 'm:Chairs/Office_Couch_Brown_01', cx: 1, cz: 8 },
-    { type: 'm:Misc/Office_Misc_Cabinet_01', cx: 14, cz: 8 },
-    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Machine_01', cx: 7, cz: 11 },
-    { type: 'm:Misc/Office_Misc_Plant_01', cx: 0,  cz: 0 },
+    // monitors on those desks (screens toward the seat, i.e. south)
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 10, cz: 1, y: 1.1, rot: 0 },
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 13, cz: 1, y: 1.1, rot: 0 },
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 10, cz: 5, y: 1.1, rot: 0 },
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 13, cz: 5, y: 1.1, rot: 0 },
+    // chairs at the pod entrances, rotated so the back faces south -> facing north
+    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 10, cz: 2, rot: 180 },
+    { type: 'm:Chairs/Office_Chair_White_01', cx: 13, cz: 2, rot: 180 },
+    { type: 'm:Chairs/Office_Chair_Black_01', cx: 10, cz: 6, rot: 180 },
+    { type: 'm:Chairs/Office_Chair_Brown_02', cx: 13, cz: 6, rot: 180 },
+
+    // ---- open desks (west) ----
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 0, cz: 2 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 4, cz: 2 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 0, cz: 5 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 4, cz: 5 },
+    { type: 'm:Chairs/Office_Chair_Brown_03', cx: 1, cz: 3, rot: 180 },
+    { type: 'm:Chairs/Office_Chair_White_02', cx: 5, cz: 3, rot: 180 },
+    { type: 'm:Chairs/Office_Chair_Brown_04', cx: 1, cz: 6, rot: 180 },
+    { type: 'm:Chairs/Office_Chair_White_03', cx: 5, cz: 6, rot: 180 },
+    // writing stations: monitor + paper on two of the open desks
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 1, cz: 2, y: 1.1, rot: 0 },
+    { type: 'm:Misc/Office_Misc_Papers', cx: 2, cz: 2, y: 1.12 },
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 5, cz: 5, y: 1.1, rot: 0 },
+    { type: 'm:Misc/Office_Misc_Notebook', cx: 4, cz: 5, y: 1.12 },
+
+    // ---- lounge (south-west) ----
+    { type: 'm:Chairs/Office_Couch_Brown_01', cx: 0, cz: 9, rot: 180 },
+    { type: 'm:Tables/Office_Table_Coffee_01_Black', cx: 1, cz: 8 },
+    { type: 'm:Misc/Office_Misc_Plant_01', cx: 0, cz: 11 },
+    { type: 'm:Misc/Office_Misc_Plant_02', cx: 3, cz: 11 },
+
+    // ---- coffee station (counter-height appliances on the table) ----
+    { type: 'm:Tables/Office_Table_Brown_3x1_01', cx: 6, cz: 9 },
+    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Machine_01', cx: 6, cz: 9, y: 1.1 },
+    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Mug', cx: 7, cz: 9, y: 1.1 },
+    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Pot_01', cx: 8, cz: 9, y: 1.1 },
+
+    // ---- meeting nook (south-east) ----
+    { type: 'm:Tables/Office_Table_Brown_3x1_02', cx: 9, cz: 10 },
+    { type: 'm:Chairs/Office_Chair_Black_02', cx: 9,  cz: 9,  rot: 0 },
+    { type: 'm:Chairs/Office_Chair_White_04', cx: 11, cz: 11, rot: 180 },
+
+    // ---- copy corner (south-east) ----
+    { type: 'm:Misc/Electronics/Office_Misc_Printer', cx: 14, cz: 10 },
+    { type: 'm:Misc/Office_Misc_Cabinet_01', cx: 15, cz: 9 },
+    { type: 'm:Misc/Office_Misc_Cabinet_02', cx: 15, cz: 7, rot: 270 },
+    { type: 'm:Misc/Trashcans/Office_Misc_Trashcan_Small_01', cx: 13, cz: 11 },
+
+    // ---- plants + wall decor ----
     { type: 'm:Misc/Office_Misc_Plant_01', cx: 15, cz: 0 },
-    { type: 'm:Misc/Office_Misc_Plant_01', cx: 0,  cz: 11 },
-    { type: 'm:Misc/Office_Misc_Plant_02', cx: 15, cz: 11 },
-    { type: 'm:Misc/Office_Misc_Plant_02', cx: 7,  cz: 0 },
+    { type: 'm:Misc/Office_Misc_Plant_02', cx: 8, cz: 11 },
+    { type: 'm:Misc/Electronics/Office_Misc_TV_Wall_01', cx: 4, cz: 0, y: 1.9 },
+    { type: 'm:Misc/Office_Misc_Wall_Clock_01', cx: 7, cz: 0, y: 2.1 },
+    { type: 'm:Misc/Office_Misc_PictureFrame_01', cx: 1, cz: 0, y: 1.8 },
   ];
 
   let nextItemId = 1;
@@ -403,7 +447,9 @@
     if (!Number.isFinite(cx) || !Number.isFinite(cz)) return null;
     if (cx < 0 || cz < 0 || cx + t.w > GRID_W || cz + t.h > GRID_H) return null;
     const facing = it.facing === 'N' ? 'N' : 'S';
-    return { id: typeof it.id === 'number' ? it.id : nextItemId++, type: it.type, cx, cz, facing: t.defaultFacing ? facing : undefined };
+    const rot = [0, 90, 180, 270].indexOf(it.rot) >= 0 ? it.rot : 0;
+    const y = Number.isFinite(it.y) && it.y > 0 ? it.y : 0;
+    return { id: typeof it.id === 'number' ? it.id : nextItemId++, type: it.type, cx, cz, facing: t.defaultFacing ? facing : undefined, rot, y };
   }
 
   function loadLayout() {
@@ -422,14 +468,14 @@
 
   function saveLayout() {
     try {
-      const out = layout.map(it => ({ type: it.type, cx: it.cx, cz: it.cz, facing: it.facing }));
+      const out = layout.map(it => ({ type: it.type, cx: it.cx, cz: it.cz, facing: it.facing, rot: it.rot || 0, y: it.y || 0 }));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(out));
     } catch (e) { /* storage unavailable — non-fatal */ }
   }
 
   function defaultLayout() {
     const source = (CATALOG && Array.isArray(CATALOG.models) && CATALOG.models.length) ? MODEL_LAYOUT : DEFAULT_LAYOUT;
-    return source.map((it, i) => ({ id: i + 1, type: it.type, cx: it.cx, cz: it.cz, facing: it.facing }));
+    return source.map((it, i) => ({ id: i + 1, type: it.type, cx: it.cx, cz: it.cz, facing: it.facing, rot: it.rot || 0, y: it.y || 0 }));
   }
 
   let layout = loadLayout() || defaultLayout();
@@ -448,7 +494,8 @@
     const t = FURNITURE_TYPES[item.type];
     const g = t.build(item);
     const { x, z } = footprintCenter(item);
-    g.position.set(x, 0, z);
+    g.position.set(x, item.y || 0, z);
+    if (item.rot) g.rotation.y = (item.rot * Math.PI) / 180;
     g.traverse(o => { o.userData.itemId = item.id; });
     scene.add(g);
     furnitureGroups.set(item.id, { item, group: g });
@@ -472,8 +519,8 @@
 
   // Rug center (decor, non-blocking)
   {
-    const { x, z } = cellToWorld(7, 6);
-    box(3.2, 0.03, 2.4, M.rug, x + 0.5, 0.02, z + 0.5);
+    const { x, z } = cellToWorld(1, 9);
+    box(3.6, 0.03, 2.6, M.rug, x + 0.5, 0.02, z + 0.5);
   }
 
   // ---------- Interactable objects (derived from furniture) ----------
@@ -851,6 +898,7 @@
   // ---------- Design mode ----------
   let designMode = false;
   let pendingType = 'desk';
+  let pendingRot = 0;
   let selectedItemId = null;
   let dragItemId = null;
   let dragStart = null;
@@ -900,6 +948,8 @@
     selectedItemId = id;
     updateSelectionRing();
     updateDeleteButton();
+    const rotBtn = document.getElementById('design-rotate');
+    if (rotBtn) rotBtn.disabled = id === null;
   }
 
   function updateSelectionRing() {
@@ -998,6 +1048,20 @@
     deleteItem(selectedItemId);
   });
 
+  function rotateSelected() {
+    if (selectedItemId === null) { pendingRot = (pendingRot + 90) % 360; updateHint(); return; }
+    const it = itemById(selectedItemId);
+    if (!it) return;
+    it.rot = ((it.rot || 0) + 90) % 360;
+    removeFurnitureGroup(it.id);
+    addFurnitureGroup(it);
+    recomputeBlocked(layout);
+    rebuildInteractables();
+    saveLayout();
+    updateHint();
+  }
+  document.getElementById('design-rotate').addEventListener('click', rotateSelected);
+
   document.getElementById('design-reset').addEventListener('click', () => {
     layout = defaultLayout();
     nextItemId = layout.length + 1;
@@ -1015,10 +1079,15 @@
     saveLayout();
   }
 
+  // Countertop items (monitors, coffee machines) sit on a desk/table when one is
+  // under the cursor instead of taking floor space.
+  const SURFACE_ROLES = { typewriter: 1.1, cooler: 1.1 };
   function placeItem(type, cx, cz) {
-    if (!cellsFree(type, cx, cz, null)) return false;
     const t = FURNITURE_TYPES[type];
-    const item = { id: nextItemId++, type, cx, cz };
+    const surfY = t && t.role && SURFACE_ROLES[t.role];
+    const free = cellsFree(type, cx, cz, null);
+    if (!free && surfY === undefined) return false;
+    const item = { id: nextItemId++, type, cx, cz, rot: pendingRot, y: free ? 0 : surfY };
     if (type === 'desk') item.facing = t.defaultFacing || 'S';
     layout.push(item);
     addFurnitureGroup(item);
@@ -1146,6 +1215,10 @@
     if ((e.key === 'Delete' || e.key === 'Backspace') && selectedItemId !== null) {
       e.preventDefault();
       deleteItem(selectedItemId);
+    }
+    if (e.key === 'r' || e.key === 'R') {
+      e.preventDefault();
+      rotateSelected();
     }
   });
 

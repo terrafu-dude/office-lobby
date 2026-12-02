@@ -308,7 +308,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Dark_02",
@@ -326,7 +326,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Dark_03",
@@ -344,7 +344,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Dark_04",
@@ -362,7 +362,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Dark_05",
@@ -380,7 +380,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Light_01",
@@ -398,7 +398,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Light_02",
@@ -416,7 +416,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Light_03",
@@ -434,7 +434,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Light_04",
@@ -452,7 +452,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Light_05",
@@ -470,7 +470,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Regular_01",
@@ -488,7 +488,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Regular_02",
@@ -506,7 +506,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Regular_03",
@@ -524,7 +524,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Regular_04",
@@ -542,7 +542,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_Regular_05",
@@ -560,7 +560,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_White_01",
@@ -578,7 +578,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_White_02",
@@ -596,7 +596,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_White_03",
@@ -614,7 +614,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_White_04",
@@ -632,7 +632,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Cubicles/Office_Cubicle_White_05",
@@ -650,7 +650,7 @@
     3
    ],
    "fit": 0.9375,
-   "role": "cubicle"
+   "role": "desk"
   },
   {
    "id": "Misc/Office_Misc_Cabinet_01",
