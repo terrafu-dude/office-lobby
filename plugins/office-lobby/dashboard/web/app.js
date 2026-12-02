@@ -241,7 +241,7 @@
   // --- Major vs prop classification ---
   // A type is MAJOR when cells[0]*cells[1] >= 2 OR its role is one of the work
   // zones. Everything else (1x1 decor) is a PROP and never blocks a cell.
-  const MAJOR_ROLES = ['desk', 'lobby', 'copy', 'study', 'cooler', 'typewriter'];
+  const MAJOR_ROLES = ['desk', 'lobby', 'copy', 'study', 'cooler', 'typewriter', 'chair'];
   // procedural types have no `role`, map by type key to the role names above
   const PROC_ROLE = { desk: 'desk', sofa: 'lobby', shelf: 'study', copy: 'copy', cooler: 'cooler', typewriter: 'typewriter' };
   function typeRole(type) {
@@ -478,13 +478,16 @@
     if (!t) return null;
     const cx = Math.round(it.cx), cz = Math.round(it.cz);
     if (!Number.isFinite(cx) || !Number.isFinite(cz)) return null;
-    if (cx < 0 || cz < 0 || cx + t.w > GRID_W || cz + t.h > GRID_H) return null;
-    const facing = it.facing === 'N' ? 'N' : 'S';
+    // Normalise rotation BEFORE the bounds check so a 90°/270° multi-cell
+    // footprint is validated against its rotated (swapped) width/height.
     const rot = [0, 90, 180, 270].indexOf(it.rot) >= 0 ? it.rot : 0;
+    const { w, h } = rotSize({ type: it.type, rot });
+    if (cx < 0 || cz < 0 || cx + w > GRID_W || cz + h > GRID_H) return null;
+    const facing = it.facing === 'N' ? 'N' : 'S';
     const y = Number.isFinite(it.y) && it.y > 0 ? it.y : 0;
     const ox = Number.isFinite(it.ox) ? Math.max(0, Math.min(1, Math.round(it.ox / 0.05) * 0.05)) : 0.5;
     const oz = Number.isFinite(it.oz) ? Math.max(0, Math.min(1, Math.round(it.oz / 0.05) * 0.05)) : 0.5;
-    return { id: typeof it.id === 'number' ? it.id : nextItemId++, type: it.type, cx: it.cx, cz: it.cz, ox, oz, facing: t.defaultFacing ? facing : undefined, rot, y };
+    return { id: typeof it.id === 'number' ? it.id : nextItemId++, type: it.type, cx, cz, ox, oz, facing: t.defaultFacing ? facing : undefined, rot, y };
   }
 
   function loadLayout() {
@@ -1175,11 +1178,19 @@
   // found by raycasting straight down. 0 = floor.
   const _downOrigin = new THREE.Vector3();
   const _downDir = new THREE.Vector3(0, -1, 0);
+  const MAX_PROP_SUPPORT = 1.35;   // desk/table height; never a wall or cabinet top
   function surfaceHeightAt(x, z) {
     _downOrigin.set(x, 8, z);
     raycaster.set(_downOrigin, _downDir);
     const hits = raycaster.intersectObjects(majorFurnitureMeshes(), false);
-    return hits.length ? hits[0].point.y : 0;
+    for (let i = 0; i < hits.length; i++) {
+      const hit = hits[i];
+      const n = hit.face && hit.face.normal;
+      if (!n || n.y < 0.6) continue;                  // only upward-facing surfaces
+      if (hit.point.y > MAX_PROP_SUPPORT) continue;   // skip cubicle walls / cabinet tops
+      return hit.point.y;
+    }
+    return 0;                                         // floor
   }
 
   // Compute a prop's cell + sub-grid offset + surface height from a world point.
