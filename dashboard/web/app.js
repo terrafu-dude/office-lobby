@@ -455,7 +455,7 @@
     { type: 'm:Misc/Office_Misc_Plant_02', cx: 3, cz: 11 },
 
     // ---- coffee station (counter-height appliances on the table) ----
-    { type: 'm:Tables/Office_Table_Brown_3x1_01', cx: 6, cz: 9 },
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 6, cz: 9 },
     { type: 'm:Misc/Coffee/Office_Misc_Coffee_Machine_01', cx: 6, cz: 9, y: 1.1 },
     { type: 'm:Misc/Coffee/Office_Misc_Coffee_Mug', cx: 7, cz: 9, y: 1.1 },
     { type: 'm:Misc/Coffee/Office_Misc_Coffee_Pot_01', cx: 8, cz: 9, y: 1.1 },
