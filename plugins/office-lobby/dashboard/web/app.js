@@ -1001,7 +1001,7 @@
     updateSelectionRing();
     updateDeleteButton();
     const rotBtn = document.getElementById('design-rotate');
-    if (rotBtn) rotBtn.disabled = id === null;
+    if (rotBtn) rotBtn.disabled = false;   // always usable: no selection rotates the pending type
     updateRotateLabel();
   }
 
@@ -1067,6 +1067,8 @@
     designMode = on;
     designBtn.classList.toggle('active', on);
     designBar.classList.toggle('open', on);
+    const rb = document.getElementById('design-rotate');
+    if (rb) rb.disabled = !on;
     gridOverlay.visible = on;
     highlight.visible = false;
     selectionRing.visible = false;
