@@ -13,10 +13,9 @@ author: "terrafu-dude"
 license: MIT
 kind: standalone
 entry_point: desktop/plugin.js
-capabilities:
-  - tasks
-  - agent-state
-  - context-updates
+# No capability declarations: this plugin registers no tools and makes no
+# host-owned LLM calls, so it needs none of the valid ids (conversation.cards,
+# gateway.platform_actions, llm.*). See hermes_cli/plugin_capabilities.py.
 listens:
   - tasks
   - agent.state
