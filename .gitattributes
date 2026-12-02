@@ -1,3 +1,1 @@
 # Git LFS — 3D assets (3D Voxel Office Pack, CC BY 4.0). See CREDITS.md.
-dashboard/web/assets/catalog/**/*.model.json filter=lfs diff=lfs merge=lfs -text
-dashboard/web/assets/catalog/**/*.png filter=lfs diff=lfs merge=lfs -text
