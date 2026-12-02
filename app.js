@@ -368,14 +368,17 @@
   }
 
   // ---------- Agents ----------
-  const agentDefs = [
+  // Data comes from the single source adapter (source.js, docs/CONTRACT.md).
+  // The simulated adapter reads fixtures/hermes-sample.json; the inline list
+  // below is only a fallback if source.js is absent.
+  const agentDefs = (window.source && window.source.roster()) || [
     { name: 'Ada',  role: 'Coder',          color: 0x4f8fd0, skin: 0xf2c9a0 },
     { name: 'Bo',   role: 'Tool Caller',    color: 0x4fa06a, skin: 0xe0b08a },
     { name: 'Cy',   role: 'Graphic Artist', color: 0xd06a9c, skin: 0xf2d2b0 },
     { name: 'Dev',  role: 'Writer',         color: 0xd0a04f, skin: 0xdba67e },
     { name: 'Sam',  role: 'Sysop',          color: 0x9a6ad0, skin: 0xe8c49a },
-  ];
-  const SYSOP_NAME = 'Sam';
+  ].filter(a => a && a.name);
+  const SYSOP_NAME = ((agentDefs.find(a => a.sysop) || agentDefs[agentDefs.length - 1]) || {}).name || 'Sam';
 
   const THINK_LINES = ['thinking…', 'hmm…', 'let me check…', 'task incoming…', 'pondering…'];
   const CHAT_LINES = ['ping!', 'did you see that?', 'on my way!', 'nice work!', 'hmm, interesting…', 'sync?'];
@@ -965,8 +968,10 @@
     const input = el('talk-input');
     const text = (input.value || '').trim();
     if (!text) return;
-    const short = text.length > 60 ? text.slice(0, 57) + '…' : text;
-    setBubble(a, 'On it — ' + short, 'chat', 3);
+    // Route the instruction through the source adapter (emits thinking.delta +
+    // message.delta, which the scene renders as a bubble + log entry). The
+    // walk below is game behaviour and stays local.
+    if (window.source && window.source.talk) window.source.talk(a.def.name, text);
     a.interactTarget = null;
     // walk toward a random free target cell
     let target = null;
@@ -1022,7 +1027,7 @@
 
   // ---------- Kanban board (simulated) ----------
   const now0 = Date.now();
-  const kanbanTasks = [
+  const kanbanTasks = (window.source && window.source.tasks()) || [
     { id: 1, title: 'Wire Hermes kanban bindings', who: 'Ada', col: 'doing', startedAt: now0 - 14 * 60000 },
     { id: 2, title: 'Polish copy-room interaction', who: 'Bo', col: 'doing', startedAt: now0 - 6 * 60000 },
     { id: 3, title: 'Sketch lobby sofa assets', who: 'Cy', col: 'todo', startedAt: null },
@@ -1096,8 +1101,10 @@
     handoffPaper.rotation.y += dt * 6;
     handoffPaper.rotation.x = Math.sin(k * Math.PI) * 0.5;
     if (k >= 1) {
-      // complete: reassign task to sysop, hand the paper over
-      h.task.who = SYSOP_NAME;
+      // complete: reassign the task to the sysop via the source adapter
+      // (emits task.assigned -> applyEvent updates the shared board), then
+      // hand the paper over.
+      if (window.source && window.source.assign) window.source.assign(h.task.id, SYSOP_NAME);
       h.fromAgent.carrying = null;
       h.toAgent.carrying = h.task.title;
       handoffPaper.visible = false;
@@ -1145,7 +1152,7 @@
   setInterval(() => { if (kanbanEl.classList.contains('open')) renderKanban(); }, 1000);
 
   // ---------- Bot-to-bot messaging log (simulated) ----------
-  const messages = [
+  const messages = (window.source && window.source.messages && window.source.messages()) || [
     { from: 'Ada', to: 'Bo', text: 'ping!', at: '09:12:04' },
     { from: 'Bo', to: 'Cy', text: 'on my way!', at: '09:12:31' },
     { from: 'Cy', to: 'Dev', text: 'mockups nearly done — take a look?', at: '09:13:05' },
@@ -1178,176 +1185,101 @@
   document.getElementById('messages-btn').addEventListener('click', () => toggleMessages());
   document.getElementById('messages-close').addEventListener('click', () => toggleMessages(false));
 
-  // ---------- Hermes event bridge ----------
-  // Subscribes to Hermes events (tasks, agent state changes, context updates)
-  // and applies them to the office scene. When no real backend is present
-  // (no window.HERMES_BRIDGE_ENDPOINT), falls back to a simulated event
-  // source that emits realistic events on a timer.
+  // ---------- Data source (source.js, docs/CONTRACT.md) ----------
+  // The scene reads all office data and events through the source adapter.
+  // 'simulated' replays fixtures/hermes-sample.json offline; 'hermes' will
+  // talk to the live Hermes dashboard (D2+). Events use the { type, ts, data }
+  // envelope documented in docs/CONTRACT.md. No 3D/game logic lives here —
+  // only data routing.
   let nextBridgeTaskId = 100;
-  const BRIDGE_TASK_TITLES = [
-    'Wire Hermes kanban bindings', 'Polish copy-room interaction', 'Sketch lobby sofa assets',
-    'Write DEVLOG milestone notes', 'Add Hermes event bridge', 'Refactor agent walking',
-    'Sync agent state panel', 'Audit lobby layout persistence',
-  ];
-  const BRIDGE_MESSAGE_LINES = [
-    'ping — are you on the board?', 'tests green, nice work', 'handing this off soon',
-    'syncing state…', 'take a look at the diff', 'blocked on review?', 'nice work!',
-  ];
-  function randomBridgeEvent() {
-    const roll = Math.random();
-    const names = agents.map(a => a.def.name);
-    const who = names[Math.floor(Math.random() * names.length)];
-    if (roll < 0.30) {
-      // agent state change
-      const states = ['idle', 'walking', 'interacting', 'thinking'];
-      const s = states[Math.floor(Math.random() * states.length)];
-      return { type: 'agent.state', data: { name: who, state: s, task: s === 'interacting' ? BRIDGE_TASK_TITLES[Math.floor(Math.random() * BRIDGE_TASK_TITLES.length)] : undefined } };
-    } else if (roll < 0.45) {
-      // context update
-      return { type: 'context.update', data: { name: who, ctx: 20 + Math.floor(Math.random() * 75) } };
-    } else if (roll < 0.60) {
-      // new task
-      return { type: 'task.created', data: { id: nextBridgeTaskId++, title: BRIDGE_TASK_TITLES[Math.floor(Math.random() * BRIDGE_TASK_TITLES.length)], who, col: 'todo' } };
-    } else if (roll < 0.78) {
-      // start a todo task
-      const todo = kanbanTasks.find(t => t.col === 'todo');
-      if (todo) return { type: 'task.started', data: { id: todo.id, who: todo.who } };
-      return randomBridgeEvent();
-    } else if (roll < 0.88) {
-      // complete a doing task
-      const doing = kanbanTasks.filter(t => t.col === 'doing');
-      if (doing.length) {
-        const t = doing[Math.floor(Math.random() * doing.length)];
-        return { type: 'task.completed', data: { id: t.id } };
+
+  // Apply a contract event to the scene. Task/state changes mutate the live
+  // kanbanTasks array (shared with source.tasks()).
+  function applyEvent(ev) {
+    if (!ev || !ev.type) return;
+    const d = ev.data || {};
+    switch (ev.type) {
+      case 'task.created': {
+        if (kanbanTasks.some(t => t.id === d.id)) break;
+        kanbanTasks.push({ id: d.id != null ? d.id : nextBridgeTaskId++, title: d.title || 'Untitled task', who: d.who || 'unassigned', col: d.col || 'todo', startedAt: d.startedAt || null });
+        updateTaskPapers();
+        if (kanbanEl.classList.contains('open')) renderKanban();
+        break;
       }
-      return randomBridgeEvent();
-    } else {
-      // bot-to-bot message
-      const to = names[Math.floor(Math.random() * names.length)];
-      return { type: 'message', data: { from: who, to: to === who ? names[(names.indexOf(who) + 1) % names.length] : to, text: BRIDGE_MESSAGE_LINES[Math.floor(Math.random() * BRIDGE_MESSAGE_LINES.length)] } };
+      case 'task.started': {
+        const t = kanbanTasks.find(t => t.id === d.id);
+        if (t) {
+          t.col = 'doing';
+          t.startedAt = d.startedAt || Date.now();
+          if (d.who) t.who = d.who;
+        }
+        updateTaskPapers();
+        if (kanbanEl.classList.contains('open')) renderKanban();
+        break;
+      }
+      case 'task.completed': {
+        const t = kanbanTasks.find(t => t.id === d.id);
+        if (t) t.col = 'done';
+        updateTaskPapers();
+        if (kanbanEl.classList.contains('open')) renderKanban();
+        break;
+      }
+      case 'task.assigned': {
+        const t = kanbanTasks.find(t => t.id === d.id);
+        if (t && d.who) t.who = d.who;
+        updateTaskPapers();
+        if (kanbanEl.classList.contains('open')) renderKanban();
+        break;
+      }
+      case 'agent.state': {
+        const a = agents.find(a => a.def.name === d.name);
+        if (!a) break;
+        const s = d.state;
+        if (s === 'walking') startWalk(a);
+        else if (s === 'interacting') {
+          a.state = 'interacting';
+          a.stateTimer = 2 + Math.random() * 2;
+          a.task = d.task || 'working…';
+          setBubble(a, a.task, 'thinking', 2.2);
+        } else if (s === 'thinking') {
+          a.state = 'thinking';
+          a.stateTimer = 1.5 + Math.random() * 2;
+          if (d.task) setBubble(a, d.task, 'thinking', 2);
+        } else {
+          a.state = 'idle';
+          a.stateTimer = 0.5 + Math.random();
+        }
+        if (d.task) a.task = d.task;
+        break;
+      }
+      case 'agent.context': {
+        const a = agents.find(a => a.def.name === d.name);
+        if (!a) break;
+        const v = Number(d.ctx);
+        if (!isNaN(v)) a.ctx = Math.max(0, Math.min(100, Math.round(v)));
+        break;
+      }
+      case 'thinking.delta': {
+        const a = agents.find(a => a.def.name === d.name);
+        if (a && d.text) setBubble(a, d.text, 'thinking', 2);
+        break;
+      }
+      case 'tool.start': {
+        if (!d.name) break;
+        messages.push({ from: d.name, to: 'tools', text: '▸ ' + (d.label || d.tool || 'tool'), at: new Date().toLocaleTimeString() });
+        if (messages.length > 60) messages.shift();
+        if (messagesEl.classList.contains('open')) renderMessages();
+        break;
+      }
+      case 'message.delta': {
+        if (!d.from || !d.text) break;
+        messages.push({ from: d.from, to: d.to || '—', text: d.text, at: d.at || new Date().toLocaleTimeString() });
+        if (messages.length > 60) messages.shift();
+        if (messagesEl.classList.contains('open')) renderMessages();
+        break;
+      }
     }
   }
-
-  const bridge = (function () {
-    const listeners = [];
-    let mode = 'simulated';
-    let started = false;
-
-    function applyEvent(ev) {
-      if (!ev || !ev.type) return;
-      const d = ev.data || {};
-      switch (ev.type) {
-        case 'task.created': {
-          if (kanbanTasks.some(t => t.id === d.id)) break;
-          kanbanTasks.push({ id: d.id != null ? d.id : nextBridgeTaskId++, title: d.title || 'Untitled task', who: d.who || 'unassigned', col: d.col || 'todo', startedAt: d.startedAt || null });
-          updateTaskPapers();
-          if (kanbanEl.classList.contains('open')) renderKanban();
-          break;
-        }
-        case 'task.started': {
-          const t = kanbanTasks.find(t => t.id === d.id);
-          if (t) {
-            t.col = 'doing';
-            t.startedAt = d.startedAt || Date.now();
-            if (d.who) t.who = d.who;
-          }
-          updateTaskPapers();
-          if (kanbanEl.classList.contains('open')) renderKanban();
-          break;
-        }
-        case 'task.completed': {
-          const t = kanbanTasks.find(t => t.id === d.id);
-          if (t) t.col = 'done';
-          updateTaskPapers();
-          if (kanbanEl.classList.contains('open')) renderKanban();
-          break;
-        }
-        case 'agent.state': {
-          const a = agents.find(a => a.def.name === d.name);
-          if (!a) break;
-          const s = d.state;
-          if (s === 'walking') startWalk(a);
-          else if (s === 'interacting') {
-            a.state = 'interacting';
-            a.stateTimer = 2 + Math.random() * 2;
-            a.task = d.task || 'working…';
-            setBubble(a, a.task, 'thinking', 2.2);
-          } else if (s === 'thinking') {
-            a.state = 'thinking';
-            a.stateTimer = 1.5 + Math.random() * 2;
-            if (d.task) setBubble(a, d.task, 'thinking', 2);
-          } else {
-            a.state = 'idle';
-            a.stateTimer = 0.5 + Math.random();
-          }
-          if (d.task) a.task = d.task;
-          break;
-        }
-        case 'context.update': {
-          const a = agents.find(a => a.def.name === d.name);
-          if (!a) break;
-          const v = Number(d.ctx);
-          if (!isNaN(v)) a.ctx = Math.max(0, Math.min(100, Math.round(v)));
-          break;
-        }
-        case 'message': {
-          if (!d.from || !d.text) break;
-          messages.push({ from: d.from, to: d.to || '—', text: d.text, at: d.at || new Date().toLocaleTimeString() });
-          if (messages.length > 60) messages.shift();
-          if (messagesEl.classList.contains('open')) renderMessages();
-          break;
-        }
-      }
-    }
-
-    function emit(ev) {
-      listeners.forEach(fn => { try { fn(ev); } catch (e) { console.error('[hermes-bridge] listener error:', e); } });
-    }
-    function subscribe(fn) {
-      listeners.push(fn);
-      // replay current mode so new subscribers (e.g. status indicator) see it
-      try { fn({ type: 'bridge.mode', data: { mode } }); } catch (e) { console.error('[hermes-bridge] mode replay error:', e); }
-      return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); };
-    }
-
-    function startSimulated(reason) {
-      if (started) return;
-      started = true;
-      mode = 'simulated';
-      console.info('[hermes-bridge] ' + (reason || 'no backend endpoint') + ' — simulation mode');
-      emit({ type: 'bridge.mode', data: { mode: 'simulated' } });
-      setTimeout(() => emit(randomBridgeEvent()), 800);
-      setInterval(() => emit(randomBridgeEvent()), 2600);
-    }
-    function startReal(endpoint) {
-      try {
-        const es = new EventSource(endpoint);
-        es.onopen = () => { mode = 'real'; console.info('[hermes-bridge] connected to real backend at ' + endpoint); emit({ type: 'bridge.mode', data: { mode: 'real' } }); };
-        es.onmessage = e => { try { emit(JSON.parse(e.data)); } catch (err) { console.warn('[hermes-bridge] bad event payload:', err); } };
-        es.onerror = () => {
-          try { es.close(); } catch (_) {}
-          startSimulated('backend connection failed');
-        };
-        return;
-      } catch (err) {
-        console.warn('[hermes-bridge] EventSource unavailable, falling back to simulation:', err);
-      }
-      startSimulated('EventSource unavailable');
-    }
-
-    // apply events internally — subscribers via subscribe() get a copy
-    subscribe(applyEvent);
-
-    const endpoint = window.HERMES_BRIDGE_ENDPOINT || null;
-    if (endpoint) startReal(endpoint); else startSimulated();
-
-    return {
-      emit, subscribe,
-      getMode: () => mode,
-      startSimulated,
-      startReal,
-    };
-  })();
 
   // ---------- Plugin status indicator (topbar) ----------
   const statusEl = document.getElementById('plugin-status');
@@ -1360,12 +1292,26 @@
     if (statusLabel) statusLabel.textContent = real ? 'Plugin: Connected' : 'Plugin: Simulated';
     statusEl.title = real ? 'Plugin status: connected to Hermes' : 'Plugin status: simulation mode';
   }
-  bridge.subscribe(ev => {
-    if (ev && ev.type === 'bridge.mode') renderPluginStatus(ev.data && ev.data.mode);
-  });
 
+  // Subscribe the scene to the source's event stream: bridge.mode drives the
+  // topbar status indicator, everything else animates the office. Registered
+  // after renderPluginStatus so the synchronous bridge.mode replay on
+  // subscribe() sees statusEl/statusLabel already initialized.
+  if (window.source) {
+    const sourceAPI = window.source;
+    sourceAPI.subscribe(ev => {
+      try {
+        if (ev && ev.type === 'bridge.mode') renderPluginStatus(ev.data && ev.data.mode);
+        applyEvent(ev);
+      } catch (err) { console.error('[source] apply error:', err); }
+    });
+    if (sourceAPI.start) sourceAPI.start();
+  } else {
+    renderPluginStatus('simulated');
+    console.warn('[source] source.js not loaded — running with inline simulated data');
+  }
   // Diagnostics/debug hook (harmless in production)
-  window.__hermes = { agents, scene, camera, renderer, updateCamera, openMenu, startHandoff, getSysop, handoffState: () => handoffAnim, getLayout: () => layout, designMode: () => designMode, setDesignMode, getSelected: () => selectedItemId, bridge: () => bridge.getMode(), bridgeSubscribe: (fn) => bridge.subscribe(fn), bridgeEmit: (ev) => bridge.emit(ev), cellScreenPos: (cx, cz) => { const v = new THREE.Vector3(cx - halfW + 0.5, 0, cz - halfH + 0.5); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight }; } };
+  window.__hermes = { agents, scene, camera, renderer, updateCamera, openMenu, startHandoff, getSysop, handoffState: () => handoffAnim, getLayout: () => layout, designMode: () => designMode, setDesignMode, getSelected: () => selectedItemId, sourceMode: () => (window.source ? window.source.getMode() : 'none'), sourceState: () => (window.source ? window.source.getState() : null), cellScreenPos: (cx, cz) => { const v = new THREE.Vector3(cx - halfW + 0.5, 0, cz - halfH + 0.5); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight }; } };
 
   // ---------- Main loop ----------
   // setTimeout-driven (not requestAnimationFrame) so the simulation keeps
