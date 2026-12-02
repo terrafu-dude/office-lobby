@@ -93,9 +93,9 @@
   function recomputeBlocked(items) {
     blocked.clear();
     items.forEach(it => {
-      const t = FURNITURE_TYPES[it.type];
-      if (!t) return;
-      for (let dx = 0; dx < t.w; dx++) for (let dz = 0; dz < t.h; dz++) {
+      if (isPropType(it.type)) return;         // props never block cells
+      const { w, h } = rotSize(it);
+      for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) {
         const cx = it.cx + dx, cz = it.cz + dz;
         if (cx >= 0 && cz >= 0 && cx < GRID_W && cz < GRID_H) blocked.add(cx + ',' + cz);
       }
@@ -106,22 +106,25 @@
     return blocked.has(cx + ',' + cz);
   }
   function footprintCenter(item) {
-    const t = FURNITURE_TYPES[item.type];
-    return { x: item.cx - halfW + t.w / 2, z: item.cz - halfH + t.h / 2 };
+    const { w, h } = rotSize(item);
+    return { x: item.cx - halfW + w / 2, z: item.cz - halfH + h / 2 };
   }
-  function cellsFree(type, cx, cz, ignoreId) {
+  function cellsFree(type, cx, cz, ignoreId, rot) {
     const t = FURNITURE_TYPES[type];
     if (!t) return false;
+    const r = ((rot || 0) % 360 + 360) % 360;
+    let w = t.w, h = t.h;
+    if (r === 90 || r === 270) { const tmp = w; w = h; h = tmp; }
     let selfCells = null;
     if (ignoreId !== undefined && ignoreId !== null) {
       const it = layout.find(i => i.id === ignoreId);
       if (it) {
-        const ot = FURNITURE_TYPES[it.type];
+        const { w: sw, h: sh } = rotSize(it);
         selfCells = new Set();
-        for (let dx = 0; dx < ot.w; dx++) for (let dz = 0; dz < ot.h; dz++) selfCells.add((it.cx + dx) + ',' + (it.cz + dz));
+        for (let dx = 0; dx < sw; dx++) for (let dz = 0; dz < sh; dz++) selfCells.add((it.cx + dx) + ',' + (it.cz + dz));
       }
     }
-    for (let dx = 0; dx < t.w; dx++) for (let dz = 0; dz < t.h; dz++) {
+    for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) {
       const ccx = cx + dx, ccz = cz + dz;
       if (ccx < 0 || ccz < 0 || ccx >= GRID_W || ccz >= GRID_H) return false;
       const key = ccx + ',' + ccz;
@@ -234,6 +237,36 @@
     cooler:     { label: 'Water cooler', w: 1, h: 1, build: buildCooler },
     copy:       { label: 'Copy machine', w: 1, h: 1, build: buildCopy },
   };
+
+  // --- Major vs prop classification ---
+  // A type is MAJOR when cells[0]*cells[1] >= 2 OR its role is one of the work
+  // zones. Everything else (1x1 decor) is a PROP and never blocks a cell.
+  const MAJOR_ROLES = ['desk', 'lobby', 'copy', 'study', 'cooler', 'typewriter'];
+  // procedural types have no `role`, map by type key to the role names above
+  const PROC_ROLE = { desk: 'desk', sofa: 'lobby', shelf: 'study', copy: 'copy', cooler: 'cooler', typewriter: 'typewriter' };
+  function typeRole(type) {
+    const t = FURNITURE_TYPES[type];
+    if (!t) return null;
+    if (String(type).indexOf('m:') === 0) return t.role || null;
+    return PROC_ROLE[type] || null;
+  }
+  function isMajorType(type) {
+    const t = FURNITURE_TYPES[type];
+    if (!t) return true;                 // unknown -> treat as major/blocking
+    if (t.w * t.h >= 2) return true;
+    const r = typeRole(type);
+    return !!r && MAJOR_ROLES.indexOf(r) >= 0;
+  }
+  function isPropType(type) { return !isMajorType(type); }
+
+  // Rotated footprint dimensions (swap w/h at 90/270 for collision/bounds/ring)
+  function rotSize(item) {
+    const t = FURNITURE_TYPES[item.type];
+    let w = t ? t.w : 1, h = t ? t.h : 1;
+    const r = ((item.rot || 0) % 360 + 360) % 360;
+    if (r === 90 || r === 270) { const tmp = w; w = h; h = tmp; }
+    return { w, h };
+  }
 
   const DEFAULT_LAYOUT = [
     { type: 'copy',  cx: 1, cz: 1 },
@@ -449,7 +482,9 @@
     const facing = it.facing === 'N' ? 'N' : 'S';
     const rot = [0, 90, 180, 270].indexOf(it.rot) >= 0 ? it.rot : 0;
     const y = Number.isFinite(it.y) && it.y > 0 ? it.y : 0;
-    return { id: typeof it.id === 'number' ? it.id : nextItemId++, type: it.type, cx, cz, facing: t.defaultFacing ? facing : undefined, rot, y };
+    const ox = Number.isFinite(it.ox) ? Math.max(0, Math.min(1, Math.round(it.ox / 0.05) * 0.05)) : 0.5;
+    const oz = Number.isFinite(it.oz) ? Math.max(0, Math.min(1, Math.round(it.oz / 0.05) * 0.05)) : 0.5;
+    return { id: typeof it.id === 'number' ? it.id : nextItemId++, type: it.type, cx: it.cx, cz: it.cz, ox, oz, facing: t.defaultFacing ? facing : undefined, rot, y };
   }
 
   function loadLayout() {
@@ -468,14 +503,14 @@
 
   function saveLayout() {
     try {
-      const out = layout.map(it => ({ type: it.type, cx: it.cx, cz: it.cz, facing: it.facing, rot: it.rot || 0, y: it.y || 0 }));
+      const out = layout.map(it => ({ type: it.type, cx: it.cx, cz: it.cz, ox: it.ox != null ? it.ox : 0.5, oz: it.oz != null ? it.oz : 0.5, facing: it.facing, rot: it.rot || 0, y: it.y || 0 }));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(out));
     } catch (e) { /* storage unavailable — non-fatal */ }
   }
 
   function defaultLayout() {
     const source = (CATALOG && Array.isArray(CATALOG.models) && CATALOG.models.length) ? MODEL_LAYOUT : DEFAULT_LAYOUT;
-    return source.map((it, i) => ({ id: i + 1, type: it.type, cx: it.cx, cz: it.cz, facing: it.facing, rot: it.rot || 0, y: it.y || 0 }));
+    return source.map((it, i) => ({ id: i + 1, type: it.type, cx: it.cx, cz: it.cz, ox: it.ox != null ? it.ox : 0.5, oz: it.oz != null ? it.oz : 0.5, facing: it.facing, rot: it.rot || 0, y: it.y || 0 }));
   }
 
   let layout = loadLayout() || defaultLayout();
@@ -493,7 +528,18 @@
   function addFurnitureGroup(item) {
     const t = FURNITURE_TYPES[item.type];
     const g = t.build(item);
-    const { x, z } = footprintCenter(item);
+    let x, z;
+    if (isPropType(item.type)) {
+      // props: place within the cell (sub-grid offset), on the stored surface height
+      const base = cellToWorld(item.cx, item.cz);
+      const ox = item.ox != null ? item.ox : 0.5;
+      const oz = item.oz != null ? item.oz : 0.5;
+      x = base.x + (ox - 0.5) * CELL;
+      z = base.z + (oz - 0.5) * CELL;
+    } else {
+      const c = footprintCenter(item);        // majors keep cell snapping
+      x = c.x; z = c.z;
+    }
     g.position.set(x, item.y || 0, z);
     if (item.rot) g.rotation.y = (item.rot * Math.PI) / 180;
     g.traverse(o => { o.userData.itemId = item.id; });
@@ -527,9 +573,11 @@
   function rebuildInteractables() {
     interactables = [];
     layout.forEach(it => {
+      if (isPropType(it.type)) return;         // props are not interactables
       const t = FURNITURE_TYPES[it.type];
+      const { w, h } = rotSize(it);
       const cells = [];
-      for (let dx = 0; dx < t.w; dx++) for (let dz = 0; dz < t.h; dz++) cells.push([it.cx + dx, it.cz + dz]);
+      for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) cells.push([it.cx + dx, it.cz + dz]);
       const role = (FURNITURE_TYPES[it.type] || {}).role;
       if (it.type.indexOf('m:') === 0) {
         if (role === 'desk') interactables.push({ id: 'desk', label: 'desk', cells });
@@ -903,6 +951,7 @@
   let dragItemId = null;
   let dragStart = null;
   let dragMoved = false;
+  let dragGrip = null;
 
   const gridOverlay = new THREE.Group();
   {
@@ -950,26 +999,32 @@
     updateDeleteButton();
     const rotBtn = document.getElementById('design-rotate');
     if (rotBtn) rotBtn.disabled = id === null;
+    updateRotateLabel();
   }
 
   function updateSelectionRing() {
     const it = selectedItemId !== null ? itemById(selectedItemId) : null;
     if (!it || !designMode) { selectionRing.visible = false; return; }
-    const t = FURNITURE_TYPES[it.type];
-    selectionRing.scale.set(t.w * CELL, t.h * CELL, 1);
+    const { w, h } = rotSize(it);
+    selectionRing.scale.set(w * CELL, h * CELL, 1);
     const { x, z } = footprintCenter(it);
     selectionRing.position.set(x, 0.035, z);
     selectionRing.visible = true;
   }
 
-  function updateHighlight(cell, type, ignoreId) {
+  function updateHighlight(cell, type, ignoreId, rot) {
     if (!cell || !type) { highlight.visible = false; return; }
     const t = FURNITURE_TYPES[type];
-    const x = cell.cx - halfW + t.w / 2;
-    const z = cell.cz - halfH + t.h / 2;
-    highlight.scale.set(t.w * CELL * 0.96, t.h * CELL * 0.96, 1);
+    // props aren't grid-snapped: no cell highlight, just clear it
+    if (isPropType(type)) { highlight.visible = false; return; }
+    const r = ((rot != null ? rot : pendingRot) % 360 + 360) % 360;
+    let w = t.w, h = t.h;
+    if (r === 90 || r === 270) { const tmp = w; w = h; h = tmp; }
+    const x = cell.cx - halfW + w / 2;
+    const z = cell.cz - halfH + h / 2;
+    highlight.scale.set(w * CELL * 0.96, h * CELL * 0.96, 1);
     highlight.position.set(x, 0.03, z);
-    const valid = cellsFree(type, cell.cx, cell.cz, ignoreId);
+    const valid = cellsFree(type, cell.cx, cell.cz, ignoreId, r);
     highlightMat.color.setHex(valid ? 0x3fae6a : 0xc0503f);
     highlight.visible = true;
   }
@@ -979,11 +1034,30 @@
     if (btn) btn.disabled = selectedItemId === null;
   }
 
+  // Angle currently shown on the Rotate button: the selected item's rot when
+  // one is selected, otherwise the pending rot (rot about to be applied).
+  function activeRotAngle() {
+    if (selectedItemId !== null) {
+      const it = itemById(selectedItemId);
+      if (it) return it.rot || 0;
+    }
+    return pendingRot;
+  }
+
+  // Re-label the Rotate button with the live angle (0/90/180/270).
+  function updateRotateLabel() {
+    const btn = document.getElementById('design-rotate');
+    if (!btn) return;
+    btn.textContent = 'Rotate ' + (activeRotAngle() % 360 || 0) + '\u00b0';
+  }
+
   function updateHint() {
     const t = FURNITURE_TYPES[pendingType];
-    const text = 'Design mode — click a cell to place ' + t.label.toLowerCase() + ' · click furniture to select · drag to move · Delete removes';
+    const ang = pendingRot % 360 || 0;
+    const text = 'Design mode — click a cell to place ' + t.label.toLowerCase() + ' @ ' + ang + '\u00b0 · R rotates · click furniture to select · drag to move · Delete removes';
     const el = document.getElementById('design-hint-text');
     if (el) el.textContent = text;
+    updateRotateLabel();
   }
 
   function setDesignMode(on) {
@@ -1048,19 +1122,22 @@
     deleteItem(selectedItemId);
   });
 
-  function rotateSelected() {
-    if (selectedItemId === null) { pendingRot = (pendingRot + 90) % 360; updateHint(); return; }
+  function rotateSelected(dir) {
+    const step = dir === -1 ? 270 : 90;      // -1 -> rotate the other way (Shift+R)
+    if (selectedItemId === null) { pendingRot = (pendingRot + step) % 360; updateHint(); return; }
     const it = itemById(selectedItemId);
     if (!it) return;
-    it.rot = ((it.rot || 0) + 90) % 360;
+    it.rot = ((it.rot || 0) + step) % 360;
     removeFurnitureGroup(it.id);
     addFurnitureGroup(it);
     recomputeBlocked(layout);
     rebuildInteractables();
     saveLayout();
     updateHint();
+    updateRotateLabel();
+    updateSelectionRing();
   }
-  document.getElementById('design-rotate').addEventListener('click', rotateSelected);
+  document.getElementById('design-rotate').addEventListener('click', () => rotateSelected(1));
 
   document.getElementById('design-reset').addEventListener('click', () => {
     layout = defaultLayout();
@@ -1082,19 +1159,84 @@
   // Countertop items (monitors, coffee machines) sit on a desk/table when one is
   // under the cursor instead of taking floor space.
   const SURFACE_ROLES = { typewriter: 1.1, cooler: 1.1 };
-  function placeItem(type, cx, cz) {
+
+  // Gather the furniture meshes owned by MAJOR items (props are placement
+  // targets too, but never the supporting surface of another prop).
+  function majorFurnitureMeshes() {
+    const meshes = [];
+    furnitureGroups.forEach(rec => {
+      if (isPropType(rec.item.type)) return;
+      rec.group.traverse(o => { if (o.isMesh) meshes.push(o); });
+    });
+    return meshes;
+  }
+
+  // Supporting surface height (procedural + catalog furniture) at a world (x,z),
+  // found by raycasting straight down. 0 = floor.
+  const _downOrigin = new THREE.Vector3();
+  const _downDir = new THREE.Vector3(0, -1, 0);
+  function surfaceHeightAt(x, z) {
+    _downOrigin.set(x, 8, z);
+    raycaster.set(_downOrigin, _downDir);
+    const hits = raycaster.intersectObjects(majorFurnitureMeshes(), false);
+    return hits.length ? hits[0].point.y : 0;
+  }
+
+  // Compute a prop's cell + sub-grid offset + surface height from a world point.
+  function placementFromPoint(x, z) {
+    const cx = Math.floor(x + halfW);
+    const cz = Math.floor(z + halfH);
+    const cellX = cx - halfW, cellZ = cz - halfH;
+    let ox = (x - cellX) / CELL;
+    let oz = (z - cellZ) / CELL;
+    ox = Math.max(0, Math.min(1, Math.round(ox / 0.05) * 0.05));
+    oz = Math.max(0, Math.min(1, Math.round(oz / 0.05) * 0.05));
+    return { cx, cz, ox, oz, y: surfaceHeightAt(x, z) };
+  }
+
+  // Raycast the pointer against major furniture meshes; returns the hit point,
+  // or null when the pointer picks only the ground.
+  function propTargetAtPointer(e) {
+    pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+    pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObjects(majorFurnitureMeshes(), false);
+    if (!hits.length) return null;
+    return hits[0].point;
+  }
+
+  function placeMajor(type, cx, cz) {
     const t = FURNITURE_TYPES[type];
     const surfY = t && t.role && SURFACE_ROLES[t.role];
-    const free = cellsFree(type, cx, cz, null);
-    if (!free && surfY === undefined) return false;
-    const item = { id: nextItemId++, type, cx, cz, rot: pendingRot, y: free ? 0 : surfY };
+    const free = cellsFree(type, cx, cz, null, pendingRot);
+    if (!free && surfY === undefined) return null;
+    const item = { id: nextItemId++, type, cx, cz, ox: 0.5, oz: 0.5, rot: pendingRot, y: free ? 0 : surfY };
     if (type === 'desk') item.facing = t.defaultFacing || 'S';
     layout.push(item);
     addFurnitureGroup(item);
     recomputeBlocked(layout);
     rebuildInteractables();
     saveLayout();
-    return true;
+    return item;
+  }
+
+  function placePropAtPointer(e) {
+    const target = propTargetAtPointer(e);
+    let placement;
+    if (target) placement = placementFromPoint(target.x, target.z);
+    else {
+      const cell = cellAtPointer(e, pendingType);
+      if (!cell) return null;
+      placement = placementFromPoint(cell.cx - halfW + 0.5, cell.cz - halfH + 0.5);
+    }
+    if (!placement) return null;
+    const item = { id: nextItemId++, type: pendingType, cx: placement.cx, cz: placement.cz, ox: placement.ox, oz: placement.oz, rot: pendingRot, y: placement.y };
+    layout.push(item);
+    addFurnitureGroup(item);
+    recomputeBlocked(layout);
+    rebuildInteractables();
+    saveLayout();
+    return item;
   }
 
   function findItemAtPointer(e) {
@@ -1118,21 +1260,40 @@
     if (!hits.length) return null;
     const p = hits[0].point;
     const t = FURNITURE_TYPES[type || pendingType];
-    const cx = Math.round(p.x + halfW - t.w / 2);
-    const cz = Math.round(p.z + halfH - t.h / 2);
+    const r = ((pendingRot || 0) % 360 + 360) % 360;
+    let w = t.w, h = t.h;
+    if (r === 90 || r === 270) { const tmp = w; w = h; h = tmp; }
+    const cx = Math.round(p.x + halfW - w / 2);
+    const cz = Math.round(p.z + halfH - h / 2);
     return { cx, cz };
   }
 
   function handleDesignPointerDown(e) {
     const itemId = findItemAtPointer(e);
     if (itemId !== null) {
+      const hit = itemById(itemId);
+      // If a prop is armed but the pointer hits a MAJOR item (e.g. clicking a
+      // desk to drop a mug on it), defer to placement — don't grab the desk.
+      if (isPropType(pendingType) && hit && !isPropType(hit.type)) {
+        dragItemId = null; dragGrip = null; return;
+      }
       setSelectedItem(itemId);
       dragItemId = itemId;
       dragMoved = false;
       const it = itemById(itemId);
       dragStart = { cx: it.cx, cz: it.cz };
+      // remember where the item was grabbed, relative to the hit point, so a
+      // prop doesn't jump when dragged to a new surface
+      dragGrip = null;
+      const rec = furnitureGroups.get(itemId);
+      if (rec && isPropType(it.type)) {
+        const target = propTargetAtPointer(e);
+        if (target) dragGrip = { x: rec.group.position.x - target.x, z: rec.group.position.z - target.z, y: rec.group.position.y - target.y };
+        else dragGrip = { x: 0, z: 0, y: 0 };
+      }
     } else {
       dragItemId = null;
+      dragGrip = null;
     }
   }
 
@@ -1140,17 +1301,43 @@
     if (dragItemId !== null) {
       const it = itemById(dragItemId);
       if (!it) return;
+      if (isPropType(it.type)) {
+        const target = propTargetAtPointer(e);
+        let p;
+        if (target) p = { x: target.x, z: target.z };
+        else {
+          const c = cellAtPointer(e, it.type);
+          if (!c) return;
+          p = { x: c.cx - halfW + 0.5, z: c.cz - halfH + 0.5 };
+        }
+        const gp = furnitureGroups.get(dragItemId);
+        if (!gp) return;
+        const gx = p.x + (dragGrip ? dragGrip.x : 0);
+        const gz = p.z + (dragGrip ? dragGrip.z : 0);
+        // surface height is found by dropping straight down at the item's new spot
+        const pl = placementFromPoint(gx, gz);
+        it.y = pl.y;
+        it.cx = Math.max(0, Math.min(GRID_W - 1, Math.floor(gx + halfW)));
+        it.cz = Math.max(0, Math.min(GRID_H - 1, Math.floor(gz + halfH)));
+        // render at the SNAPPED placement so live preview === reloaded position
+        it.ox = pl.ox; it.oz = pl.oz;
+        gp.group.position.set(it.cx - halfW + pl.ox, pl.y, it.cz - halfH + pl.oz);
+        updateSelectionRing();
+        return;
+      }
       const t = FURNITURE_TYPES[it.type];
       const p = cellAtPointer(e, it.type);
       if (!p) return;
-      const cx = Math.max(0, Math.min(GRID_W - t.w, p.cx));
-      const cz = Math.max(0, Math.min(GRID_H - t.h, p.cz));
+      const { w, h } = rotSize(it);
+      const cx = Math.max(0, Math.min(GRID_W - w, p.cx));
+      const cz = Math.max(0, Math.min(GRID_H - h, p.cz));
       const rec = furnitureGroups.get(dragItemId);
-      if (rec) rec.group.position.set(cx - halfW + t.w / 2, 0, cz - halfH + t.h / 2);
+      if (rec) rec.group.position.set(cx - halfW + w / 2, 0, cz - halfH + h / 2);
       dragMoved = dragMoved || (cx !== dragStart.cx || cz !== dragStart.cz);
-      updateHighlight({ cx, cz }, it.type, dragItemId);
+      updateHighlight({ cx, cz }, it.type, dragItemId, it.rot);
       return;
     }
+    if (isPropType(pendingType)) { highlight.visible = false; return; }
     const cell = cellAtPointer(e);
     if (cell) updateHighlight(cell, pendingType, null);
   }
@@ -1159,8 +1346,8 @@
     const wasDragging = dragItemId !== null;
     const start = dragStart;
     const itemId = dragItemId;
-    const moved = dragMoved;
     dragItemId = null; dragMoved = false; dragStart = null;
+    dragGrip = null;
     highlight.visible = false;
 
     if (!downPos) return;
@@ -1171,13 +1358,22 @@
     if (wasDragging && itemId !== null) {
       const it = itemById(itemId);
       if (it) {
+        if (isPropType(it.type)) {
+          // commit the prop's final placement (already mirrored on the group)
+          saveLayout();
+          recomputeBlocked(layout);
+          rebuildInteractables();
+          updateSelectionRing();
+          return;
+        }
         const t = FURNITURE_TYPES[it.type];
         const rec = furnitureGroups.get(itemId);
         const px = rec ? rec.group.position.x : 0;
         const pz = rec ? rec.group.position.z : 0;
-        const cx = Math.max(0, Math.min(GRID_W - t.w, Math.round(px + halfW - t.w / 2)));
-        const cz = Math.max(0, Math.min(GRID_H - t.h, Math.round(pz + halfH - t.h / 2)));
-        const valid = cellsFree(it.type, cx, cz, itemId);
+        const { w, h } = rotSize(it);
+        const cx = Math.max(0, Math.min(GRID_W - w, Math.round(px + halfW - w / 2)));
+        const cz = Math.max(0, Math.min(GRID_H - h, Math.round(pz + halfH - h / 2)));
+        const valid = cellsFree(it.type, cx, cz, itemId, it.rot);
         if (valid && (cx !== it.cx || cz !== it.cz)) {
           it.cx = cx; it.cz = cz;
           saveLayout();
@@ -1185,7 +1381,7 @@
           rebuildInteractables();
         } else if (!valid) {
           if (rec) {
-            const orig = footprintCenter({ type: it.type, cx: start.cx, cz: start.cz });
+            const orig = footprintCenter({ type: it.type, cx: start.cx, cz: start.cz, rot: it.rot });
             rec.group.position.set(orig.x, 0, orig.z);
           }
         }
@@ -1197,10 +1393,20 @@
     if (!small) return;
 
     const itemIdAtClick = findItemAtPointer(e);
+    if (isPropType(pendingType)) {
+      // With a prop armed: clicking an EXISTING prop selects it; clicking a
+      // major item (desk/table) or the ground places a fresh prop on it.
+      const hit = itemIdAtClick !== null ? itemById(itemIdAtClick) : null;
+      if (hit && isPropType(hit.type)) { setSelectedItem(itemIdAtClick); return; }
+      const pl = placePropAtPointer(e);
+      setSelectedItem(pl ? layout[layout.length - 1].id : null);
+      return;
+    }
     if (itemIdAtClick !== null) { setSelectedItem(itemIdAtClick); return; }
     const cell = cellAtPointer(e);
     if (cell) {
-      if (placeItem(pendingType, cell.cx, cell.cz)) {
+      const placed = placeMajor(pendingType, cell.cx, cell.cz);
+      if (placed) {
         setSelectedItem(layout[layout.length - 1].id);
       } else {
         setSelectedItem(null);
@@ -1218,7 +1424,7 @@
     }
     if (e.key === 'r' || e.key === 'R') {
       e.preventDefault();
-      rotateSelected();
+      rotateSelected(e.shiftKey ? -1 : 1);
     }
   });
 
