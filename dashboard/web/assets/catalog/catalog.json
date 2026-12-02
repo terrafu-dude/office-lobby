@@ -20,6 +20,10 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "chair"
   },
   {
@@ -38,6 +42,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "chair"
   },
   {
@@ -56,6 +64,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "chair"
   },
   {
@@ -74,6 +86,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "chair"
   },
   {
@@ -92,6 +108,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "chair"
   },
   {
@@ -110,6 +130,10 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "chair"
   },
   {
@@ -128,6 +152,10 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "chair"
   },
   {
@@ -146,6 +174,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "chair"
   },
   {
@@ -164,6 +196,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "chair"
   },
   {
@@ -182,6 +218,10 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "chair"
   },
   {
@@ -200,6 +240,10 @@
     1
    ],
    "fit": 0.7143,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "lobby"
   },
   {
@@ -218,6 +262,10 @@
     1
    ],
    "fit": 0.7143,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "lobby"
   },
   {
@@ -236,6 +284,10 @@
     1
    ],
    "fit": 0.7143,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "lobby"
   },
   {
@@ -254,6 +306,10 @@
     1
    ],
    "fit": 0.7143,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "lobby"
   },
   {
@@ -272,6 +328,10 @@
     1
    ],
    "fit": 0.7143,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "lobby"
   },
   {
@@ -290,6 +350,10 @@
     1
    ],
    "fit": 0.7143,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "lobby"
   },
   {
@@ -308,6 +372,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -326,6 +394,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -344,6 +416,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -362,6 +438,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -380,6 +460,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -398,6 +482,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -416,6 +504,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -434,6 +526,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -452,6 +548,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -470,6 +570,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -488,6 +592,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -506,6 +614,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -524,6 +636,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -542,6 +658,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -560,6 +680,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -578,6 +702,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -596,6 +724,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -614,6 +746,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -632,6 +768,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -650,6 +790,10 @@
     3
    ],
    "fit": 0.9375,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -668,6 +812,13 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "floor",
+   "support": {
+    "top": 2.2,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "study"
   },
   {
@@ -686,6 +837,13 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "floor",
+   "support": {
+    "top": 2.2,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "study"
   },
   {
@@ -704,6 +862,10 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": "cooler"
   },
   {
@@ -722,6 +884,10 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": "cooler"
   },
   {
@@ -740,6 +906,10 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": "cooler"
   },
   {
@@ -758,6 +928,10 @@
     1
    ],
    "fit": 0.7143,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": "cooler"
   },
   {
@@ -776,6 +950,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -794,6 +972,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -812,6 +994,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -830,6 +1016,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -848,6 +1038,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -866,6 +1060,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -884,6 +1082,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -902,6 +1104,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -920,6 +1126,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -938,6 +1148,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -956,6 +1170,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -974,6 +1192,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -992,6 +1214,10 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -1010,6 +1236,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -1028,6 +1258,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -1046,6 +1280,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -1064,7 +1302,12 @@
     1
    ],
    "fit": 0.7143,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 0
   },
   {
    "id": "Misc/Office_Misc_Door_02",
@@ -1082,7 +1325,12 @@
     1
    ],
    "fit": 0.7143,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 0
   },
   {
    "id": "Misc/Electronics/Office_Misc_Fax",
@@ -1100,6 +1348,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 0.7,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1118,6 +1373,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -1136,6 +1395,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -1154,6 +1417,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -1172,6 +1439,10 @@
     1
    ],
    "fit": 0.7692,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": "typewriter"
   },
   {
@@ -1190,6 +1461,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": "typewriter"
   },
   {
@@ -1208,6 +1483,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -1226,6 +1505,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -1244,7 +1527,12 @@
     1
    ],
    "fit": 1.0,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 1.9
   },
   {
    "id": "Misc/Office_Misc_PictureFrame_02",
@@ -1262,7 +1550,12 @@
     1
    ],
    "fit": 1.0,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 1.9
   },
   {
    "id": "Misc/Office_Misc_Plant_01",
@@ -1280,6 +1573,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "plant"
   },
   {
@@ -1298,6 +1595,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "plant"
   },
   {
@@ -1316,6 +1617,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": "plant"
   },
   {
@@ -1334,6 +1639,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 0.7,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "copy"
   },
   {
@@ -1352,6 +1664,13 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "floor",
+   "support": {
+    "top": 1.4,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1370,6 +1689,13 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "floor",
+   "support": {
+    "top": 1.4,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1388,6 +1714,13 @@
     1
    ],
    "fit": 0.9091,
+   "mount": "floor",
+   "support": {
+    "top": 1.4,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1406,7 +1739,12 @@
     1
    ],
    "fit": 0.9091,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 2.2
   },
   {
    "id": "Misc/Electronics/Office_Misc_TV_Wall_02",
@@ -1424,7 +1762,12 @@
     1
    ],
    "fit": 0.9091,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 2.2
   },
   {
    "id": "Misc/Electronics/Office_Misc_TV_Wall_03",
@@ -1442,7 +1785,12 @@
     1
    ],
    "fit": 0.9091,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 2.2
   },
   {
    "id": "Misc/Electronics/Office_Misc_Tablet",
@@ -1460,6 +1808,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "surface",
+   "support": null,
+   "blocks": false,
+   "snap": false,
    "role": null
   },
   {
@@ -1478,6 +1830,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1496,6 +1852,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1514,6 +1874,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1532,6 +1896,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1550,6 +1918,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1568,6 +1940,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1586,6 +1962,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1604,6 +1984,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1622,6 +2006,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1640,6 +2028,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1658,6 +2050,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1676,6 +2072,10 @@
     1
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": null,
+   "blocks": true,
+   "snap": true,
    "role": null
   },
   {
@@ -1694,7 +2094,12 @@
     1
    ],
    "fit": 1.0,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 1.9
   },
   {
    "id": "Misc/Office_Misc_Wall_Clock_02",
@@ -1712,7 +2117,12 @@
     1
    ],
    "fit": 0.9091,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 1.9
   },
   {
    "id": "Misc/Office_Misc_Wall_Corkboard_01",
@@ -1730,7 +2140,12 @@
     1
    ],
    "fit": 0.7692,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 1.9
   },
   {
    "id": "Misc/Office_Misc_Wall_Corkboard_02",
@@ -1748,7 +2163,12 @@
     1
    ],
    "fit": 0.7692,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 1.9
   },
   {
    "id": "Misc/Office_Misc_Wall_Graph",
@@ -1766,7 +2186,12 @@
     1
    ],
    "fit": 0.7692,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 1.9
   },
   {
    "id": "Misc/Office_Misc_Whiteboard_01",
@@ -1784,7 +2209,12 @@
     1
    ],
    "fit": 0.9091,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 2.2
   },
   {
    "id": "Misc/Office_Misc_Whiteboard_02",
@@ -1802,7 +2232,12 @@
     1
    ],
    "fit": 0.9091,
-   "role": null
+   "mount": "wall",
+   "support": null,
+   "blocks": false,
+   "snap": false,
+   "role": null,
+   "defaultWallY": 2.2
   },
   {
    "id": "Tables/Office_Table_Brown_1x1_01",
@@ -1820,6 +2255,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -1838,6 +2280,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -1856,6 +2305,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -1874,6 +2330,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -1892,6 +2355,13 @@
     3
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -1910,6 +2380,13 @@
     3
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -1928,6 +2405,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -1946,6 +2430,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -1964,6 +2455,13 @@
     1
    ],
    "fit": 0.8,
+   "mount": "floor",
+   "support": {
+    "top": 0.5,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "coffee-table"
   },
   {
@@ -1982,6 +2480,13 @@
     1
    ],
    "fit": 0.8,
+   "mount": "floor",
+   "support": {
+    "top": 0.5,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "coffee-table"
   },
   {
@@ -2000,6 +2505,13 @@
     1
    ],
    "fit": 0.8,
+   "mount": "floor",
+   "support": {
+    "top": 0.5,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "coffee-table"
   },
   {
@@ -2018,6 +2530,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -2036,6 +2555,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -2054,6 +2580,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -2072,6 +2605,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -2090,6 +2630,13 @@
     3
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -2108,6 +2655,13 @@
     3
    ],
    "fit": 1.0,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -2126,6 +2680,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   },
   {
@@ -2144,6 +2705,13 @@
     1
    ],
    "fit": 0.8333,
+   "mount": "floor",
+   "support": {
+    "top": 1.1,
+    "inset": 0.1
+   },
+   "blocks": true,
+   "snap": true,
    "role": "desk"
   }
  ]

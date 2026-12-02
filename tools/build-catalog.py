@@ -36,6 +36,44 @@ def role_for(rel):
     return None
 
 
+# Placement attributes for every model, derived from the (stable) model name.
+# mount: "floor" | "surface" | "wall"
+# support: null or {"top": <height>, "inset": 0.1}
+# blocks: bool — occupies nav cells
+# snap: bool — true when grid-snapped (major furniture)
+# defaultWallY: wall items only — the centre height they hang at when the
+#   pointer height is unavailable.
+def placement_attrs(rel, size):
+    h = size[1]
+    def supp(top):
+        return {"top": top, "inset": 0.1}
+
+    # wall decor first (specific) — anything that hangs flush against a wall
+    if (re.search(r"_Wall_Clock_|_Wall_Corkboard_|_Wall_Graph|_Whiteboard_|_PictureFrame_|_TV_Wall_|_Door_", rel)):
+        mount, support, blocks, snap = "wall", None, False, False
+        default_wall_y = 1.9
+        if re.search(r"_Whiteboard_|_TV_Wall_", rel):
+            default_wall_y = 2.2
+        elif re.search(r"_Door_", rel):
+            default_wall_y = 0
+        return mount, support, blocks, snap, default_wall_y
+
+    # countertop / small props — sit on a support surface
+    if (re.search(r"_PC_|_Tablet|_Phone|_Misc_Papers|_Notebook|_Notepad|_Organizer|_Mug|_Pot_|_Stream|_Console_", rel)
+            or re.search(r"Office_Misc_Coffee_Machine_", rel)):
+        return "surface", None, False, False, None
+
+    # floor-standing furniture.  Tables/cabinets/TV-stands/printer/fax also
+    # host items on their top at size[1] (the model's vertical extent).
+    if rel.startswith("Tables/Office_Table"):
+        return "floor", supp(h), True, True, None
+    if re.search(r"Cabinet_|TV_Stand_|_Printer|_Fax", rel):
+        return "floor", supp(h), True, True, None
+
+    # everything else on the floor, blocking, grid-snapped
+    return "floor", None, True, True, None
+
+
 def bbox(path):
     xs, ys, zs = [], [], []
     with open(path, errors="ignore") as fh:
@@ -74,6 +112,7 @@ def main():
             w = max(1, int(round(sx)))
             h = max(1, int(round(sz)))
             fit = min(1.0, (w / sx if sx else 1.0), (h / sz if sz else 1.0))
+            mount, support, blocks, snap, default_wall_y = placement_attrs(rel, [sx, sy, sz])
             # Copy the model as .model.json (OBJ + MTL text): the dashboard's
             # plugin-asset allowlist serves .json, not .obj/.mtl, so we wrap the
             # source text and the client parses it. Textures are .png.
@@ -101,8 +140,16 @@ def main():
                 "size": [round(sx, 3), round(sy, 3), round(sz, 3)],
                 "cells": [w, h],
                 "fit": round(fit, 4),
+                "mount": mount,
+                "support": support,
+                "blocks": bool(blocks),
+                "snap": bool(snap),
                 "role": role_for(rel),
             })
+            if support is not None:
+                entries[-1]["support"]["top"] = round(entries[-1]["support"]["top"], 3)
+            if default_wall_y is not None and mount == "wall":
+                entries[-1]["defaultWallY"] = default_wall_y
     entries.sort(key=lambda e: (e["category"], e["label"]))
     catalog = {
         "pack": "3D Voxel Office Pack",

@@ -40,6 +40,56 @@
   }
   updateCamera();
 
+  // Fit the room into ~72% of the viewport at any aspect ratio. Camera stays at
+  // the current iso angle (theta/phi/target); we solve for the orbit.radius that
+  // makes the room's projected bounding box span ~0.72 of the tighter screen
+  // axis. Measured empirically (project the room box corners) so aspect is
+  // handled exactly, and recomputed on resize.
+  function fitRadiusForFraming() {
+    const xs = [-halfW - 0.4, halfW + 0.4];
+    const zs = [-halfH - 0.4, halfH + 0.4];
+    const ys = [0, 2.45];
+    // cull exclusion flag: any corner behind the near plane marks "too close"
+    // and returns a huge span so the bisection moves the camera outward.
+    const spanAt = R => {
+      // Set camera to the trial radius at the current iso angle.
+      const sp = Math.sin(orbit.phi), cp = Math.cos(orbit.phi);
+      const px = Math.sin(orbit.theta), pz = Math.cos(orbit.theta);
+      camera.position.set(orbit.target.x + R * sp * px, orbit.target.y + R * cp, orbit.target.z + R * sp * pz);
+      camera.lookAt(orbit.target);
+      camera.updateMatrixWorld(true);
+      camera.updateProjectionMatrix();
+      const v = new THREE.Vector3();
+      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, clipped = false, any = false;
+      for (const y of ys) for (const x of xs) for (const z of zs) {
+        v.set(x, y, z).project(camera);
+        if (v.z <= 0 || v.z >= 1) { clipped = true; continue; }
+        any = true;
+        const sx = (v.x * 0.5 + 0.5) * window.innerWidth;
+        const sy = (-v.y * 0.5 + 0.5) * window.innerHeight;
+        minX = Math.min(minX, sx); maxX = Math.max(maxX, sx);
+        minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
+      }
+      if (clipped || !any) return 99;                       // too close → push out
+      const sx = maxX - minX, sy = maxY - minY;
+      return Math.max(sx / window.innerWidth, sy / window.innerHeight);
+    };
+    const TARGET = 0.72;
+    let lo = 0.2, hi = 60;
+    // span decreases as R grows → bisection for span == TARGET.
+    for (let i = 0; i < 50; i++) {
+      const mid = (lo + hi) / 2;
+      if (spanAt(mid) > TARGET) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
+  }
+
+  function applyFraming() {
+    CAM_PRESETS[2].radius = fitRadiusForFraming();
+    // If the user is sitting on the default framing, snap the live orbit too.
+    if (!followAgent && !camAnim) orbit.radius = CAM_PRESETS[2].radius;
+  }
+
   // ---------- Lights ----------
   const hemi = new THREE.HemisphereLight(0xcfd8ff, 0x3a2f28, 0.95);
   scene.add(hemi);
@@ -83,6 +133,30 @@
     return m;
   }
 
+  // ---------- Contact shadows (no real shadow maps) ----------
+  // One shared radial-gradient texture; each floor-standing item gets a soft
+  // dark plane just above the floor, sized to its footprint. Surface/wall
+  // items (y > 0) get none — their shadow is the host's.
+  const CONTACT_SHADOW_TEX = (function () {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    g.addColorStop(0, 'rgba(0,0,0,0.62)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+  function makeContactShadow(w, d) {
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(Math.max(0.1, w), Math.max(0.1, d)),
+      new THREE.MeshBasicMaterial({ map: CONTACT_SHADOW_TEX, transparent: true, opacity: 0.35, depthWrite: false })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = 0.02;
+    mesh.renderOrder = 2;
+    return mesh;
+  }
+
   // ---------- Grid helpers ----------
   const halfW = GRID_W / 2, halfH = GRID_H / 2;
   function cellToWorld(cx, cz) { return { x: cx - halfW + 0.5, z: cz - halfH + 0.5 }; }
@@ -97,7 +171,7 @@
     blocked.clear();
     navVersion++;
     items.forEach(it => {
-      if (isPropType(it.type)) return;         // props never block cells
+      if (!typeBlocks(it.type)) return;       // surface/wall items never block cells
       const { w, h } = itemDims(it.type, it.rot);
       for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) {
         const cx = it.cx + dx, cz = it.cz + dz;
@@ -242,26 +316,19 @@
     copy:       { label: 'Copy machine', w: 1, h: 1, build: buildCopy },
   };
 
-  // --- Major vs prop classification ---
-  // A type is MAJOR when cells[0]*cells[1] >= 2 OR its role is one of the work
-  // zones. Everything else (1x1 decor) is a PROP and never blocks a cell.
-  const MAJOR_ROLES = ['desk', 'lobby', 'copy', 'study', 'cooler', 'typewriter', 'chair'];
-  // procedural types have no `role`, map by type key to the role names above
-  const PROC_ROLE = { desk: 'desk', sofa: 'lobby', shelf: 'study', copy: 'copy', cooler: 'cooler', typewriter: 'typewriter' };
-  function typeRole(type) {
-    const t = FURNITURE_TYPES[type];
-    if (!t) return null;
-    if (String(type).indexOf('m:') === 0) return t.role || null;
-    return PROC_ROLE[type] || null;
-  }
-  function isMajorType(type) {
-    const t = FURNITURE_TYPES[type];
-    if (!t) return true;                 // unknown -> treat as major/blocking
-    if (t.w * t.h >= 2) return true;
-    const r = typeRole(type);
-    return !!r && MAJOR_ROLES.indexOf(r) >= 0;
-  }
-  function isPropType(type) { return !isMajorType(type); }
+  // --- Placement attributes ---
+  // mount/support/blocks/snap come straight from the catalog entry; the few
+  // procedural types (no catalog row) default to floor-standing, blocking,
+  // grid-snapped furniture.
+  function typeEntry(type) { return FURNITURE_TYPES[type] || null; }
+  function typeMount(type) { const t = typeEntry(type); return (t && t.mount) || 'floor'; }
+  function typeSupport(type) { const t = typeEntry(type); return (t && t.support) || null; }
+  function typeBlocks(type) { const t = typeEntry(type); return t ? !!t.blocks : true; }
+  function typeSnap(type) { const t = typeEntry(type); return t ? !!t.snap : true; }
+  function typeWallY(type) { const t = typeEntry(type); return (t && t.defaultWallY != null) ? t.defaultWallY : 1.9; }
+  // Surface and wall items place freely (not grid-snapped); floor items snap.
+  function isFreePlacement(type) { return typeMount(type) !== 'floor'; }
+  function isWallType(type) { return typeMount(type) === 'wall'; }
 
   // Footprint dimensions of a furniture type at a rotation (swap w/h at
   // 90°/270°). Single source of truth for collision/bounds/ring and the
@@ -388,9 +455,29 @@
     loadModel(entry).then((mesh) => {
       if (!mesh || !ph.parent) return;
       ph.parent.remove(ph);
-      g.add(mesh.clone(true));
+      const real = mesh.clone(true);
+      real.traverse(o => { o.userData.itemId = item.id; });   // must re-tag: itemId was set on the placeholder only
+      tintScreens(real, item.type);                            // subtle emissive so screens read as screens
+      g.add(real);
     });
     return g;
+  }
+
+  // Aesthetics pass A: give screen models (PC monitors, wall TV) a subtle
+  // emissive tint so they read as glowing surfaces instead of grey blocks.
+  // Clones each mesh's material so the shared catalog cache is untouched.
+  function tintScreens(root, type) {
+    if (!/Office_Misc_PC|Office_Misc_TV|Monitor|Screen/i.test(type)) return;
+    root.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      const m = o.material;
+      if (m.isMeshStandardMaterial) {
+        const tinted = m.clone();
+        tinted.emissive = new THREE.Color(0x1f4a78);
+        tinted.emissiveIntensity = 0.5;
+        o.material = tinted;
+      }
+    });
   }
 
   if (CATALOG && Array.isArray(CATALOG.models)) {
@@ -404,6 +491,13 @@
         build: buildModelItem,
         defaultFacing: 'S',
         role: e.role || null,
+        size: e.size,
+        fit: e.fit || 1,
+        mount: e.mount || 'floor',
+        support: e.support || null,
+        blocks: !!e.blocks,
+        snap: !!e.snap,
+        defaultWallY: e.defaultWallY,
       };
     });
   }
@@ -413,10 +507,12 @@
   // their desk, couch faces the room); `y` lifts countertop items onto a surface.
   const MODEL_LAYOUT = [
     // ---- cubicle pods: 3x3 cells, open side faces south (+Z) ----
-    { type: 'm:Cubicles/Office_Cubicle_Regular_01', cx: 9,  cz: 1 },
-    { type: 'm:Cubicles/Office_Cubicle_White_01',   cx: 12, cz: 1 },
-    { type: 'm:Cubicles/Office_Cubicle_Dark_01',    cx: 9,  cz: 5 },
-    { type: 'm:Cubicles/Office_Cubicle_Light_01',   cx: 12, cz: 5 },
+    // White / Light variants only (the room previously read as one brown mass;
+    // the open desks + pod tables stay brown so the pods read as separate zones).
+    { type: 'm:Cubicles/Office_Cubicle_White_01',   cx: 9,  cz: 1 },
+    { type: 'm:Cubicles/Office_Cubicle_White_02',   cx: 12, cz: 1 },
+    { type: 'm:Cubicles/Office_Cubicle_Light_01',   cx: 9,  cz: 5 },
+    { type: 'm:Cubicles/Office_Cubicle_Light_02',   cx: 12, cz: 5 },
     // desks inside the pods (the cubicle models are hollow shells)
     { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 9,  cz: 1 },
     { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 12, cz: 1 },
@@ -539,16 +635,40 @@
     const t = FURNITURE_TYPES[item.type];
     const g = t.build(item);
     let x, z;
-    if (isPropType(item.type)) {
-      // props: place within the cell (sub-grid offset), on the stored surface height
+    const mount = typeMount(item.type);
+    if (mount === 'wall') {
+      // wall items sit flush against a wall plane; position from the stored
+      // cell along that wall + the model's depth, at the stored height.
+      const fit = (t && t.fit) || 1;
+      const depth = (item.modelDepth != null ? item.modelDepth : (t && t.size ? t.size[2] * fit : 0.1)) / 2;
+      const r = ((item.rot || 0) % 360 + 360) % 360;
+      const base = cellToWorld(item.cx, item.cz);
+      if (r === 90) {          // west wall: x fixed, z varies along wall
+        x = -halfW + depth + 0.01;
+        z = base.z + ((item.oz != null ? item.oz : 0.5) - 0.5) * CELL;
+      } else {                 // north wall: z fixed, x varies along wall
+        x = base.x + ((item.ox != null ? item.ox : 0.5) - 0.5) * CELL;
+        z = -halfH + depth + 0.01;
+      }
+    } else if (isFreePlacement(item.type)) {
+      // surface items: place within the cell (sub-grid offset), on the stored height
       const base = cellToWorld(item.cx, item.cz);
       const ox = item.ox != null ? item.ox : 0.5;
       const oz = item.oz != null ? item.oz : 0.5;
       x = base.x + (ox - 0.5) * CELL;
       z = base.z + (oz - 0.5) * CELL;
     } else {
-      const c = footprintCenter(item);        // majors keep cell snapping
+      const c = footprintCenter(item);        // floor items keep cell snapping
       x = c.x; z = c.z;
+    }
+    // floor-standing item: soft contact shadow on the floor, sized to its
+    // footprint (skip items resting on surfaces — y>0 — and wall-hung items)
+    if (mount === 'floor' && !(item.y > 0)) {
+      const t = FURNITURE_TYPES[item.type];
+      let sw, sd;
+      if (t && t.size) { sw = t.size[0] * (t.fit || 1); sd = t.size[2] * (t.fit || 1); }
+      else { const rsz = rotSize(item); sw = rsz.w * CELL; sd = rsz.h * CELL; }
+      g.add(makeContactShadow(sw * 0.92, sd * 0.92));
     }
     g.position.set(x, item.y || 0, z);
     if (item.rot) g.rotation.y = (item.rot * Math.PI) / 180;
@@ -565,6 +685,42 @@
   }
 
   rebuildFurniture();
+
+  // ---------- Undo / redo (bounded history of layout snapshots) ----------
+  // Every layout mutation (place, delete, drag-end, rotate, prop drop, reset)
+  // pushes the pre-mutation state onto the undo stack. Ctrl+Z / Ctrl+Shift+Z
+  // (Cmd on mac) walk the stacks; a fresh mutation clears the redo stack.
+  const HISTORY_MAX = 50;
+  const undoStack = [];
+  const redoStack = [];
+  function cloneLayout() { return layout.map(i => Object.assign({}, i)); }
+  function pushLayoutHistory(snap) {
+    undoStack.push(snap || cloneLayout());
+    if (undoStack.length > HISTORY_MAX) undoStack.shift();
+    redoStack.length = 0;
+  }
+  function restoreLayout(snap) {
+    layout = snap;
+    nextItemId = Math.max(0, ...layout.map(i => i.id)) + 1;
+    rebuildFurniture();
+    if (selectedItemId !== null && !layout.some(i => i.id === selectedItemId)) {
+      setSelectedItem(null);
+    } else {
+      updateSelectionRing();
+    }
+    updateDeleteButton();
+    saveLayout();
+  }
+  function undoLayout() {
+    if (!undoStack.length) return;
+    redoStack.push(cloneLayout());
+    restoreLayout(undoStack.pop());
+  }
+  function redoLayout() {
+    if (!redoStack.length) return;
+    undoStack.push(cloneLayout());
+    restoreLayout(redoStack.pop());
+  }
 
   // Kanban board on back wall (placeholder visual)
   {
@@ -583,13 +739,13 @@
   function rebuildInteractables() {
     interactables = [];
     layout.forEach(it => {
-      if (isPropType(it.type)) return;         // props are not interactables
-      const t = FURNITURE_TYPES[it.type];
       const { w, h } = rotSize(it);
       const cells = [];
       for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) cells.push([it.cx + dx, it.cz + dz]);
       const role = (FURNITURE_TYPES[it.type] || {}).role;
       if (it.type.indexOf('m:') === 0) {
+        // interactables register from role (a surface coffee machine on a
+        // counter still acts as a cooler; a floor printer as copy machine)
         if (role === 'desk') interactables.push({ id: 'desk', label: 'desk', cells });
         else if (role === 'typewriter') interactables.push({ id: 'typewriter', label: 'typewriter', cells });
         else if (role === 'lobby') interactables.push({ id: 'lobby', label: 'lobby sofa', cells });
@@ -788,29 +944,206 @@
   ].filter(a => a && a.name);
   const SYSOP_NAME = ((agentDefs.find(a => a.sysop) || agentDefs[agentDefs.length - 1]) || {}).name || 'Sam';
 
+  // ---------- Role accent palette (aesthetics pass A) ----------
+  // One fixed map, keyed by role family, shared by the agent role rings and
+  // name-label colours here and by the roster ticket that follows. Exposed on
+  // window so downstream features reuse the exact same colours.
+  const ROLE_COLORS = {
+    coder: 0x3b82f6,        // bright blue
+    researcher: 0x14b8a6,   // teal
+    sysop: 0x8b5cf6,        // violet
+    writer: 0xf59e0b,       // amber
+    default: 0xfb7185,      // rose
+  };
+  // Map a roster role string ("Coder", "Graphic Artist", …) to a palette key.
+  function roleKey(def) {
+    const r = String((def && def.role) || '').toLowerCase();
+    if (/coder|engineer|programmer|dev$|dev /.test(r)) return 'coder';
+    if (/research|artist|design|creative|graphic|analyst/.test(r)) return 'researcher';
+    if (/sysop|admin|operator|sys$/.test(r)) return 'sysop';
+    if (/writ|docs|copywriter/.test(r)) return 'writer';
+    return 'default';
+  }
+  function roleColorFor(def) { return ROLE_COLORS[roleKey(def)] || ROLE_COLORS.default; }
+  window.OfficeRolePalette = ROLE_COLORS;
+
+  // Honest status buckets shared by the topbar counter, the roster strip and
+  // the agent menu: working = on a task (walking/interacting/thinking); idle =
+  // settled (idle/resting/seeking). Every agent falls into exactly one bucket
+  // so the three numbers always sum to the profile count.
+  function stateBucket(state) {
+    if (state === 'walking' || state === 'interacting' || state === 'thinking') return 'working';
+    return 'idle';   // idle, resting, seeking
+  }
+
   const THINK_LINES = ['thinking…', 'hmm…', 'let me check…', 'task incoming…', 'pondering…'];
   const CHAT_LINES = ['ping!', 'did you see that?', 'on my way!', 'nice work!', 'hmm, interesting…', 'sync?'];
   const TASK_LINES = ['reading task…', 'running tests…', 'drafting…', 'reviewing…', 'syncing state…'];
 
   function makeAgentMesh(def) {
     const g = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: def.color, roughness: .8, flatShading: true });
-    const skinMat = new THREE.MeshStandardMaterial({ color: def.skin, roughness: .8, flatShading: true });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x23262f, roughness: .9, flatShading: true });
+    // Bright profile colour (same palette as the ring + roster dot) so an agent
+    // is never mistaken for a chair; a lighter head keeps the silhouette human.
+    const base = roleColorFor(def);
+    const shade = hex => {
+      const r = (hex >> 16) & 255, gr = (hex >> 8) & 255, b = hex & 255;
+      const [mi, ma] = [Math.min(r, gr, b), Math.max(r, gr, b)];
+      const boost = 0.35 + 0.5 * (mi / (ma || 1));     // lighter for a head/torso two-tone
+      const L = c => Math.min(255, Math.round(c + (255 - c) * boost * 0.55));
+      return (L(r) << 16) | (L(gr) << 8) | L(b);
+    };
+    const bodyMat  = new THREE.MeshStandardMaterial({ color: base,  roughness: .7, flatShading: true });
+    const headMat  = new THREE.MeshStandardMaterial({ color: shade(base), roughness: .65, flatShading: true });
+    const trimMat  = new THREE.MeshStandardMaterial({ color: shade(base), roughness: .6, flatShading: true });
+    const skinMat  = new THREE.MeshStandardMaterial({ color: def.skin, roughness: .8, flatShading: true });
+    const dark     = new THREE.MeshStandardMaterial({ color: 0x23262f, roughness: .9, flatShading: true });
     // legs
     box(0.16, 0.4, 0.16, dark, -0.11, 0.2, 0, g);
     box(0.16, 0.4, 0.16, dark, 0.11, 0.2, 0, g);
-    // body (voxel torso)
+    // body (voxel torso) — bright profile colour, light shoulder/torso two-tone
     box(0.5, 0.55, 0.32, bodyMat, 0, 0.68, 0, g);
+    box(0.5, 0.22, 0.32, trimMat, 0, 0.8, 0, g);        // lighter chest band
     // arms
     box(0.12, 0.42, 0.12, bodyMat, -0.33, 0.68, 0, g);
     box(0.12, 0.42, 0.12, bodyMat, 0.33, 0.68, 0, g);
-    // head
-    box(0.4, 0.38, 0.36, skinMat, 0, 1.12, 0, g);
+    // head — lighter than the torso so the silhouette reads as a person
+    box(0.4, 0.38, 0.36, headMat, 0, 1.12, 0, g);
+    box(0.28, 0.16, 0.28, skinMat, 0, 1.12, -0.02, g);  // face patch
     // hair / cap
     box(0.42, 0.14, 0.38, dark, 0, 1.34, 0, g);
     g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.userData.agentRef = true; } });
+    // Scale up ~15% around the feet origin (y=0); the group pivot is at ground.
+    g.scale.setScalar(1.15);
     return g;
+  }
+
+  // ---------- Agent identity: billboarded name label + role ring ----------
+  // Name label is a canvas-texture sprite (name only, dark pill, 1px light
+  // border) with depthTest:false so it never hides behind furniture; it fades
+  // out beyond ~28 world units. The ring is a soft role-coloured ring on the
+  // floor (≈0.55 m, "2 px" livery) tinted from ROLE_COLORS.
+  const _labelCache = {};
+  function labelEntry(name) {
+    if (_labelCache[name]) return _labelCache[name];
+    const c = document.createElement('canvas');
+    let ctx; c.width = 8; c.height = 8; ctx = c.getContext('2d');
+    const font = '600 36px "Segoe UI", system-ui, sans-serif';
+    ctx.font = font;
+    const tw = Math.ceil(ctx.measureText(name).width);
+    const pad = 20, h = 52;
+    const w = Math.max(64, tw + pad * 2);
+    c.width = w; c.height = h;
+    ctx = c.getContext('2d');
+    ctx.font = font;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const rr = (x, y, ww, hh, r) => {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + ww, y, x + ww, y + hh, r);
+      ctx.arcTo(x + ww, y + hh, x, y + hh, r);
+      ctx.arcTo(x, y + hh, x, y, r);
+      ctx.arcTo(x, y, x + ww, y, r);
+      ctx.closePath();
+    };
+    rr(0, 0, w, h, h / 2);
+    ctx.fillStyle = 'rgba(18,20,28,0.94)'; ctx.fill();
+    rr(1, 1, w - 2, h - 2, (h - 2) / 2);
+    ctx.strokeStyle = 'rgba(238,242,255,0.95)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = 'rgba(243,234,210,1)';
+    ctx.fillText(name, w / 2, h / 2 + 1);
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy ? 4 : 1;
+    const entry = { tex, w, h };
+    _labelCache[name] = entry;
+    return entry;
+  }
+  function makeNameLabel(def) {
+    const e = labelEntry(def.name);
+    const mat = new THREE.SpriteMaterial({ map: e.tex, transparent: true, depthTest: false, depthWrite: false, opacity: 1 });
+    const sprite = new THREE.Sprite(mat);
+    const ar = e.w / e.h;
+    sprite.scale.set(0.58 * ar, 0.58, 1);
+    sprite.renderOrder = 10;
+    return sprite;
+  }
+  function makeRoleRing(def) {
+    const mesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.48, 0.62, 40),
+      new THREE.MeshBasicMaterial({ color: roleColorFor(def), transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = 0.025;
+    mesh.renderOrder = 4;
+    return mesh;
+  }
+  // Follow each agent: ring hugs the floor, label floats above the head with a
+  // distance fade and never z-fights (depthTest:false on the sprite). Also
+  // declutters labels: if two projected label positions land within ~40px of
+  // each other, the lower one is lifted up by roughly a label height so the
+  // name pills never overlap when agents cluster (e.g. `default` + `researcher`).
+  const _projV = new THREE.Vector3();
+  function projectToScreen(v3) {
+    _projV.copy(v3).project(camera);
+    return {
+      x: (_projV.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-_projV.y * 0.5 + 0.5) * window.innerHeight,
+      z: _projV.z,
+    };
+  }
+  function updateAgentIdentity() {
+    agents.forEach(a => {
+      const p = a.mesh.position;
+      a.ring.position.set(p.x, 0.025, p.z);
+      a.label.position.set(p.x, p.y + 1.92, p.z);
+      const d = camera.position.distanceTo(a.label.position);
+      let op = 1;
+      if (d > 28) op = 0;
+      else if (d > 16) op = 1 - (d - 16) / 12;
+      const sel = a === selectedAgent;
+      if (sel) { a.label.material.opacity = 1; a.label.visible = true; }
+      else { a.label.material.opacity = op; a.label.visible = op > 0.01; }
+      // selected agent: bright ring + slow pulse so it stays highlighted
+      a.ring.material.opacity = sel ? (0.75 + 0.25 * Math.abs(Math.sin(a.bobPhase))) : 0.9;
+      a.ring.scale.setScalar(sel ? 1.4 : 1);
+    });
+
+    // ---- Label declutter on the current frame's projected positions ----
+    // Relative lifts are recomputed every frame, so we figure offset pairs from
+    // the base (unlifted) label height each pass.
+    const visible = agents
+      .filter(a => a.label.visible)
+      .map(a => {
+        const s = projectToScreen(a.label.position);
+        // base un-lifted screen Y (label.height of two unlifted labels)
+        return { a, s, lift: 0 };
+      });
+    const LABEL_H_PX = 30;            // a label pill's on-screen height budget
+    for (let i = 0; i < visible.length; i++) {
+      for (let j = i + 1; j < visible.length; j++) {
+        const A = visible[i], B = visible[j];
+        const dx = A.s.x - B.s.x;
+        const dy = A.s.y - B.s.y;
+        const dist = Math.hypot(dx, dy);
+        if (Math.abs(dx) > 90 || dist > 40) continue;    // not a near collision
+        // Push the lower one (larger screen Y) up by the overlap + a label height.
+        let liftPx = (40 - dist) + LABEL_H_PX;
+        if (liftPx <= 0) continue;
+        if (dy > 0) A.lift = Math.max(A.lift, liftPx);   // A is lower on screen
+        else        B.lift = Math.max(B.lift, liftPx);
+      }
+    }
+    visible.forEach(({ a, lift }) => {
+      if (lift <= 0) return;
+      // Convert the px lift to a world Y delta at this label's depth so the
+      // sprite moves up by `lift` screen pixels along the camera's up axis.
+      const top = projectToScreen(a.label.position).y;
+      let grad = 0.1;
+      const probe = _projV.copy(a.label.position); probe.y += 4;
+      const topRaw = projectToScreen(probe).y;
+      const dz = (top - topRaw);                        // px higher per +4 world-units
+      if (Math.abs(dz) > 0.001) grad = (lift * 4) / dz; // world units to move up
+      a.label.position.y += Math.max(0, grad);
+    });
   }
 
   // Bubble DOM elements
@@ -832,7 +1165,13 @@
     const { x, z } = cellToWorld(startCell.cx, startCell.cz);
     mesh.position.set(x, 0, z);
     scene.add(mesh);
-    const bubble = makeBubble();
+    // identity: billboarded name label above the head + role-coloured floor ring
+    const label = makeNameLabel(def);
+    label.position.set(x, 1.92, z);
+    scene.add(label);
+    const ring = makeRoleRing(def);
+    ring.position.set(x, 0.025, z);
+    scene.add(ring);
     // task paper (hidden until an agent has an in-progress task)
     const paper = new THREE.Group();
     const paperMesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.03, 0.42), M.paper);
@@ -844,7 +1183,8 @@
     paper.visible = false;
     mesh.add(paper);
     const agent = {
-      def, mesh, bubble,
+      def, mesh, label, ring,
+      bubbles: [],        // up to 2 stacked chat/thinking bubbles per agent
       seatIndex: i,
       cx: startCell.cx, cz: startCell.cz,
       path: [], pathIndex: 0,
@@ -868,12 +1208,36 @@
   });
 
   function setBubble(agent, text, kind, seconds) {
+    if (!agent.bubbles) agent.bubbles = [];
+    // Dedupe: an identical consecutive message on the most recent live bubble
+    // just extends its lifetime — no second bubble, no stutter.
+    const lastB = agent.bubbles[agent.bubbles.length - 1];
+    if (lastB && lastB.timer > 0 && lastB.text === text && lastB.kind === kind) {
+      lastB.timer = Math.max(lastB.timer, seconds);
+      agent.bubbleTimer = lastB.timer;
+      agent.bubbleText = text;
+      agent.bubbleKind = kind;
+      return;
+    }
+    // Cap at 2 bubbles per agent: drop the oldest live one before adding.
+    if (agent.bubbles.length >= 2) {
+      const old = agent.bubbles.shift();
+      if (old.div && old.div.parentNode) old.div.parentNode.removeChild(old.div);
+    }
+    let rec = agent.bubbles.find(b => b.timer <= 0);
+    if (!rec) {
+      rec = { div: makeBubble(), text: '', kind: 'thinking', timer: 0 };
+      agent.bubbles.push(rec);
+    }
+    rec.text = text;
+    rec.kind = kind;
+    rec.timer = seconds;
+    rec.div.textContent = text;
+    rec.div.className = 'bubble' + (kind === 'thinking' ? ' thinking' : '');
+    rec.div.style.opacity = '1';
     agent.bubbleText = text;
     agent.bubbleKind = kind;
     agent.bubbleTimer = seconds;
-    agent.bubble.textContent = text;
-    agent.bubble.className = 'bubble' + (kind === 'thinking' ? ' thinking' : '');
-    agent.bubble.style.opacity = '1';
   }
 
   // ---------- Intent-driven behaviour ----------
@@ -972,10 +1336,21 @@
 
   function updateAgent(agent, dt) {
     agent.stateTimer -= dt;
-    if (agent.bubbleTimer > 0) {
-      agent.bubbleTimer -= dt;
-      if (agent.bubbleTimer <= 0) agent.bubble.style.opacity = '0';
+    // update each stacked bubble's timer; fade the div when one expires
+    let anyActive = false;
+    if (agent.bubbles && agent.bubbles.length) {
+      agent.bubbles.forEach(b => {
+        if (b.timer <= 0) return;
+        b.timer -= dt;
+        if (b.timer <= 0) {
+          b.div.style.opacity = '0';
+          b.text = '';
+        } else {
+          anyActive = true;
+        }
+      });
     }
+    agent.bubbleTimer = anyActive ? Math.max(0, ...agent.bubbles.map(b => b.timer)) : 0;
     agent.bobPhase += dt * 8;
 
     switch (agent.state) {
@@ -1062,6 +1437,54 @@
 
   // ---------- Camera controls (simple orbit) ----------
   let dragging = false, lastX = 0, lastY = 0;
+  // Camera presets + smooth tween + optional agent follow.
+  // 1 Plan (top-down), 2 Floor (default iso), 3 Desk (low angle).
+  let followAgent = null;
+  const CAM_PRESETS = {
+    1: { theta: Math.PI / 4, phi: 0.12, radius: 16, target: [0, 0.2, 0] },
+    2: { theta: Math.PI / 4, phi: 0.95, radius: 21, target: [0, 0.8, 0] },
+    3: { theta: Math.PI / 4, phi: 1.45, radius: 10, target: [0, 1.0, 0] },
+  };
+  let camAnim = null;           // { from, to, t, dur }
+  function shortestAngle(a, b) { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; }
+  function cloneOrbit() { return { theta: orbit.theta, phi: orbit.phi, radius: orbit.radius, target: orbit.target.clone() }; }
+  function tweenTo(preset, dur) {
+    camAnim = {
+      from: cloneOrbit(),
+      to: { theta: preset.theta, phi: preset.phi, radius: preset.radius, target: new THREE.Vector3(preset.target[0], preset.target[1], preset.target[2]) },
+      t: 0, dur: dur || 0.7,
+    };
+  }
+  function setCameraPreset(n) {
+    const p = CAM_PRESETS[n];
+    if (!p) return;
+    followAgent = null;
+    syncFollowToggle();
+    tweenTo(p, 0.7);
+  }
+  function focusAgent(agent, follow) {
+    if (!agent) return;
+    if (follow) followAgent = agent;
+    syncFollowToggle();
+    tweenTo({ theta: orbit.theta, phi: 0.5, radius: 8.5, target: [agent.mesh.position.x, 0.8, agent.mesh.position.z] }, 0.8);
+  }
+  function updateCameraAnim(dt) {
+    if (camAnim) {
+      camAnim.t = Math.min(1, camAnim.t + dt / camAnim.dur);
+      const k = camAnim.t < .5 ? 4 * camAnim.t * camAnim.t * camAnim.t : 1 - Math.pow(-2 * camAnim.t + 2, 3) / 2; // easeInOutCubic
+      const f = camAnim.from, to = camAnim.to;
+      orbit.theta = f.theta + shortestAngle(f.theta, to.theta) * k;
+      orbit.phi = f.phi + (to.phi - f.phi) * k;
+      orbit.radius = f.radius + (to.radius - f.radius) * k;
+      orbit.target.lerpVectors(f.target, to.target, k);
+      updateCamera();
+      if (camAnim.t >= 1) camAnim = null;
+    } else if (followAgent) {
+      const p = followAgent.mesh.position;
+      orbit.target.set(p.x, 0.8, p.z);
+      updateCamera();
+    }
+  }
   renderer.domElement.addEventListener('pointerdown', e => {
     if (designMode) { handleDesignPointerDown(e); return; }
     dragging = true; lastX = e.clientX; lastY = e.clientY;
@@ -1088,7 +1511,13 @@
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   let downPos = null;
-  renderer.domElement.addEventListener('pointerdown', e => { downPos = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerdown', e => {
+    downPos = [e.clientX, e.clientY];
+    // Release focus from the design-bar search/model inputs: otherwise keydown
+    // lands in a text field and Ctrl+Z / R / Delete are swallowed.
+    const ae = document.activeElement;
+    if (ae && typeof ae.blur === 'function' && ae !== document.body) ae.blur();
+  });
   renderer.domElement.addEventListener('pointerup', e => {
     if (designMode) return; // design mode handled by its own pointerup
     if (!downPos) return;
@@ -1125,16 +1554,23 @@
       closeMenu();
     }
   });
+  // Double-click an agent -> smooth tween to frame it + start following.
+  renderer.domElement.addEventListener('dblclick', e => {
+    if (designMode) return;
+    const a = findAgentAtPointer(e);
+    if (a) { openMenu(a); focusAgent(a, true); }
+  });
 
   // ---------- Design mode ----------
   let designMode = false;
-  let pendingType = 'desk';
+  let pendingType = (CATALOG && Array.isArray(CATALOG.models) && CATALOG.models.length) ? ('m:' + CATALOG.models[0].id) : 'desk';
   let pendingRot = 0;
   let selectedItemId = null;
   let dragItemId = null;
   let dragStart = null;
   let dragMoved = false;
   let dragGrip = null;
+  let dragHistorySnapshot = null;   // pre-drag layout state, committed on drag-end
 
   const gridOverlay = new THREE.Group();
   {
@@ -1163,6 +1599,66 @@
   selectionRing.visible = false;
   scene.add(selectionRing);
 
+  // ---------- Hover affordance (muted ring + cursor) ----------
+  // The hovered item gets a dimmer version of the selection ring so it reads
+  // as interactive; the cursor switches to grab over furniture and pointer
+  // over an agent, default elsewhere.
+  const hoverMat = new THREE.MeshBasicMaterial({ color: 0x8fd3ff, transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide });
+  const hoverRing = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), hoverMat);
+  hoverRing.rotation.x = -Math.PI / 2;
+  hoverRing.position.y = 0.033;
+  hoverRing.visible = false;
+  scene.add(hoverRing);
+  let hoverItemId = null;
+  let _lastHx = -1, _lastHy = -1;
+  function findAgentAtPointer(e) {
+    pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+    pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const meshes = [];
+    agents.forEach(a => a.mesh.traverse(o => { if (o.isMesh) meshes.push(o); }));
+    const hits = raycaster.intersectObjects(meshes, false);
+    if (!hits.length) return null;
+    let obj = hits[0].object;
+    while (obj && obj.userData.agentIndex === undefined) obj = obj.parent;
+    if (obj && obj.userData.agentIndex !== undefined) return agents[obj.userData.agentIndex];
+    return null;
+  }
+  function updateHover(e) {
+    const ag = findAgentAtPointer(e);
+    const furnitureId = findItemAtPointer(e);
+    let cursor = 'default';
+    if (furnitureId !== null) cursor = 'grab';
+    if (ag !== null) cursor = 'pointer';
+    renderer.domElement.style.cursor = cursor;
+    // muted ring on the hovered furniture (skip the currently selected item —
+    // its own selection ring already marks it, and it's being dragged)
+    let ringId = furnitureId;
+    if (ringId === selectedItemId) ringId = null;
+    if (ringId !== null && ringId !== hoverItemId) {
+      const it = itemById(ringId);
+      if (it) {
+        const { w, h } = rotSize(it);
+        hoverRing.scale.set(w * CELL, h * CELL, 1);
+        const c = footprintCenter(it);
+        hoverRing.position.set(c.x, 0.033, c.z);
+        hoverRing.visible = true;
+        hoverItemId = ringId;
+      }
+    }
+    if (ringId === null && hoverItemId !== null) { hoverRing.visible = false; hoverItemId = null; }
+  }
+  renderer.domElement.addEventListener('pointermove', e => {
+    if (Math.abs(e.clientX - _lastHx) < 2 && Math.abs(e.clientY - _lastHy) < 2) return;
+    _lastHx = e.clientX; _lastHy = e.clientY;
+    updateHover(e);
+  });
+  renderer.domElement.addEventListener('pointerleave', () => {
+    hoverRing.visible = false; hoverItemId = null;
+    renderer.domElement.style.cursor = '';
+    if (designMode) { highlight.visible = false; mountHighlight.visible = false; wallHighlight.visible = false; supportRing.visible = false; }
+  });
+
   const groundPick = new THREE.Mesh(
     new THREE.PlaneGeometry(GRID_W, GRID_H),
     new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
@@ -1170,6 +1666,34 @@
   groundPick.rotation.x = -Math.PI / 2;
   groundPick.position.y = 0.01;
   scene.add(groundPick);
+
+  // Invisible vertical planes flush against the (back) north wall z=-halfH and
+  // the west wall x=-halfW, used to place wall items at the pointer height.
+  const wallMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const wallPickN = new THREE.Mesh(new THREE.PlaneGeometry(GRID_W + 1, 4), wallMat);
+  wallPickN.position.set(0, 2, -halfH + 0.02);
+  scene.add(wallPickN);
+  const wallPickW = new THREE.Mesh(new THREE.PlaneGeometry(GRID_H + 1, 4), wallMat);
+  wallPickW.rotation.y = Math.PI / 2;
+  wallPickW.position.set(-halfW + 0.02, 2, 0);
+  scene.add(wallPickW);
+
+  // Placement highlight for surface/wall items (a face at the target spot):
+  // amber when a surface item has no support underneath (would fall to floor).
+  const freeMat = new THREE.MeshBasicMaterial({ color: 0x3fae6a, transparent: true, opacity: 0.35, depthWrite: false });
+  const amberMat = new THREE.MeshBasicMaterial({ color: 0xe0a020, transparent: true, opacity: 0.4, depthWrite: false });
+  const mountHighlight = new THREE.Mesh(new THREE.PlaneGeometry(CELL * 0.6, CELL * 0.6), freeMat);
+  mountHighlight.visible = false;
+  scene.add(mountHighlight);
+  // Surface ghost also highlights the supporting item's footprint ring.
+  const supportRing = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x8fd3ff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }));
+  supportRing.rotation.x = -Math.PI / 2;
+  supportRing.position.y = 0.04;
+  supportRing.visible = false;
+  scene.add(supportRing);
+  const wallHighlight = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), freeMat);
+  wallHighlight.visible = false;
+  scene.add(wallHighlight);
 
   const designBar = document.getElementById('design-bar');
   const designBtn = document.getElementById('design-btn');
@@ -1195,11 +1719,84 @@
     selectionRing.visible = true;
   }
 
+  // Hide both free-placement highlights.
+  function hideMountHighlights() {
+    mountHighlight.visible = false;
+    wallHighlight.visible = false;
+    supportRing.visible = false;
+  }
+
+  // Return the support item + top height under (x,z), mirroring supportHeightAt
+  // but keeping the item so the surface ghost can ring it.
+  function supportRecordAt(x, z, ignoreId) {
+    _downOrigin.set(x, 12, z);
+    raycaster.set(_downOrigin, _downDir);
+    const hits = raycaster.intersectObjects(allFurnitureMeshes(), false);
+    for (let i = 0; i < hits.length; i++) {
+      const hit = hits[i];
+      const id = itemIdFromMesh(hit.object);
+      if (id == null || id === ignoreId) continue;
+      const it = itemById(id);
+      if (!it) continue;
+      const sup = typeSupport(it.type);
+      if (!sup) continue;
+      const n = hit.face && hit.face.normal;
+      if (n && n.y < 0.6) continue;          // only upward-facing surfaces host
+      return { item: it, y: it.y + sup.top };
+    }
+    return null;
+  }
+
+  // Surface item preview: a floor-level face at the pointer; green when there
+  // is a support under the cursor, amber when it would fall to the floor.
+  // Also rings the supporting item's footprint so the landing host is obvious.
+  function updateSurfaceHighlight(e) {
+    const p = pointAtPointer(e);
+    if (!p) { hideMountHighlights(); return; }
+    const rec = supportRecordAt(p.x, p.z, null);
+    const sup = rec ? rec.y : null;
+    mountHighlight.material = sup != null && sup > 0 ? freeMat : amberMat;
+    mountHighlight.position.set(p.x, (sup != null ? sup : 0) + 0.03, p.z);
+    mountHighlight.visible = true;
+    wallHighlight.visible = false;
+    // ring the host footprint when hovering a real support surface
+    if (rec && rec.item) {
+      const { w, h } = rotSize(rec.item);
+      const c = footprintCenter(rec.item);
+      supportRing.scale.set(w * CELL, h * CELL, 1);
+      supportRing.position.set(c.x, 0.04, c.z);
+      supportRing.visible = true;
+    } else supportRing.visible = false;
+  }
+
+  // Wall item preview: a vertical face on the nearest wall plane at cursor height.
+  function updateWallHighlight(e) {
+    const wp = wallPickAtPointer(e);
+    if (!wp) { hideMountHighlights(); return; }
+    let y = wp.p.y;
+    if (!(y >= 0.6 && y <= 2.4)) y = typeWallY(pendingType);
+    mountHighlight.visible = false;
+    wallHighlight.material = freeMat;
+    supportRing.visible = false;
+    const t = FURNITURE_TYPES[pendingType];
+    const w = Math.max(0.4, (t ? t.w : 1) * CELL);
+    const h = Math.max(0.4, (t ? t.h : 1) * CELL);
+    wallHighlight.scale.set(w, h, 1);
+    if (wp.wall === 'north') {
+      wallHighlight.rotation.set(0, 0, 0);
+      wallHighlight.position.set(wp.p.x, y, -halfH + 0.05);
+    } else {
+      wallHighlight.rotation.set(0, Math.PI / 2, 0);
+      wallHighlight.position.set(-halfW + 0.05, y, wp.p.z);
+    }
+    wallHighlight.visible = true;
+  }
+
   function updateHighlight(cell, type, ignoreId, rot) {
-    if (!cell || !type) { highlight.visible = false; return; }
+    if (!cell || !type) { highlight.visible = false; hideMountHighlights(); return; }
     const t = FURNITURE_TYPES[type];
-    // props aren't grid-snapped: no cell highlight, just clear it
-    if (isPropType(type)) { highlight.visible = false; return; }
+    if (isWallType(type)) { hideMountHighlights(); return; }
+    if (isFreePlacement(type)) { hideMountHighlights(); return; }
     const r = ((rot != null ? rot : pendingRot) % 360 + 360) % 360;
     let w = t.w, h = t.h;
     if (r === 90 || r === 270) { const tmp = w; w = h; h = tmp; }
@@ -1237,7 +1834,9 @@
   function updateHint() {
     const t = FURNITURE_TYPES[pendingType];
     const ang = pendingRot % 360 || 0;
-    const text = 'Design mode — click a cell to place ' + t.label.toLowerCase() + ' @ ' + ang + '\u00b0 · R rotates · click furniture to select · drag to move · Delete removes';
+    const mount = typeMount(pendingType);
+    const mountPhrase = mount === 'surface' ? 'Drop it on a desk or table' : mount === 'wall' ? 'Click a wall to hang' : 'Click the floor to place';
+    const text = 'Design — ' + mountPhrase + ': ' + t.label + ' @ ' + ang + '\u00b0 · R rotates · click to select · drag to move · Delete removes';
     const el = document.getElementById('design-hint-text');
     if (el) el.textContent = text;
     updateRotateLabel();
@@ -1251,6 +1850,9 @@
     if (rb) rb.disabled = !on;
     gridOverlay.visible = on;
     highlight.visible = false;
+    mountHighlight.visible = false;
+    wallHighlight.visible = false;
+    supportRing.visible = false;
     selectionRing.visible = false;
     const featurePanel = document.getElementById('feature-panel');
     if (featurePanel) featurePanel.style.display = on ? 'none' : '';
@@ -1267,38 +1869,101 @@
 
   designBtn.addEventListener('click', () => setDesignMode(!designMode));
 
-  document.querySelectorAll('#design-bar .pal-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      pendingType = btn.dataset.type;
-      document.querySelectorAll('#design-bar .pal-btn').forEach(b => b.classList.toggle('active', b === btn));
-      const sel = document.getElementById('model-pick');
-      if (sel) sel.selectedIndex = 0;
-      if (designMode) updateHint();
-    });
-  });
+  // ---------- Catalog browser (categories + search + model list) ----------
+  // Replaces the legacy procedural palette. Every tab + list entry derives
+  // from catalog.json, so nothing procedural can be placed from design mode.
+  let activeCategory = null;
+  let catalogSearch = '';
+  const DEFAULT_CATEGORY_ORDER = ['Chairs', 'Tables', 'Cubicles', 'Misc'];
 
-  // Catalog picker: every imported voxel model is placeable from here.
-  (function initModelPicker() {
-    const sel = document.getElementById('model-pick');
-    if (!sel || !CATALOG || !Array.isArray(CATALOG.models)) return;
-    const groups = {};
-    CATALOG.models.forEach(e => { (groups[e.category] = groups[e.category] || []).push(e); });
-    Object.keys(groups).sort().forEach(cat => {
-      const og = document.createElement('optgroup');
-      og.label = cat;
-      groups[cat].forEach(e => {
-        const o = document.createElement('option');
-        o.value = 'm:' + e.id;
-        o.textContent = e.label;
-        og.appendChild(o);
+  function catalogCategories() {
+    if (!CATALOG || !Array.isArray(CATALOG.models)) return [];
+    const order = {};
+    DEFAULT_CATEGORY_ORDER.forEach((c, i) => { order[c] = i; });
+    const set = CATALOG.models.reduce((acc, e) => { acc.add(e.category); return acc; }, new Set());
+    return Array.from(set).sort((a, b) => (order[a] != null ? order[a] : 99) - (order[b] != null ? order[b] : 99) || (a < b ? -1 : 1));
+  }
+
+  function renderCatalogTabs() {
+    const tabs = document.getElementById('cat-tabs');
+    if (!tabs) return;
+    tabs.innerHTML = '';
+    const cats = catalogCategories();
+    if (!cats.length) return;
+    if (activeCategory === null || !cats.includes(activeCategory)) activeCategory = cats[0];
+    const sel = activeCategory;
+    cats.forEach(c => {
+      const b = document.createElement('button');
+      b.className = 'cat-tab' + (c === sel ? ' active' : '');
+      b.textContent = c;
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        activeCategory = c;
+        renderCatalogTabs();
+        renderModelList();
       });
-      sel.appendChild(og);
+      tabs.appendChild(b);
     });
-    sel.addEventListener('change', () => {
-      if (!sel.value) return;
-      pendingType = sel.value;
-      document.querySelectorAll('#design-bar .pal-btn').forEach(b => b.classList.remove('active'));
-      if (designMode) updateHint();
+  }
+
+  function mountBadgeLabel(mount) {
+    return mount === 'surface' ? 'Surface' : mount === 'wall' ? 'Wall' : 'Floor';
+  }
+
+  function clickModel(type) {
+    pendingType = type;
+    pendingRot = 0;
+    updateRotateLabel();
+    document.querySelectorAll('#design-bar .model-btn').forEach(b => b.classList.toggle('active', b.dataset.type === type));
+    document.querySelectorAll('#design-bar .cat-tab').forEach(b => b.classList.remove('active'));
+    if (designMode) updateHint();
+  }
+
+  function renderModelList() {
+    const list = document.getElementById('model-list');
+    if (!list) return;
+    list.innerHTML = '';
+    if (!CATALOG || !Array.isArray(CATALOG.models)) {
+      const e = document.createElement('div');
+      e.className = 'mod-empty';
+      e.textContent = 'Catalog unavailable';
+      list.appendChild(e);
+      return;
+    }
+    const q = catalogSearch.trim().toLowerCase();
+    const models = CATALOG.models.filter(e => e.category === activeCategory);
+    const filtered = q ? models.filter(e => (e.label || '').toLowerCase().includes(q)) : models;
+    if (!filtered.length) {
+      const e = document.createElement('div');
+      e.className = 'mod-empty';
+      e.textContent = 'No matches';
+      list.appendChild(e);
+      return;
+    }
+    filtered.forEach(e => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'model-btn' + (pendingType === 'm:' + e.id ? ' active' : '');
+      b.dataset.type = 'm:' + e.id;
+      b.textContent = e.label;
+      const badge = document.createElement('span');
+      badge.className = 'm-badge ' + (e.mount || 'floor');
+      badge.textContent = mountBadgeLabel(e.mount || 'floor');
+      b.appendChild(badge);
+      b.addEventListener('click', () => clickModel('m:' + e.id));
+      list.appendChild(b);
+    });
+  }
+
+  (function initCatalogBrowser() {
+    const tabs = document.getElementById('cat-tabs');
+    const list = document.getElementById('model-list');
+    const search = document.getElementById('cat-search');
+    if (tabs) renderCatalogTabs();
+    if (list) renderModelList();
+    if (search) search.addEventListener('input', () => {
+      catalogSearch = search.value;
+      renderModelList();
     });
   })();
 
@@ -1312,6 +1977,7 @@
     if (selectedItemId === null) { pendingRot = (pendingRot + step) % 360; updateHint(); return; }
     const it = itemById(selectedItemId);
     if (!it) return;
+    pushLayoutHistory();                    // undoable rotation
     it.rot = ((it.rot || 0) + step) % 360;
     removeFurnitureGroup(it.id);
     addFurnitureGroup(it);
@@ -1325,6 +1991,7 @@
   document.getElementById('design-rotate').addEventListener('click', () => rotateSelected(1));
 
   document.getElementById('design-reset').addEventListener('click', () => {
+    pushLayoutHistory();                    // reset becomes undoable, no confirm dialog
     layout = defaultLayout();
     nextItemId = layout.length + 1;
     setSelectedItem(null);
@@ -1333,6 +2000,7 @@
   });
 
   function deleteItem(id) {
+    pushLayoutHistory();                    // undoable delete
     layout = layout.filter(i => i.id !== id);
     if (selectedItemId === id) setSelectedItem(null);
     removeFurnitureGroup(id);
@@ -1341,42 +2009,49 @@
     saveLayout();
   }
 
-  // Countertop items (monitors, coffee machines) sit on a desk/table when one is
-  // under the cursor instead of taking floor space.
-  const SURFACE_ROLES = { typewriter: 1.1, cooler: 1.1 };
-
-  // Gather the furniture meshes owned by MAJOR items (props are placement
-  // targets too, but never the supporting surface of another prop).
-  function majorFurnitureMeshes() {
+  // ---------- Placement (catalog-driven: mount/support/blocks/snap) ----------
+  // All placed furniture meshes (surface + wall + floor). A support lookup must
+  // consider props with support too, not just majors.
+  function allFurnitureMeshes() {
     const meshes = [];
-    furnitureGroups.forEach(rec => {
-      if (isPropType(rec.item.type)) return;
-      rec.group.traverse(o => { if (o.isMesh) meshes.push(o); });
-    });
+    furnitureGroups.forEach(rec => rec.group.traverse(o => { if (o.isMesh) meshes.push(o); }));
     return meshes;
   }
-
-  // Supporting surface height (procedural + catalog furniture) at a world (x,z),
-  // found by raycasting straight down. 0 = floor.
-  const _downOrigin = new THREE.Vector3();
-  const _downDir = new THREE.Vector3(0, -1, 0);
-  const MAX_PROP_SUPPORT = 1.35;   // desk/table height; never a wall or cabinet top
-  function surfaceHeightAt(x, z) {
-    _downOrigin.set(x, 8, z);
-    raycaster.set(_downOrigin, _downDir);
-    const hits = raycaster.intersectObjects(majorFurnitureMeshes(), false);
-    for (let i = 0; i < hits.length; i++) {
-      const hit = hits[i];
-      const n = hit.face && hit.face.normal;
-      if (!n || n.y < 0.6) continue;                  // only upward-facing surfaces
-      if (hit.point.y > MAX_PROP_SUPPORT) continue;   // skip cubicle walls / cabinet tops
-      return hit.point.y;
-    }
-    return 0;                                         // floor
+  function itemIdFromMesh(obj) {
+    let o = obj;
+    while (o && o.userData.itemId === undefined) o = o.parent;
+    return o ? o.userData.itemId : null;
   }
 
-  // Compute a prop's cell + sub-grid offset + surface height from a world point.
-  function placementFromPoint(x, z) {
+  const _downOrigin = new THREE.Vector3();
+  const _downDir = new THREE.Vector3(0, -1, 0);
+
+  // Topmost support surface height at a world (x,z): raycast straight down and
+  // take the nearest hit that belongs to an item with a non-null `support`.
+  // Rest height = that item's own y + support.top (e.g. printer on a cabinet:
+  // 0 + 2.2; papers on that printer: 2.2 + 0.7). Returns null when nothing
+  // hosts (there the item falls to the floor at y=0 with an amber highlight).
+  function supportHeightAt(x, z, ignoreId) {
+    _downOrigin.set(x, 12, z);
+    raycaster.set(_downOrigin, _downDir);
+    const hits = raycaster.intersectObjects(allFurnitureMeshes(), false);
+    for (let i = 0; i < hits.length; i++) {
+      const hit = hits[i];
+      const id = itemIdFromMesh(hit.object);
+      if (id == null || id === ignoreId) continue;
+      const it = itemById(id);
+      if (!it) continue;
+      const sup = typeSupport(it.type);
+      if (!sup) continue;
+      const n = hit.face && hit.face.normal;
+      if (n && n.y < 0.6) continue;          // only upward-facing surfaces host
+      return it.y + sup.top;
+    }
+    return null;
+  }
+
+  // Sub-grid cell + offsets (0..1) for a world point.
+  function offsetOf(x, z) {
     const cx = Math.floor(x + halfW);
     const cz = Math.floor(z + halfH);
     const cellX = cx - halfW, cellZ = cz - halfH;
@@ -1384,27 +2059,40 @@
     let oz = (z - cellZ) / CELL;
     ox = Math.max(0, Math.min(1, Math.round(ox / 0.05) * 0.05));
     oz = Math.max(0, Math.min(1, Math.round(oz / 0.05) * 0.05));
-    return { cx, cz, ox, oz, y: surfaceHeightAt(x, z) };
+    return { cx, cz, ox, oz };
   }
 
-  // Raycast the pointer against major furniture meshes; returns the hit point,
-  // or null when the pointer picks only the ground.
-  function propTargetAtPointer(e) {
+  // Centre of a type's footprint at a cell + rotation (for floor support lookups).
+  function placeCenter(type, cx, cz, rot) {
+    const r = ((rot || 0) % 360 + 360) % 360;
+    let w = FURNITURE_TYPES[type].w, h = FURNITURE_TYPES[type].h;
+    if (r === 90 || r === 270) { const t = w; w = h; h = t; }
+    return { x: cx - halfW + w / 2, z: cz - halfH + h / 2 };
+  }
+
+  // Raycast the pointer onto all furniture (then the ground) for a world point.
+  function pointAtPointer(e) {
     pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
     pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObjects(majorFurnitureMeshes(), false);
-    if (!hits.length) return null;
-    return hits[0].point;
+    const hits = raycaster.intersectObjects(allFurnitureMeshes(), false);
+    if (hits.length) return hits[0].point;
+    const ghits = raycaster.intersectObject(groundPick, false);
+    return ghits.length ? ghits[0].point : null;
   }
 
-  function placeMajor(type, cx, cz) {
+  // Floor item: snap to cells, keep cellsFree collision; when an occupied cell
+  // has a believable support under it, stack on top instead of refusing.
+  function placeFloor(type, cx, cz) {
     const t = FURNITURE_TYPES[type];
-    const surfY = t && t.role && SURFACE_ROLES[t.role];
     const free = cellsFree(type, cx, cz, null, pendingRot);
-    if (!free && surfY === undefined) return null;
-    const item = { id: nextItemId++, type, cx, cz, ox: 0.5, oz: 0.5, rot: pendingRot, y: free ? 0 : surfY };
+    const c = placeCenter(type, cx, cz, pendingRot);
+    const sup = supportHeightAt(c.x, c.z, null);
+    const onSupport = sup != null && sup > 0;
+    if (!free && !onSupport) return null;          // occupied, nothing to host
+    const item = { id: nextItemId++, type, cx, cz, ox: 0.5, oz: 0.5, rot: pendingRot, y: onSupport ? sup : 0 };
     if (type === 'desk') item.facing = t.defaultFacing || 'S';
+    pushLayoutHistory();                    // undoable place
     layout.push(item);
     addFurnitureGroup(item);
     recomputeBlocked(layout);
@@ -1413,17 +2101,62 @@
     return item;
   }
 
-  function placePropAtPointer(e) {
-    const target = propTargetAtPointer(e);
-    let placement;
-    if (target) placement = placementFromPoint(target.x, target.z);
+  // Surface item: place at the pointer, rest on the support under it (y =
+  // host.y + host.support.top) or fall to the floor at y=0.
+  function placeSurfaceAtPointer(e) {
+    const target = pointAtPointer(e);
+    let px, pz;
+    if (target) { px = target.x; pz = target.z; }
     else {
       const cell = cellAtPointer(e, pendingType);
       if (!cell) return null;
-      placement = placementFromPoint(cell.cx - halfW + 0.5, cell.cz - halfH + 0.5);
+      px = cell.cx - halfW + 0.5; pz = cell.cz - halfH + 0.5;
     }
-    if (!placement) return null;
-    const item = { id: nextItemId++, type: pendingType, cx: placement.cx, cz: placement.cz, ox: placement.ox, oz: placement.oz, rot: pendingRot, y: placement.y };
+    const sup = supportHeightAt(px, pz, null);
+    const y = sup != null ? sup : 0;
+    const of = offsetOf(px, pz);
+    const item = { id: nextItemId++, type: pendingType, cx: Math.max(0, Math.min(GRID_W - 1, of.cx)), cz: Math.max(0, Math.min(GRID_H - 1, of.cz)), ox: of.ox, oz: of.oz, rot: pendingRot, y };
+    pushLayoutHistory();                    // undoable prop drop
+    layout.push(item);
+    addFurnitureGroup(item);
+    recomputeBlocked(layout);
+    rebuildInteractables();
+    saveLayout();
+    return item;
+  }
+
+  // Wall item: snap to the nearest wall plane (north z=-halfH, west x=-halfW),
+  // at the pointer height clamped to [0.6, 2.4], defaulting to defaultWallY.
+  function wallPickAtPointer(e) {
+    pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+    pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const nhits = raycaster.intersectObject(wallPickN, false);
+    const whits = raycaster.intersectObject(wallPickW, false);
+    const n0 = nhits[0], w0 = whits[0];
+    if (n0 && w0) return n0.distance <= w0.distance ? { p: n0.point, wall: 'north', rot: 0 } : { p: w0.point, wall: 'west', rot: 90 };
+    if (n0) return { p: n0.point, wall: 'north', rot: 0 };
+    if (w0) return { p: w0.point, wall: 'west', rot: 90 };
+    return null;
+  }
+
+  function placeWallAtPointer(e) {
+    const wp = wallPickAtPointer(e);
+    if (!wp) return null;
+    const type = pendingType;
+    const t = FURNITURE_TYPES[type];
+    const { w, h } = itemDims(type, 0);
+    let y = wp.p.y;
+    if (!(y >= 0.6 && y <= 2.4)) y = typeWallY(type);   // invalid pointer height -> catalog default
+    const item = { id: nextItemId++, type, cx: 0, cz: 0, ox: 0.5, oz: 0.5, rot: wp.rot, y };
+    if (wp.wall === 'north') {
+      item.cx = Math.max(0, Math.min(GRID_W - w, Math.round(wp.p.x + halfW - w / 2)));
+      item.cz = 0;
+    } else {
+      item.cz = Math.max(0, Math.min(GRID_H - h, Math.round(wp.p.z + halfH - h / 2)));
+      item.cx = 0;
+    }
+    pushLayoutHistory();                    // undoable wall place
     layout.push(item);
     addFurnitureGroup(item);
     recomputeBlocked(layout);
@@ -1465,22 +2198,27 @@
     const itemId = findItemAtPointer(e);
     if (itemId !== null) {
       const hit = itemById(itemId);
-      // If a prop is armed but the pointer hits a MAJOR item (e.g. clicking a
-      // desk to drop a mug on it), defer to placement — don't grab the desk.
-      if (isPropType(pendingType) && hit && !isPropType(hit.type)) {
+      const pendMount = typeMount(pendingType);
+      const hitMount = typeMount(hit.type);
+      // Free placements (surface/wall) defer to placement when the pointer hits
+      // a host (floor item or, for surface, any furniture); clicking a peer of
+      // the same mount selects it instead.
+      if (pendMount !== 'floor' &&
+          (hitMount === 'floor' || (pendMount === 'surface' && hitMount === 'wall'))) {
         dragItemId = null; dragGrip = null; return;
       }
       setSelectedItem(itemId);
       dragItemId = itemId;
       dragMoved = false;
+      dragHistorySnapshot = cloneLayout();   // one undo step per completed drag
       const it = itemById(itemId);
       dragStart = { cx: it.cx, cz: it.cz };
       // remember where the item was grabbed, relative to the hit point, so a
-      // prop doesn't jump when dragged to a new surface
+      // surface item doesn't jump when dragged to a new support
       dragGrip = null;
       const rec = furnitureGroups.get(itemId);
-      if (rec && isPropType(it.type)) {
-        const target = propTargetAtPointer(e);
+      if (rec && isFreePlacement(it.type)) {
+        const target = pointAtPointer(e);
         if (target) dragGrip = { x: rec.group.position.x - target.x, z: rec.group.position.z - target.z, y: rec.group.position.y - target.y };
         else dragGrip = { x: 0, z: 0, y: 0 };
       }
@@ -1494,8 +2232,11 @@
     if (dragItemId !== null) {
       const it = itemById(dragItemId);
       if (!it) return;
-      if (isPropType(it.type)) {
-        const target = propTargetAtPointer(e);
+      const gp = furnitureGroups.get(dragItemId);
+      if (!gp) return;
+      if (isFreePlacement(it.type)) {
+        // surface/wall drag: follow the pointer's world point
+        const target = pointAtPointer(e);
         let p;
         if (target) p = { x: target.x, z: target.z };
         else {
@@ -1503,45 +2244,55 @@
           if (!c) return;
           p = { x: c.cx - halfW + 0.5, z: c.cz - halfH + 0.5 };
         }
-        const gp = furnitureGroups.get(dragItemId);
-        if (!gp) return;
         const gx = p.x + (dragGrip ? dragGrip.x : 0);
         const gz = p.z + (dragGrip ? dragGrip.z : 0);
-        // surface height is found by dropping straight down at the item's new spot
-        const pl = placementFromPoint(gx, gz);
-        it.y = pl.y;
-        it.cx = Math.max(0, Math.min(GRID_W - 1, Math.floor(gx + halfW)));
-        it.cz = Math.max(0, Math.min(GRID_H - 1, Math.floor(gz + halfH)));
-        // render at the SNAPPED placement so live preview === reloaded position
-        it.ox = pl.ox; it.oz = pl.oz;
-        gp.group.position.set(it.cx - halfW + pl.ox, pl.y, it.cz - halfH + pl.oz);
+        if (isWallType(it.type)) {
+          // wall item: keep height, just track x/z across the wall plane
+          it.y = typeWallY(it.type);
+          it.ox = offsetOf(gx, gz).ox; it.oz = offsetOf(gx, gz).oz;
+          it.cx = Math.max(0, Math.min(GRID_W - 1, Math.floor(gx + halfW)));
+          it.cz = Math.max(0, Math.min(GRID_H - 1, Math.floor(gz + halfH)));
+          gp.group.position.set(it.cx - halfW + it.ox, it.y, it.cz - halfH + it.oz);
+        } else {
+          const sup = supportHeightAt(gx, gz, it.id);
+          it.y = sup != null ? sup : 0;
+          const of = offsetOf(gx, gz);
+          it.ox = of.ox; it.oz = of.oz;
+          it.cx = Math.max(0, Math.min(GRID_W - 1, of.cx));
+          it.cz = Math.max(0, Math.min(GRID_H - 1, of.cz));
+          gp.group.position.set(it.cx - halfW + it.ox, it.y, it.cz - halfH + it.oz);
+        }
         updateSelectionRing();
         return;
       }
+      // floor drag: cell-snapped
       const t = FURNITURE_TYPES[it.type];
-      const p = cellAtPointer(e, it.type);
-      if (!p) return;
+      const c0 = cellAtPointer(e, it.type);
+      if (!c0) return;
       const { w, h } = rotSize(it);
-      const cx = Math.max(0, Math.min(GRID_W - w, p.cx));
-      const cz = Math.max(0, Math.min(GRID_H - h, p.cz));
-      const rec = furnitureGroups.get(dragItemId);
-      if (rec) rec.group.position.set(cx - halfW + w / 2, 0, cz - halfH + h / 2);
+      const cx = Math.max(0, Math.min(GRID_W - w, c0.cx));
+      const cz = Math.max(0, Math.min(GRID_H - h, c0.cz));
+      it.cx = cx; it.cz = cz;                // persist the move (not just the mesh)
+      it.ox = 0.5; it.oz = 0.5;
+      gp.group.position.set(cx - halfW + w / 2, 0, cz - halfH + h / 2);
       dragMoved = dragMoved || (cx !== dragStart.cx || cz !== dragStart.cz);
       updateHighlight({ cx, cz }, it.type, dragItemId, it.rot);
       return;
     }
-    if (isPropType(pendingType)) { highlight.visible = false; return; }
+    // hover preview for the pending type
+    if (isWallType(pendingType)) { updateWallHighlight(e); return; }
+    if (isFreePlacement(pendingType)) { updateSurfaceHighlight(e); return; }
     const cell = cellAtPointer(e);
     if (cell) updateHighlight(cell, pendingType, null);
   }
 
   function handleDesignPointerUp(e) {
     const wasDragging = dragItemId !== null;
-    const start = dragStart;
     const itemId = dragItemId;
     dragItemId = null; dragMoved = false; dragStart = null;
     dragGrip = null;
     highlight.visible = false;
+    hideMountHighlights();
 
     if (!downPos) return;
     const dx = e.clientX - downPos[0], dy = e.clientY - downPos[1];
@@ -1551,33 +2302,17 @@
     if (wasDragging && itemId !== null) {
       const it = itemById(itemId);
       if (it) {
-        if (isPropType(it.type)) {
-          // commit the prop's final placement (already mirrored on the group)
-          saveLayout();
-          recomputeBlocked(layout);
-          rebuildInteractables();
-          updateSelectionRing();
-          return;
+        // commit the final placement (already mirrored on the group) as one
+        // undoable drag; a click that never moved leaves the history untouched
+        {
+          const prevSnap = dragHistorySnapshot ? dragHistorySnapshot.find(s => s.id === itemId) : null;
+          const ser = x => JSON.stringify([x.cx || 0, x.cz || 0, Math.round((x.ox != null ? x.ox : 0.5) * 100), Math.round((x.oz != null ? x.oz : 0.5) * 100), x.rot || 0, Math.round((x.y || 0) * 100), x.facing || '']);
+          if (dragHistorySnapshot && (!prevSnap || ser(prevSnap) !== ser(it))) pushLayoutHistory(dragHistorySnapshot);
         }
-        const t = FURNITURE_TYPES[it.type];
-        const rec = furnitureGroups.get(itemId);
-        const px = rec ? rec.group.position.x : 0;
-        const pz = rec ? rec.group.position.z : 0;
-        const { w, h } = rotSize(it);
-        const cx = Math.max(0, Math.min(GRID_W - w, Math.round(px + halfW - w / 2)));
-        const cz = Math.max(0, Math.min(GRID_H - h, Math.round(pz + halfH - h / 2)));
-        const valid = cellsFree(it.type, cx, cz, itemId, it.rot);
-        if (valid && (cx !== it.cx || cz !== it.cz)) {
-          it.cx = cx; it.cz = cz;
-          saveLayout();
-          recomputeBlocked(layout);
-          rebuildInteractables();
-        } else if (!valid) {
-          if (rec) {
-            const orig = footprintCenter({ type: it.type, cx: start.cx, cz: start.cz, rot: it.rot });
-            rec.group.position.set(orig.x, 0, orig.z);
-          }
-        }
+        dragHistorySnapshot = null;
+        saveLayout();
+        recomputeBlocked(layout);
+        rebuildInteractables();
         updateSelectionRing();
       }
       return;
@@ -1586,59 +2321,249 @@
     if (!small) return;
 
     const itemIdAtClick = findItemAtPointer(e);
-    if (isPropType(pendingType)) {
-      // With a prop armed: clicking an EXISTING prop selects it; clicking a
-      // major item (desk/table) or the ground places a fresh prop on it.
-      const hit = itemIdAtClick !== null ? itemById(itemIdAtClick) : null;
-      if (hit && isPropType(hit.type)) { setSelectedItem(itemIdAtClick); return; }
-      const pl = placePropAtPointer(e);
-      setSelectedItem(pl ? layout[layout.length - 1].id : null);
-      return;
-    }
-    if (itemIdAtClick !== null) { setSelectedItem(itemIdAtClick); return; }
-    const cell = cellAtPointer(e);
-    if (cell) {
-      const placed = placeMajor(pendingType, cell.cx, cell.cz);
-      if (placed) {
-        setSelectedItem(layout[layout.length - 1].id);
-      } else {
-        setSelectedItem(null);
+    const pendMount = typeMount(pendingType);
+    if (pendMount === 'floor') {
+      if (itemIdAtClick !== null) { setSelectedItem(itemIdAtClick); return; }
+      const cell = cellAtPointer(e);
+      if (cell) {
+        const placed = placeFloor(pendingType, cell.cx, cell.cz);
+        setSelectedItem(placed ? layout[layout.length - 1].id : null);
+        return;
       }
+      setSelectedItem(null);
       return;
     }
-    setSelectedItem(null);
+    // surface / wall pending: clicking an existing item of the same mount
+    // selects it; otherwise place at the pointer.
+    const hit = itemIdAtClick !== null ? itemById(itemIdAtClick) : null;
+    if (hit && typeMount(hit.type) === pendMount) { setSelectedItem(itemIdAtClick); return; }
+    if (isWallType(pendingType)) {
+      const pl = placeWallAtPointer(e);
+      setSelectedItem(pl ? layout[layout.length - 1].id : null);
+    } else {
+      const pl = placeSurfaceAtPointer(e);
+      setSelectedItem(pl ? layout[layout.length - 1].id : null);
+    }
+    hideMountHighlights();
   }
 
+  // ---------- Keyboard shortcuts ----------
+  // Works in and out of design mode. Text fields swallow most keys so typing
+  // keeps working (Esc blurring an input is the only global action in them).
+  function inTextField(t) {
+    return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+  }
   window.addEventListener('keydown', e => {
-    if (!designMode) return;
-    if ((e.key === 'Delete' || e.key === 'Backspace') && selectedItemId !== null) {
-      e.preventDefault();
-      deleteItem(selectedItemId);
+    if (inTextField(e.target)) {
+      if (e.key === 'Escape') { e.target.blur(); e.preventDefault(); }
+      return;
     }
-    if (e.key === 'r' || e.key === 'R') {
-      e.preventDefault();
-      rotateSelected(e.shiftKey ? -1 : 1);
+    const mod = e.ctrlKey || e.metaKey;   // Ctrl+Z (and Cmd on mac)
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redoLayout() : undoLayout(); return; }
+    if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redoLayout(); return; }
+    switch (e.key) {
+      case 'Delete': case 'Backspace':
+        if (designMode && selectedItemId !== null) { e.preventDefault(); deleteItem(selectedItemId); }
+        break;
+      case 'r': case 'R':
+        if (designMode) { e.preventDefault(); rotateSelected(e.shiftKey ? -1 : 1); }
+        break;
+      case '1': setCameraPreset(1); break;
+      case '2': setCameraPreset(2); break;
+      case '3': setCameraPreset(3); break;
+      case 'f': case 'F':
+        if (selectedAgent) focusAgent(selectedAgent, true);
+        break;
+      case 'k': case 'K': toggleKanban(); break;
+      case 'm': case 'M': toggleMessages(); break;
+      case 'Escape': handleEscape(); break;
+      case '?': toggleShortcuts(); break;
     }
   });
 
-  // ---------- Menu ----------
-  const menu = document.getElementById('menu');
+  // ---------- Shortcut sheet ----------
+  const shortcutsEl = document.getElementById('shortcuts');
+  let shortcutsOpen = false;
+  function toggleShortcuts() { shortcutsOpen = !shortcutsOpen; shortcutsEl.classList.toggle('open', shortcutsOpen); }
+  function hideShortcuts() { shortcutsOpen = false; shortcutsEl.classList.remove('open'); }
+  shortcutsEl.addEventListener('click', hideShortcuts);
+
+  // Esc: close the shortcut sheet / coach first, then the rail, then (second
+  // press) clear selection + return the camera to preset 2.
+  function handleEscape() {
+    if (shortcutsOpen) { hideShortcuts(); return; }
+    if (coachVisible) { hideCoach(); return; }
+    if (railOpen) { closeRail(); return; }
+    if (selectedAgent !== null || followAgent !== null) {
+      selectedAgent = null;
+      followAgent = null;
+      syncFollowToggle();
+      setCameraPreset(2);
+    }
+  }
+
+  // ---------- First-run coach marks ----------
+  const coachEl = document.getElementById('coach');
+  let coachVisible = false;
+  let coachTimer = null;
+  function hideCoach() {
+    coachVisible = false;
+    coachEl.classList.remove('open');
+    if (coachTimer) { clearTimeout(coachTimer); coachTimer = null; }
+  }
+  function maybeCoach() {
+    if (!coachEl) return;
+    let done = false;
+    try { done = localStorage.getItem('office.coached') === '1'; } catch (_) {}
+    if (done) return;
+    coachTimer = setTimeout(hideCoach, 8000);
+    coachEl.classList.add('open');
+    coachVisible = true;
+    coachEl.querySelectorAll('.tip').forEach(t => t.addEventListener('click', () => {
+      try { localStorage.setItem('office.coached', '1'); } catch (_) {}
+      hideCoach();
+    }));
+  }
+
+  // ---------- Right rail (Agent · Kanban · Messages) ----------
   const el = id => document.getElementById(id);
+  const railEl = document.getElementById('rail');
+  const menuPanel = document.getElementById('menu');
+  const messagesPanel = document.getElementById('messages');
+  const kanbanPanel = document.getElementById('kanban');
+  const railTabs = Array.prototype.slice.call(document.querySelectorAll('#rail-tabs .tab'));
   let selectedAgent = null;
+  let railOpen = false;
+  let railTab = 'agent';
+  function railOn(tab) { return railOpen && railTab === tab; }
+  function setRailTab(tab) {
+    railTab = tab;
+    railTabs.forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    menuPanel.classList.toggle('active', tab === 'agent');
+    messagesPanel.classList.toggle('active', tab === 'messages');
+    kanbanPanel.classList.toggle('active', tab === 'kanban');
+    // The rail hosts three sections; only the active one may render (the .active
+    // class alone had no display rule, so all three stacked). Set it explicitly.
+    [[menuPanel, 'agent'], [messagesPanel, 'messages'], [kanbanPanel, 'kanban']].forEach(([p, key]) => {
+      if (p) p.style.display = (key === tab) ? 'flex' : 'none';
+    });
+    if (tab === 'agent') refreshMenu();
+    if (tab === 'kanban') renderKanban();
+    if (tab === 'messages') renderMessages();
+  }
+  function openRail(tab) {
+    railOpen = true;
+    railEl.classList.add('open');
+    setRailTab(tab || railTab);
+  }
+  function closeRail() {
+    railOpen = false;
+    railEl.classList.remove('open');
+    selectedAgent = null;
+    updateRosterSelection();
+  }
+  railTabs.forEach(b => b.addEventListener('click', () => openRail(b.dataset.tab)));
   function openMenu(agent) {
     selectedAgent = agent;
-    el('menu-name').textContent = agent.def.name;
-    el('menu-role').textContent = agent.def.role;
-    menu.classList.add('open');
+    openRail('agent');
+    updateRosterSelection();
     refreshMenu();
   }
-  function closeMenu() { menu.classList.remove('open'); selectedAgent = null; }
-  document.getElementById('menu-close').addEventListener('click', closeMenu);
+  function closeMenu() { closeRail(); }
+  document.getElementById('menu-close').addEventListener('click', closeRail);
+  document.getElementById('messages-close').addEventListener('click', closeRail);
+  document.getElementById('kanban-close').addEventListener('click', closeRail);
+
+  // Focus / follow controls in the Agent tab.
+  document.getElementById('focus-btn').addEventListener('click', () => {
+    if (selectedAgent) focusAgent(selectedAgent, true);
+  });
+  const followToggle = document.getElementById('follow-toggle');
+  followToggle.addEventListener('change', () => {
+    if (selectedAgent) followAgent = followToggle.checked ? selectedAgent : null;
+  });
+  function syncFollowToggle() {
+    if (followToggle) followToggle.checked = !!followAgent;
+  }
+
+  // ---------- Roster strip (role-coloured dot + name + state) ----------
+  // Built once; states refresh every frame. Clicking an entry focuses the
+  // agent and opens the Agent tab.
+  function buildRoster() {
+    const roster = document.getElementById('roster');
+    if (!roster) return;
+    roster.replaceChildren();
+    agents.forEach(a => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'r-item';
+      b.dataset.name = a.def.name;
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.style.background = '#' + ('000000' + roleColorFor(a.def).toString(16)).slice(-6);
+      const nm = document.createElement('span');
+      nm.textContent = a.def.name;
+      const st = document.createElement('span');
+      st.className = 'st';
+      b.appendChild(dot); b.appendChild(nm); b.appendChild(st);
+      b.addEventListener('click', () => { openMenu(a); focusAgent(a, true); });
+      roster.appendChild(b);
+    });
+  }
+  function updateRosterStates() {
+    const roster = document.getElementById('roster');
+    if (!roster) return;
+    agents.forEach(a => {
+      const b = roster.querySelector('.r-item[data-name="' + a.def.name + '"]');
+      if (!b) return;
+      b.querySelector('.st').textContent = stateBucket(a.state);
+      b.classList.toggle('selected', a === selectedAgent);
+    });
+  }
+  function updateRosterSelection() {
+    const roster = document.getElementById('roster');
+    if (!roster) return;
+    agents.forEach(a => {
+      const b = roster.querySelector('.r-item[data-name="' + a.def.name + '"]');
+      if (b) b.classList.toggle('selected', a === selectedAgent);
+    });
+  }
+
+  // Agent-tab empty state: a compact "pick a person" roster.
+  function buildAgentEmptyRoster() {
+    const list = document.getElementById('agent-empty-list');
+    if (!list) return;
+    list.replaceChildren();
+    agents.forEach(a => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ae-item';
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.style.background = '#' + ('000000' + roleColorFor(a.def).toString(16)).slice(-6);
+      const nm = document.createElement('span');
+      nm.className = 'nm';
+      nm.textContent = a.def.name;
+      b.appendChild(dot); b.appendChild(nm);
+      b.addEventListener('click', () => openMenu(a));
+      list.appendChild(b);
+    });
+  }
 
   function refreshMenu() {
-    if (!selectedAgent) return;
+    const empty = document.getElementById('agent-empty');
+    const details = document.getElementById('menu-details');
+    if (!selectedAgent) {
+      if (empty) empty.style.display = '';
+      if (details) details.style.display = 'none';
+      return;
+    }
+    if (empty) empty.style.display = 'none';
+    if (details) details.style.display = '';
     const a = selectedAgent;
-    el('menu-status').textContent = a.state === 'interacting' ? 'interacting' : a.state;
+    el('menu-name').textContent = a.def.name;
+    el('menu-role').textContent = a.def.role;
+    el('menu-status').textContent = a.state;   // exact state; topbar uses stateBucket()
     const zone = a.interactTarget ? a.interactTarget.label : (a.state === 'walking' ? 'walking' : 'idle');
     el('menu-loc').textContent = 'cell (' + a.cx + ',' + a.cz + ') · ' + zone;
     el('menu-ctx').textContent = a.ctx + '%';
@@ -1652,6 +2577,7 @@
     const inFlight = handoffAnim && (handoffAnim.fromAgent === a || handoffAnim.toAgent === a);
     btn.disabled = !carrying || isSysop || !!inFlight;
     btn.textContent = inFlight ? 'Handing off…' : (isSysop ? 'Sysop — receiving hand-offs' : 'Hand off to Sysop');
+    syncFollowToggle();
   }
   document.getElementById('handoff-btn').addEventListener('click', () => {
     if (selectedAgent) startHandoff(selectedAgent);
@@ -1696,15 +2622,36 @@
 
   // ---------- Bubble positioning ----------
   const v = new THREE.Vector3();
+  const bubbleState = () => ({
+    menu: railOpen && railTab === 'agent',
+    kanban: railOpen && railTab === 'kanban',
+    messages: railOpen && railTab === 'messages',
+  });
+  // Stack up to 2 bubbles per agent (newest on top), clamp each into the
+  // viewport (never off-screen) and fade to 40% when it overlaps the open
+  // right-hand rail or sits behind the camera.
   function updateBubbles() {
+    const panels = bubbleState();
+    const rightOpen = railOpen;
     agents.forEach(a => {
-      if (a.bubbleTimer <= 0) return;
-      v.copy(a.mesh.position); v.y += 1.65;
-      v.project(camera);
-      const x = (v.x * 0.5 + 0.5) * window.innerWidth;
-      const y = (-v.y * 0.5 + 0.5) * window.innerHeight;
-      a.bubble.style.left = x + 'px';
-      a.bubble.style.top = y + 'px';
+      const list = (a.bubbles || []).filter(b => b.timer > 0);
+      if (!list.length) return;
+      const n = list.length;
+      list.forEach((b, i) => {
+        v.copy(a.mesh.position); v.y += 1.62 + i * 0.55;   // i: newest is last -> top
+        v.project(camera);
+        if (v.z > 1) { b.div.style.opacity = '0'; return; } // behind the camera
+        let x = (v.x * 0.5 + 0.5) * window.innerWidth;
+        let y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+        // never off-screen (leave margin for the tail + a blink)
+        x = Math.max(12, Math.min(window.innerWidth - 12, x));
+        y = Math.max(40, Math.min(window.innerHeight - 24, y));
+        let op = 1;
+        if (rightOpen && x > window.innerWidth - 420) op = Math.min(op, 0.4);
+        b.div.style.left = x + 'px';
+        b.div.style.top = y + 'px';
+        b.div.style.opacity = String(op);
+      });
     });
   }
 
@@ -1811,7 +2758,7 @@
     setBubble(agent, 'handing off…', 'chat', 1.6);
     setBubble(sysop, 'got the task!', 'chat', 1.6);
     refreshMenu();
-    if (kanbanEl.classList.contains('open')) renderKanban();
+    if (railOn('kanban')) renderKanban();
   }
 
   function updateHandoff(dt) {
@@ -1835,7 +2782,7 @@
       handoffPaper.visible = false;
       handoffAnim = null;
       updateTaskPapers();
-      if (kanbanEl.classList.contains('open')) renderKanban();
+      if (railOn('kanban')) renderKanban();
       refreshMenu();
     }
   }
@@ -1908,14 +2855,15 @@
     close.addEventListener('click', () => el.classList.add('hidden'));
     el.appendChild(close);
   }
-  function toggleKanban(force) {
-    const open = force !== undefined ? force : !kanbanEl.classList.contains('open');
-    kanbanEl.classList.toggle('open', open);
-    if (open) renderKanban();
+  function toggleKanban() {
+    railOn('kanban') ? closeRail() : openRail('kanban');
   }
-  document.getElementById('kanban-btn').addEventListener('click', () => toggleKanban());
-  document.getElementById('kanban-close').addEventListener('click', () => toggleKanban(false));
-  setInterval(() => { if (kanbanEl.classList.contains('open')) renderKanban(); }, 1000);
+  function toggleMessages() {
+    railOn('messages') ? closeRail() : openRail('messages');
+  }
+  document.getElementById('kanban-btn').addEventListener('click', toggleKanban);
+  document.getElementById('messages-btn').addEventListener('click', toggleMessages);
+  setInterval(() => { if (railOn('kanban')) renderKanban(); }, 1000);
 
   // Create a new ticket from the office. Routes through the source adapter so a
   // connected hermes adapter POSTs to /api/plugins/kanban/tasks; offline, the
@@ -1964,13 +2912,6 @@
       messagesList.appendChild(div);
     });
   }
-  function toggleMessages(force) {
-    const open = force !== undefined ? force : !messagesEl.classList.contains('open');
-    messagesEl.classList.toggle('open', open);
-    if (open) renderMessages();
-  }
-  document.getElementById('messages-btn').addEventListener('click', () => toggleMessages());
-  document.getElementById('messages-close').addEventListener('click', () => toggleMessages(false));
 
   // ---------- Data source (source.js, docs/CONTRACT.md) ----------
   // The scene reads all office data and events through the source adapter.
@@ -1990,7 +2931,7 @@
         if (kanbanTasks.some(t => t.id === d.id)) break;
         kanbanTasks.push({ id: d.id != null ? d.id : nextBridgeTaskId++, title: d.title || 'Untitled task', who: d.who || 'unassigned', col: d.col || 'todo', startedAt: d.startedAt || null });
         updateTaskPapers();
-        if (kanbanEl.classList.contains('open')) renderKanban();
+        if (railOn('kanban')) renderKanban();
         break;
       }
       case 'task.started': {
@@ -2001,21 +2942,21 @@
           if (d.who) t.who = d.who;
         }
         updateTaskPapers();
-        if (kanbanEl.classList.contains('open')) renderKanban();
+        if (railOn('kanban')) renderKanban();
         break;
       }
       case 'task.completed': {
         const t = kanbanTasks.find(t => t.id === d.id);
         if (t) t.col = 'done';
         updateTaskPapers();
-        if (kanbanEl.classList.contains('open')) renderKanban();
+        if (railOn('kanban')) renderKanban();
         break;
       }
       case 'task.assigned': {
         const t = kanbanTasks.find(t => t.id === d.id);
         if (t && d.who) t.who = d.who;
         updateTaskPapers();
-        if (kanbanEl.classList.contains('open')) renderKanban();
+        if (railOn('kanban')) renderKanban();
         break;
       }
       case 'agent.state': {
@@ -2055,14 +2996,14 @@
         if (!d.name) break;
         messages.push({ from: d.name, to: 'tools', text: '▸ ' + (d.label || d.tool || 'tool'), at: new Date().toLocaleTimeString() });
         if (messages.length > 60) messages.shift();
-        if (messagesEl.classList.contains('open')) renderMessages();
+        if (railOn('messages')) renderMessages();
         break;
       }
       case 'message.delta': {
         if (!d.from || !d.text) break;
         messages.push({ from: d.from, to: d.to || '—', text: d.text, at: d.at || new Date().toLocaleTimeString() });
         if (messages.length > 60) messages.shift();
-        if (messagesEl.classList.contains('open')) renderMessages();
+        if (railOn('messages')) renderMessages();
         // Messaging another bot: show the bubble and walk over to them.
         const fromA = agents.find(a => a.def.name === d.from);
         const toA = d.to ? agents.find(a => a.def.name === d.to) : null;
@@ -2123,7 +3064,7 @@
     console.warn('[source] source.js not loaded — running with inline simulated data');
   }
   // Diagnostics/debug hook (harmless in production)
-  window.__hermes = { agents, scene, camera, renderer, updateCamera, openMenu, startHandoff, getSysop, handoffState: () => handoffAnim, getLayout: () => layout, designMode: () => designMode, setDesignMode, getSelected: () => selectedItemId, findPath, findPathToTarget, itemDims, isBlocked: (cx, cz) => isBlocked(cx, cz), getBlocked: () => [...blocked], navVersion: () => navVersion, sourceMode: () => (window.source ? window.source.getMode() : 'none'), sourceState: () => (window.source ? window.source.getState() : null), cellScreenPos: (cx, cz) => { const v = new THREE.Vector3(cx - halfW + 0.5, 0, cz - halfH + 0.5); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight }; } };
+  window.__hermes = { agents, scene, camera, renderer, updateCamera, openMenu, startHandoff, getSysop, handoffState: () => handoffAnim, getLayout: () => layout, designMode: () => designMode, setDesignMode, getSelected: () => selectedItemId, findPath, findPathToTarget, itemDims, isBlocked: (cx, cz) => isBlocked(cx, cz), getBlocked: () => [...blocked], navVersion: () => navVersion, sourceMode: () => (window.source ? window.source.getMode() : 'none'), sourceState: () => (window.source ? window.source.getState() : null), cellScreenPos: (cx, cz) => { const v = new THREE.Vector3(cx - halfW + 0.5, 0, cz - halfH + 0.5); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight }; }, setCameraPreset, focusAgent, camState: () => (camAnim ? { t: +camAnim.t.toFixed(2), dur: camAnim.dur, to: [camAnim.to.target.x, camAnim.to.target.y, camAnim.to.target.z] } : null), followName: () => (followAgent ? followAgent.def.name : null) };
 
   // ---------- Main loop ----------
   // setTimeout-driven (not requestAnimationFrame) so the simulation keeps
@@ -2134,14 +3075,40 @@
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     agents.forEach(a => updateAgent(a, dt));
+    updateCameraAnim(dt);
     updateTaskPapers();
     updateHandoff(dt);
     ambientChat(dt);
     updateBubbles();
+    updateAgentIdentity();
+    updateRosterStates();
+    renderStatusSub();
     refreshMenu();
     updateClock();
     renderer.render(scene, camera);
     setTimeout(loop, 33);
+  }
+
+  // ---------- Honest status line ----------
+  // "N profiles · M working · K idle · connected|offline". Working = agents
+  // actively on a task (interacting/thinking at a desk); idle = settled/resting;
+  // agents in transit between spots (walking) are neither and fill out N.
+  // The bridge word comes from source.js and "simulated" is printed ONLY when
+  // the bridge is offline (never when connected).
+  function renderStatusSub() {
+    const sub = document.getElementById('status-sub');
+    if (!sub) return;
+    const N = agents.length;
+    let working = 0, idle = 0;
+    agents.forEach(a => {
+      if (stateBucket(a.state) === 'working') working++;
+      else idle++;
+    });
+    const mode = (window.source && window.source.getMode) ? window.source.getMode() : 'simulated';
+    const connected = mode === 'real';
+    let s = N + ' profiles · ' + working + ' working · ' + idle + ' idle · ' + (connected ? 'connected' : 'offline');
+    if (!connected) s += ' · simulated';
+    sub.textContent = s;
   }
   // Safety net: if agents were created before the nav grid was populated, or a
   // saved layout puts furniture where an agent stands, pop them to a free cell.
@@ -2164,8 +3131,40 @@
       findPathToTarget,
       itemDims,
       cellOf: (a) => ({ cx: Math.floor(a.mesh.position.x + halfW), cz: Math.floor(a.mesh.position.z + halfH) }),
+      // placement internals (test hooks, debug only)
+      assertMount: (type) => ({ mount: typeMount(type), support: typeSupport(type), blocks: typeBlocks(type), snap: typeSnap(type), wy: typeWallY(type) }),
+      supportHeightAt,
+      offsetOf,
+      placeFloor,
+      placeSurfaceAtPointer,
+      placeWallAtPointer,
+      wallPickAtPointer,
+      // interaction-pass test hooks (undo/redo + rail)
+      pushHistory: () => pushLayoutHistory(),
+      undoLayout,
+      redoLayout,
+      getHistoryLength: () => undoStack.length,
+      getRedoLength: () => redoStack.length,
+      serializedLayout: () => JSON.stringify(layout.map(i => ({ type: i.type, cx: i.cx, cz: i.cz, ox: i.ox, oz: i.oz, facing: i.facing, rot: i.rot || 0, y: i.y || 0 }))),
+      railOpen: () => railOpen,
+      railTab: () => railTab,
     };
   }
 
+  // ---------- Bootstrap UI (roster + coach marks) ----------
+  buildRoster();
+  buildAgentEmptyRoster();
+  // Fit the default iso framing to the current canvas and keep it in sync on
+  // resize (camera.aspect + renderer size must follow the viewport too).
+  const onResize = () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    applyFraming();
+    updateCamera();
+  };
+  window.addEventListener('resize', onResize);
+  onResize();
+  setTimeout(maybeCoach, 600);
   setTimeout(loop, 33);
 })();
