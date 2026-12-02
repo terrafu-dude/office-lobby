@@ -471,18 +471,105 @@
       return t;
     }
     function talk(profile, text) {
-      stub('talk');
       if (!profile || !text) return Promise.resolve(false);
+      // D4: send a real instruction to the profile's session. The exact
+      // profile-turn route is deployment-specific, so it is configurable:
+      //   window.HERMES_TALK_PATH   default '/api/chat'
+      // Body: { profile, message }. Falls back to a visible offline ack.
+      var path = (global && global.HERMES_TALK_PATH) || '/api/chat';
       bus.emit(envelope('thinking.delta', { name: profile, text: '⚡ ' + text }));
-      setTimeout(function () { bus.emit(envelope('message.delta', { from: profile, to: 'you', text: 'ack (offline adapter stub).' })); }, 900);
-      return Promise.resolve(true);
+      try {
+        if (typeof fetch === 'function' && sessionToken) {
+          return fetch(statusOrigin + path, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + sessionToken
+            },
+            body: JSON.stringify({ profile: profile, message: text })
+          }).then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json().catch(function () { return {}; });
+          }).then(function (d) {
+            var reply = (d && (d.reply || d.text || d.message)) || 'sent';
+            bus.emit(envelope('message.delta', { from: profile, to: 'you', text: String(reply).slice(0, 400) }));
+            return true;
+          }).catch(function (e) {
+            console.warn('[source] talk ' + path + ' failed: ' + e.message + '; offline ack');
+            bus.emit(envelope('message.delta', { from: profile, to: 'you', text: 'ack (offline — talk endpoint not wired)' }));
+            return false;
+          });
+        }
+      } catch (e) { /* fall through to the ack below */ }
+      setTimeout(function () { bus.emit(envelope('message.delta', { from: profile, to: 'you', text: 'ack (offline adapter stub).' })); }, 600);
+      return Promise.resolve(false);
     }
+    // ---- live event bridge (D5) --------------------------------------------
+    // Subscribe to the dashboard WebSocket so scene updates are event-driven.
+    // Falls back to polling when the socket is unavailable (offline, no token,
+    // or a drop), and reconnects with exponential backoff.
+    var ws = null;
+    var wsRetry = 0;
+    var pollTimer = null;
+    var reconnectTimer = null;
+    var OFFICE_EVENTS = {
+      'agent.state': 1, 'agent.context': 1, 'context.update': 1,
+      'task.created': 1, 'task.started': 1, 'task.completed': 1, 'task.assigned': 1,
+      'message.delta': 1, 'thinking.delta': 1, 'reasoning.delta': 1, 'tool.start': 1
+    };
+    function wsUrl() {
+      if (!sessionToken) return null;
+      var proto = (String(statusOrigin).indexOf('https') === 0) ? 'wss:' : 'ws:';
+      var host = String(statusOrigin).replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+      return proto + '//' + host + '/api/ws?token=' + encodeURIComponent(sessionToken);
+    }
+    // Tolerant mapper: accept {type,data}, {kind,payload} or a data.type shape.
+    function mapServerEvent(msg) {
+      if (!msg || typeof msg !== 'object') return null;
+      var t = msg.type || msg.kind || (msg.data && msg.data.type) || '';
+      if (!OFFICE_EVENTS[t]) return null;
+      return envelope(t, msg.data || msg.payload || {}, msg.ts || Date.now());
+    }
+    function startPolling() {
+      if (pollTimer) return;
+      pollTimer = setInterval(function () { refreshRoster(); refreshTasks(); }, 15000);
+    }
+    function connectBridge() {
+      if (typeof WebSocket === 'undefined') { bus.setMode('simulated'); startPolling(); return; }
+      var url = wsUrl();
+      if (!url) { bus.setMode('simulated'); startPolling(); return; }
+      try { ws = new WebSocket(url); } catch (e) { bus.setMode('simulated'); startPolling(); return; }
+      ws.onopen = function () {
+        wsRetry = 0;
+        bus.setMode('real');
+        bus.emit(envelope('bridge.mode', { mode: 'real' }));
+        console.info('[source] hermes bridge: websocket connected');
+      };
+      ws.onmessage = function (ev) {
+        var msg = null;
+        try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        var mapped = mapServerEvent(msg);
+        if (mapped) bus.emit(mapped);
+      };
+      ws.onclose = function () {
+        ws = null;
+        bus.setMode('simulated');
+        bus.emit(envelope('bridge.mode', { mode: 'simulated' }));
+        startPolling();
+        var delay = Math.min(30000, 1000 * Math.pow(2, wsRetry++));
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(connectBridge, delay);
+      };
+      ws.onerror = function () { try { if (ws) ws.close(); } catch (e) { /* noop */ } };
+    }
+
     function start() {
       if (!bus.getMode() || bus.getMode() === 'simulated') {
         bus.setMode('simulated');
       }
       refreshRoster();
       refreshTasks();
+      connectBridge();
     }
 
     return {
