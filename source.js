@@ -210,12 +210,64 @@
     };
   }
 
-  // ---- hermes adapter: fetch stubs (real endpoints land in D2/D3) ----
-  // Keeps the same interface so app.js is agnostic. Until the live endpoints
-  // exist it degrades to the fixture snapshot and logs a clearly-labelled stub.
+  // ---- hermes adapter: real endpoints (D2: roster from GET /api/status) ----
+  // Keeps the same interface so app.js is agnostic. roster() reads the local
+  // Hermes dashboard /api/status (basic auth + session token) and maps the
+  // returned profiles to agents; when the dashboard is unreachable it keeps the
+  // fixture/inline snapshot as the simulated fallback.
+  var STATUS_PATH = '/api/status';
+  var STATUS_ORIGIN = 'http://127.0.0.1:9120';
+  var DASHBOARD_USER = 'local';
+  var DASHBOARD_PASS = 'local-demo-pass';
+
+  // Stable palette so a profile keeps its colour/skin across polls and rebuilds.
+  var PROFILE_PALETTE = [
+    { color: 0x4567b7, skin: 0xf2c9a0 },
+    { color: 0x2e7d4f, skin: 0xe0b08a },
+    { color: 0xc4526e, skin: 0xf2d2b0 },
+    { color: 0xb8860b, skin: 0xdba67e },
+    { color: 0x6f42a8, skin: 0xe8c49a },
+    { color: 0x3a7ca5, skin: 0xf0dcc0 },
+    { color: 0xc77f2f, skin: 0xf2d8b8 },
+    { color: 0x5a6b46, skin: 0xe8c6a6 }
+  ];
+
+  // Human role label from a profile name (D2 says role/accent may later come from
+  // SOUL/config; fall back to the profile name itself, title-cased).
+  function roleForProfileName(name) {
+    if (!name) return 'Agent';
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }
+
+  // D2 state mapping: busy (active) session -> 'desk', idle -> 'lobby',
+  // parked/no session -> 'roamer'. /api/status exposes per-profile busy only via
+  // the namespaced <profile>:<platform> platform states; its top-level counts are
+  // global, so idle is the default for a profile with no live platform entry.
+  function zoneForProfile(name, status) {
+    if (!status || typeof status !== 'object') return 'lobby';
+    var parked = status.parked_profiles;
+    if (Array.isArray(parked) && parked.indexOf(name) >= 0) return 'roamer';
+    var plats = status.gateway_platforms;
+    if (plats && typeof plats === 'object') {
+      var key = name + ':';
+      var live = { connected: true, running: true, ok: true };
+      for (var k in plats) {
+        if (k.indexOf(key) !== 0) continue;
+        var st = String(((plats[k] || {}).state) || ((plats[k] || {}).status) || '').toLowerCase();
+        if (live[st]) return 'desk';
+      }
+    }
+    return 'lobby';
+  }
+
   function HermesAdapter(opts) {
     var doc = (opts && opts.doc) || null;
     var base = (opts && opts.base) || (global.HERMES_API_BASE) || DEFAULT_BASE;
+    var statusOrigin = (opts && opts.statusOrigin) || (global.HERMES_DASHBOARD_ORIGIN) || STATUS_ORIGIN;
+    var user = (opts && opts.user) || DASHBOARD_USER;
+    var pass = (opts && opts.pass) || DASHBOARD_PASS;
+    var sessionToken = (opts && opts.sessionToken) ||
+      (global.HERMES_DASHBOARD_SESSION_TOKEN) || '';
     var snap = doc || FALLBACK;
     var roster = cloneArray(snap.roster);
     var tasks = cloneArray(snap.tasks).map(function (t) {
@@ -224,9 +276,82 @@
     });
     var messages = cloneArray(snap.messages);
     var bus = makeBus('simulated');
+    var lastStatus = null;
 
     function stub(name) {
-      console.info('[source] hermes adapter: ' + name + ' -> fetch(' + base + '/…) is a D2+ stub; serving fixture data offline');
+      console.info('[source] hermes adapter: ' + name + ' -> fetch(' + base + '/…) is a D3+ stub; serving fixture data offline');
+    }
+
+    // Base64 for the basic-auth header. btoa exists in browsers; the standalone /
+    // node path (no btoa) just can't authenticate and falls back gracefully.
+    function b64(str) {
+      if (typeof btoa === 'function') return btoa(str);
+      var out = '';
+      for (var i = 0; i < str.length; i++) out += String.fromCharCode(str.charCodeAt(i));
+      return out.replace(/[\s\S]/g, function (c) {
+        var b = (c.charCodeAt(0).toString(2) + '0000000').slice(0, 6);
+        return 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[parseInt(b, 2)];
+      });
+    }
+
+    // Map a /api/status body to roster agents. profiles (array of names) is the
+    // authoritative fleet; gateway_shared_with is a same-list fallback.
+    function agentsFromStatus(status) {
+      var names = (Array.isArray(status.profiles) && status.profiles.length)
+        ? status.profiles
+        : (Array.isArray(status.gateway_shared_with) ? status.gateway_shared_with : null);
+      if (!Array.isArray(names) || !names.length) return null;
+      return names.filter(function (n) { return typeof n === 'string' && n; }).map(function (n, i) {
+        var palette = PROFILE_PALETTE[i % PROFILE_PALETTE.length];
+        var agent = {
+          name: n,
+          role: roleForProfileName(n),
+          color: palette.color,
+          skin: palette.skin,
+          zone: zoneForProfile(n, status)
+        };
+        if (n === 'sysop') agent.sysop = true;
+        return agent;
+      });
+    }
+
+    // Fetch /api/status synchronously (same pattern as loadFixture) so roster()
+    // can serve real profiles on the scene's first call. Unreachable / error ->
+    // keep the snapshot and stay in simulated mode.
+    function refreshRoster() {
+      try {
+        if (typeof XMLHttpRequest === 'undefined') return false; // e.g. node --check
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', statusOrigin + STATUS_PATH, false);
+        xhr.setRequestHeader('Authorization', 'Basic ' + b64(user + ':' + pass));
+        if (sessionToken) {
+          xhr.setRequestHeader('X-Hermes-Session-Token', sessionToken);
+        }
+        xhr.send(null);
+        if (xhr.status < 200 || xhr.status >= 300) {
+          console.warn('[source] hermes /api/status -> HTTP ' + xhr.status + '; using simulated roster');
+          bus.setMode('simulated');
+          return false;
+        }
+        lastStatus = JSON.parse(xhr.responseText);
+        var live = agentsFromStatus(lastStatus) || null;
+        if (live) {
+          roster = live;
+          bus.setMode('real');
+          bus.emit(envelope('bridge.mode', { mode: 'real' }));
+          console.info('[source] hermes adapter: roster connected — ' + roster.length + ' profile(s) from /api/status');
+          return true;
+        }
+        bus.setMode('simulated');
+        return false;
+      } catch (e) {
+        // Cross-origin from a non-dashboard origin, dashboard down, or bad body.
+        bus.setMode('simulated');
+        if (typeof XMLHttpRequest !== 'undefined') {
+          console.warn('[source] hermes /api/status unreachable: ' + e.message + '; using simulated roster');
+        }
+        return false;
+      }
     }
 
     function createTask(input) {
@@ -254,13 +379,15 @@
       return Promise.resolve(true);
     }
     function start() {
-      bus.setMode('simulated');
-      bus.emit(envelope('bridge.mode', { mode: 'simulated' }));
+      if (!bus.getMode() || bus.getMode() === 'simulated') {
+        bus.setMode('simulated');
+      }
+      refreshRoster();
     }
 
     return {
       adapter: 'hermes',
-      roster: function () { return roster; },
+      roster: function () { if (!lastStatus) refreshRoster(); return roster; },
       tasks: function () { return tasks; },
       messages: function () { return messages; },
       createTask: createTask,
@@ -282,7 +409,12 @@
     var fixtureUrl = options.fixtureUrl || global.HERMES_SOURCE_FIXTURE || DEFAULT_FIXTURE;
     var doc = loadFixture(fixtureUrl);
     if (adapterName === 'hermes') {
-      return HermesAdapter({ doc: doc, base: options.base || global.HERMES_API_BASE || DEFAULT_BASE });
+      return HermesAdapter({
+        doc: doc,
+        base: options.base || global.HERMES_API_BASE || DEFAULT_BASE,
+        statusOrigin: options.statusOrigin,
+        user: options.user, pass: options.pass, sessionToken: options.sessionToken
+      });
     }
     return SimulatedAdapter(doc);
   }
