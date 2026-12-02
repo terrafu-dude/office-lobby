@@ -216,7 +216,10 @@
   // returned profiles to agents; when the dashboard is unreachable it keeps the
   // fixture/inline snapshot as the simulated fallback.
   var STATUS_PATH = '/api/status';
-  var STATUS_ORIGIN = 'http://127.0.0.1:9120';
+  // Same-origin: the app is served BY the dashboard, so /api/status and
+  // /api/plugins/kanban resolve against the dashboard that embedded it.
+  // Override for a remote gateway with window.HERMES_DASHBOARD_ORIGIN.
+  var STATUS_ORIGIN = '';
   var KANBAN_BASE = '/api/plugins/kanban';
   var DASHBOARD_USER = 'local';
   var DASHBOARD_PASS = 'local-demo-pass';
@@ -324,6 +327,7 @@
         if (typeof XMLHttpRequest === 'undefined') return false; // e.g. node --check
         var xhr = new XMLHttpRequest();
         xhr.open('GET', statusOrigin + STATUS_PATH, false);
+        xhr.withCredentials = true;
         xhr.setRequestHeader('Authorization', 'Basic ' + b64(user + ':' + pass));
         if (sessionToken) {
           xhr.setRequestHeader('X-Hermes-Session-Token', sessionToken);
@@ -395,6 +399,7 @@
         if (typeof XMLHttpRequest === 'undefined') return null;
         var xhr = new XMLHttpRequest();
         xhr.open(method, statusOrigin + KANBAN_BASE + suffix, false);
+        xhr.withCredentials = true;
         var t = token();
         if (t) xhr.setRequestHeader('Authorization', 'Bearer ' + t);
         else xhr.setRequestHeader('Authorization', 'Basic ' + b64(user + ':' + pass));
@@ -403,12 +408,12 @@
         xhr.send(body !== undefined ? JSON.stringify(body) : null);
         if (xhr.status < 200 || xhr.status >= 300) {
           console.warn('[source] kanban ' + method + ' ' + suffix + ' -> HTTP ' + xhr.status + '; simulated fallback');
-          bus.setMode('simulated');
+          // Don't downgrade bridge.mode here — roster connectivity owns it.
           return null;
         }
         return JSON.parse(xhr.responseText);
       } catch (e) {
-        bus.setMode('simulated');
+        // Don't downgrade bridge.mode here — roster connectivity owns it.
         if (typeof XMLHttpRequest !== 'undefined') {
           console.warn('[source] kanban ' + method + ' unreachable: ' + e.message + '; simulated fallback');
         }
@@ -535,10 +540,10 @@
       pollTimer = setInterval(function () { refreshRoster(); refreshTasks(); }, 15000);
     }
     function connectBridge() {
-      if (typeof WebSocket === 'undefined') { bus.setMode('simulated'); startPolling(); return; }
+      if (typeof WebSocket === 'undefined') { startPolling(); return; }
       var url = wsUrl();
-      if (!url) { bus.setMode('simulated'); startPolling(); return; }
-      try { ws = new WebSocket(url); } catch (e) { bus.setMode('simulated'); startPolling(); return; }
+      if (!url) { startPolling(); return; }
+      try { ws = new WebSocket(url); } catch (e) { startPolling(); return; }
       ws.onopen = function () {
         wsRetry = 0;
         bus.setMode('real');
@@ -553,8 +558,9 @@
       };
       ws.onclose = function () {
         ws = null;
-        bus.setMode('simulated');
-        bus.emit(envelope('bridge.mode', { mode: 'simulated' }));
+        // The socket is only the live feed. Keep whatever the data layer
+        // reports (roster/tasks set 'real' when they reach the dashboard);
+        // polling keeps the board fresh while the socket is down.
         startPolling();
         var delay = Math.min(30000, 1000 * Math.pow(2, wsRetry++));
         clearTimeout(reconnectTimer);
@@ -595,6 +601,12 @@
   // The dashboard SPA exposes the token at window.__HERMES_SESSION_TOKEN__; the
   // standalone / harness path reads window.HERMES_DASHBOARD_SESSION_TOKEN.
   function discoverToken() {
+    // Desktop host passes ?token=... on the iframe URL.
+    try {
+      var q = String((global.location && global.location.search) || '');
+      var m = /[?&]token=([^&]+)/.exec(q);
+      if (m) return decodeURIComponent(m[1]);
+    } catch (e) { /* ignore */ }
     var seen = {};
     var frame = global;
     for (var guard = 0; frame && guard < 4 && !seen[frame]; guard++) {
@@ -613,7 +625,15 @@
     // simulated (fully offline) unless an explicit adapter was requested.
     var discovered = discoverToken();
     var requested = options.adapter || global.HERMES_SOURCE_ADAPTER || '';
-    var adapterName = requested || (discovered ? 'hermes' : DEFAULT_ADAPTER);
+    // Embedded in the dashboard? /api/status is public, so real data needs no
+    // token — default to the live adapter whenever we are served from a
+    // dashboard plugin path. Standalone / file:// stays simulated.
+    var embedded = false;
+    try {
+      var p = String((global.location && global.location.pathname) || '');
+      embedded = p.indexOf('/dashboard-plugins/') === 0 || p.indexOf('/plugins/') === 0;
+    } catch (e) { /* ignore */ }
+    var adapterName = requested || ((embedded || discovered) ? 'hermes' : DEFAULT_ADAPTER);
     var fixtureUrl = options.fixtureUrl || global.HERMES_SOURCE_FIXTURE || DEFAULT_FIXTURE;
     var doc = loadFixture(fixtureUrl);
     if (adapterName === 'hermes') {
