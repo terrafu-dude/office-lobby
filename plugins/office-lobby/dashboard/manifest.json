@@ -1,0 +1,9 @@
+{
+  "name": "office-lobby",
+  "label": "Office",
+  "description": "Hermes fleet office scene - live agents at their desks with kanban and a message log, hosted from this plugin's dashboard/web/ assets.",
+  "icon": "Building2",
+  "version": "0.1.0",
+  "tab": { "path": "/office", "position": "end" },
+  "entry": "entry.js"
+}

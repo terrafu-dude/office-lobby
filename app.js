@@ -1124,6 +1124,7 @@
     return h + 'h ' + (m % 60) + 'm';
   }
   function renderKanban() {
+    const detailEl = document.getElementById('kanban-detail');
     ['todo', 'doing', 'done'].forEach(col => {
       const body = document.querySelector('.col-body[data-col="' + col + '"]');
       if (!body) return;
@@ -1131,6 +1132,7 @@
       kanbanTasks.filter(t => t.col === col).forEach(t => {
         const card = document.createElement('div');
         card.className = 'task-card' + (col === 'done' ? ' done' : '');
+        card.tabIndex = 0;
         const elapsed = t.startedAt ? fmtElapsed(Date.now() - t.startedAt) : '—';
         const tDiv = document.createElement('div'); tDiv.className = 't'; tDiv.textContent = t.title;
         const meta = document.createElement('div'); meta.className = 'meta';
@@ -1138,9 +1140,48 @@
         const el = document.createElement('span'); el.className = 'elapsed'; el.textContent = elapsed;
         meta.appendChild(who); meta.appendChild(el);
         card.appendChild(tDiv); card.appendChild(meta);
+        // Click a card -> show the real Hermes ticket fields (id/assignee/
+        // status/priority/dates/body), reusing the `real` block the adapter
+        // attaches. Falls back to the office task shape when offline.
+        const showDetail = () => { renderTaskDetail(t, detailEl); };
+        card.addEventListener('click', showDetail);
+        card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showDetail(); } });
         body.appendChild(card);
       });
     });
+  }
+  // Render a ticket's real Hermes fields into the kanban detail drawer.
+  function renderTaskDetail(t, el) {
+    if (!el) return;
+    const r = (t && t.real) || {};
+    const rows = [
+      ['Task', t && t.id != null ? String(t.id) : '—'],
+      ['Assignee', r.assignee || t.who || 'unassigned'],
+      ['Status', r.status || (t && t.col) || '—'],
+      ['Priority', r.priority != null ? String(r.priority) : '—'],
+      ['Created', r.created_at ? new Date(r.created_at * 1000).toLocaleString() : '—'],
+      ['Started', (t && t.startedAt) ? new Date(t.startedAt).toLocaleString() : '—'],
+      ['Completed', r.completed_at ? new Date(r.completed_at * 1000).toLocaleString() : '—']
+    ];
+    el.classList.remove('hidden');
+    el.replaceChildren();
+    const h = document.createElement('h4'); h.textContent = (t && t.title) || 'Ticket';
+    el.appendChild(h);
+    rows.forEach(([k, v]) => {
+      const row = document.createElement('div'); row.className = 'kdt';
+      const kk = document.createElement('span'); kk.className = 'k'; kk.textContent = k;
+      const vv = document.createElement('span'); vv.className = 'v'; vv.textContent = v || '—';
+      row.appendChild(kk); row.appendChild(vv); el.appendChild(row);
+    });
+    if (r.body) {
+      const b = document.createElement('div'); b.className = 'kdt';
+      const bk = document.createElement('span'); bk.className = 'k'; bk.textContent = 'Body';
+      const bv = document.createElement('span'); bv.className = 'v'; bv.textContent = r.body;
+      b.appendChild(bk); b.appendChild(bv); el.appendChild(b);
+    }
+    const close = document.createElement('button'); close.className = 'kclose'; close.textContent = 'Close';
+    close.addEventListener('click', () => el.classList.add('hidden'));
+    el.appendChild(close);
   }
   function toggleKanban(force) {
     const open = force !== undefined ? force : !kanbanEl.classList.contains('open');
@@ -1150,6 +1191,27 @@
   document.getElementById('kanban-btn').addEventListener('click', () => toggleKanban());
   document.getElementById('kanban-close').addEventListener('click', () => toggleKanban(false));
   setInterval(() => { if (kanbanEl.classList.contains('open')) renderKanban(); }, 1000);
+
+  // Create a new ticket from the office. Routes through the source adapter so a
+  // connected hermes adapter POSTs to /api/plugins/kanban/tasks; offline, the
+  // adapter keeps the local simulated board.
+  const kanbanNewTitle = document.getElementById('kanban-new-title');
+  document.getElementById('kanban-new-add').addEventListener('click', () => {
+    const title = (kanbanNewTitle.value || '').trim();
+    if (!title) return;
+    if (window.source && window.source.createTask) {
+      const t = window.source.createTask({ title: title, who: SYSOP_NAME });
+      if (t && !kanbanTasks.some(x => String(x.id) === String(t.id))) {
+        kanbanTasks.push({ id: t.id, title: t.title, who: t.who, col: t.col, startedAt: t.startedAt, real: t.real });
+      }
+    } else {
+      kanbanTasks.push({ id: Date.now(), title: title, who: 'unassigned', col: 'todo', startedAt: null });
+    }
+    kanbanNewTitle.value = '';
+    renderKanban();
+    updateTaskPapers();
+  });
+  kanbanNewTitle.addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('kanban-new-add').click(); });
 
   // ---------- Bot-to-bot messaging log (simulated) ----------
   const messages = (window.source && window.source.messages && window.source.messages()) || [
@@ -1291,6 +1353,10 @@
     statusEl.classList.toggle('simulated', !real);
     if (statusLabel) statusLabel.textContent = real ? 'Plugin: Connected' : 'Plugin: Simulated';
     statusEl.title = real ? 'Plugin status: connected to Hermes' : 'Plugin status: simulation mode';
+    const note = document.getElementById('kanban-note');
+    if (note) note.textContent = real
+      ? 'Hermes kanban connected — tickets are the real board.'
+      : 'Simulated board — Hermes kanban integration not wired up yet.';
   }
 
   // Subscribe the scene to the source's event stream: bridge.mode drives the
