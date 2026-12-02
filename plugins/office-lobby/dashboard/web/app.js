@@ -90,11 +90,15 @@
 
   // Blocked cells (furniture). Grid indices [cx, cz], cx in 0..W-1, cz in 0..H-1
   const blocked = new Set();
+  // Bumped every time the blocked set changes (add/remove/move/rotate any major
+  // item) so cached agent paths are re-run without a reload.
+  let navVersion = 0;
   function recomputeBlocked(items) {
     blocked.clear();
+    navVersion++;
     items.forEach(it => {
       if (isPropType(it.type)) return;         // props never block cells
-      const { w, h } = rotSize(it);
+      const { w, h } = itemDims(it.type, it.rot);
       for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) {
         const cx = it.cx + dx, cz = it.cz + dz;
         if (cx >= 0 && cz >= 0 && cx < GRID_W && cz < GRID_H) blocked.add(cx + ',' + cz);
@@ -259,14 +263,17 @@
   }
   function isPropType(type) { return !isMajorType(type); }
 
-  // Rotated footprint dimensions (swap w/h at 90/270 for collision/bounds/ring)
-  function rotSize(item) {
-    const t = FURNITURE_TYPES[item.type];
+  // Footprint dimensions of a furniture type at a rotation (swap w/h at
+  // 90°/270°). Single source of truth for collision/bounds/ring and the
+  // navigation grid. Exposed for integration with pathfinding.
+  function itemDims(type, rot) {
+    const t = FURNITURE_TYPES[type];
     let w = t ? t.w : 1, h = t ? t.h : 1;
-    const r = ((item.rot || 0) % 360 + 360) % 360;
+    const r = ((rot || 0) % 360 + 360) % 360;
     if (r === 90 || r === 270) { const tmp = w; w = h; h = tmp; }
     return { w, h };
   }
+  function rotSize(item) { return itemDims(item.type, item.rot); }
 
   const DEFAULT_LAYOUT = [
     { type: 'copy',  cx: 1, cz: 1 },
@@ -599,33 +606,114 @@
     });
   }
 
-  // ---------- Pathfinding (BFS) ----------
-  function findPath(sx, sz, tx, tz) {
-    const key = (x, z) => x + ',' + z;
-    const q = [[sx, sz]];
-    const prev = new Map(); prev.set(key(sx, sz), null);
-    while (q.length) {
-      const [cx, cz] = q.shift();
-      if (cx === tx && cz === tz) {
+  // ---------- Pathfinding (A*, 8-neighbour, no corner cutting) ----------
+  const A_DIRS = [
+    [1, 0], [-1, 0], [0, 1], [0, -1],        // orthogonal
+    [1, 1], [1, -1], [-1, 1], [-1, -1],      // diagonal
+  ];
+  const SQRT2 = Math.SQRT2;
+  const pkey = (x, z) => x + ',' + z;
+
+  // A* shortest path from a start cell to a goal cell over non-blocked cells,
+  // both given as {cx,cz} objects. Diagonal (8-neighbour) steps are used ONLY
+  // when both orthogonal neighbours are free, so an agent never cuts a
+  // furniture corner. Returns an array of {cx,cz} including start and goal, or
+  // null when unreachable. The grid is 16x12, so a linear-scan open list is
+  // easily fast enough.
+  function findPath(start, goal) {
+    const sx = start.cx, sz = start.cz, tx = goal.cx, tz = goal.cz;
+    if (isBlocked(sx, sz) || isBlocked(tx, tz)) return null;
+    const h = (x, z) => Math.max(Math.abs(x - tx), Math.abs(z - tz)); // Chebyshev, admissible for 8-conn
+    const startK = pkey(sx, sz), goalK = pkey(tx, tz);
+    const g = new Map([[startK, 0]]);
+    const f = new Map([[startK, h(sx, sz)]]);
+    const cameFrom = new Map();
+    const open = [startK];
+    const closed = new Set();
+    while (open.length) {
+      let bi = 0;
+      for (let i = 1; i < open.length; i++) if (f.get(open[i]) < f.get(open[bi])) bi = i;
+      const cur = open.splice(bi, 1)[0];
+      if (cur === goalK) {
         const path = [];
-        let k = key(cx, cz);
-        while (k) {
-          const [x, z] = k.split(',').map(Number);
-          path.unshift({ cx: x, cz: z });
-          k = prev.get(k);
-          if (k === null) break;
-        }
+        let k = cur;
+        while (k) { const [x, z] = k.split(',').map(Number); path.unshift({ cx: x, cz: z }); k = cameFrom.get(k); if (!k) break; }
         return path;
       }
-      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      closed.add(cur);
+      const [cx, cz] = cur.split(',').map(Number);
+      for (const [dx, dz] of A_DIRS) {
         const nx = cx + dx, nz = cz + dz;
-        const nk = key(nx, nz);
-        if (isBlocked(nx, nz) || prev.has(nk)) continue;
-        prev.set(nk, key(cx, cz));
-        q.push([nx, nz]);
+        if (isBlocked(nx, nz)) continue;
+        if (dx !== 0 && dz !== 0 && (isBlocked(nx, cz) || isBlocked(cx, nz))) continue; // corner cut
+        const nk = pkey(nx, nz);
+        if (closed.has(nk)) continue;
+        const ng = g.get(cur) + (dx !== 0 && dz !== 0 ? SQRT2 : 1);
+        const old = g.get(nk);
+        if (old === undefined || ng < old) {
+          g.set(nk, ng); f.set(nk, ng + h(nx, nz)); cameFrom.set(nk, cur);
+          if (open.indexOf(nk) === -1) open.push(nk);
+        }
       }
     }
     return null;
+  }
+
+  // When A* can't reach the exact goal cell (e.g. a runtime layout change seals
+  // the aisle), fall back to the nearest reachable passable cell to the goal,
+  // so the agent still gets as close as possible instead of freezing or walking
+  // through furniture. Returns a path or null when nothing is reachable.
+  function fallbackPath(sx, sz, tx, tz) {
+    const parent = new Map([[pkey(sx, sz), null]]);
+    const q = [[sx, sz]];
+    while (q.length) {
+      const [cx, cz] = q.shift();
+      const ck = pkey(cx, cz);
+      for (const [dx, dz] of A_DIRS) {
+        const nx = cx + dx, nz = cz + dz;
+        const nk = pkey(nx, nz);
+        if (isBlocked(nx, nz) || parent.has(nk)) continue;
+        if (dx !== 0 && dz !== 0 && (isBlocked(nx, cz) || isBlocked(cx, nz))) continue;
+        parent.set(nk, ck); q.push([nx, nz]);
+      }
+    }
+    let best = null, bd = Infinity;
+    for (const k of parent.keys()) {
+      const [x, z] = k.split(',').map(Number);
+      const d = Math.max(Math.abs(x - tx), Math.abs(z - tz));
+      if (d < bd) { bd = d; best = k; }
+    }
+    if (!best) return null;
+    const path = [];
+    for (let k = best; k; k = parent.get(k)) { const [x, z] = k.split(',').map(Number); path.unshift({ cx: x, cz: z }); if (!k) break; }
+    return path;
+  }
+
+  // Path to a goal: prefer exact A*, else nearest-reachable fallback. Never null
+  // when the start cell itself is reachable (path >= length 1).
+  function pathFor(agent, goal) {
+    if (!goal || goal.cx === undefined) return null;
+    let p = findPath({ cx: agent.cx, cz: agent.cz }, { cx: goal.cx, cz: goal.cz });
+    if (p && p.length >= 1) return p;
+    p = fallbackPath(agent.cx, agent.cz, goal.cx, goal.cz);
+    return (p && p.length >= 1) ? p : null;
+  }
+
+  // Nearest non-blocked cell to (cx,cz) by Chebyshev distance, scanning the
+  // whole grid. Used to pop an agent out of a cell a desk just appeared on and
+  // to guarantee agents never spawn inside furniture. Never null unless the
+  // entire grid is blocked (impossible — majors leave aisles open).
+  function nearestFree(cx, cz) {
+    if (!isBlocked(cx, cz)) return { cx, cz };
+    let best = null, bd = Infinity;
+    for (let z = 0; z < GRID_H; z++) {
+      for (let x = 0; x < GRID_W; x++) {
+        if (isBlocked(x, z)) continue;
+        const d = Math.max(Math.abs(x - cx), Math.abs(z - cz));
+        if (d < bd) { bd = d; best = { cx: x, cz: z }; }
+      }
+    }
+    return best;
   }
 
   // Adjacent cell to a target (for interacting with blocked objects)
@@ -636,6 +724,55 @@
       if (!isBlocked(nx, nz)) out.push({ cx: nx, cz: nz });
     }
     return out;
+  }
+
+  // The cells a target interactable occupies: its full `cells` footprint when
+  // present ([cx,cz] pairs), else its single {cx,cz} cell. An empty array for a
+  // malformed/empty target.
+  function targetCells(target) {
+    if (!target) return [];
+    if (Array.isArray(target.cells) && target.cells.length) return target.cells;
+    if (target.cx !== undefined && target.cz !== undefined) return [[target.cx, target.cz]];
+    return [];
+  }
+
+  // All walkable cells orthogonally adjacent to any footprint cell of a target,
+  // deduped. These are the legal approach cells for interacting with `target`.
+  function adjacentCellsToTarget(target) {
+    const out = [], seen = new Set();
+    for (const [cx, cz] of targetCells(target)) {
+      for (const c of adjacentCells(cx, cz)) {
+        const k = pkey(c.cx, c.cz);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(c);
+      }
+    }
+    return out;
+  }
+
+  // Path from `start` toward a target interactable (a {cx,cz} cell or an object
+  // with a `cells` footprint). Prefers the shortest full path that ends on a
+  // walkable cell adjacent to the target; when the target is sealed off so no
+  // adjacent cell is fully reachable, falls back to the path to the nearest
+  // reachable cell to the target. Returns null only when no walkable cell
+  // reachable from start approaches the target at all.
+  function findPathToTarget(start, target) {
+    const adj = adjacentCellsToTarget(target);
+    let best = null, bestLen = Infinity;
+    for (let i = 0; i < adj.length; i++) {
+      const p = findPath(start, adj[i]);
+      if (p && p.length && p.length < bestLen) { bestLen = p.length; best = p; }
+    }
+    if (best) return best;
+    // No full path to any adjacent cell: get as close as possible.
+    const cells = targetCells(target);
+    let fb = null, fbLen = Infinity;
+    for (const [cx, cz] of cells) {
+      const p = fallbackPath(start.cx, start.cz, cx, cz);
+      if (p && p.length && p.length < fbLen) { fbLen = p.length; fb = p; }
+    }
+    return fb;
   }
 
   // ---------- Agents ----------
@@ -688,7 +825,10 @@
   const agents = [];
   agentDefs.forEach((def, i) => {
     const mesh = makeAgentMesh(def);
-    const startCell = { cx: 2 + i * 3, cz: 6 };
+    // Agents must never spawn inside furniture: pick the nearest free cell to
+    // the nominal start so an idle agent is never in a blocked cell.
+    const nominal = { cx: 2 + i * 3, cz: 6 };
+    const startCell = nearestFree(nominal.cx, nominal.cz) || nominal;
     const { x, z } = cellToWorld(startCell.cx, startCell.cz);
     mesh.position.set(x, 0, z);
     scene.add(mesh);
@@ -708,6 +848,8 @@
       seatIndex: i,
       cx: startCell.cx, cz: startCell.cz,
       path: [], pathIndex: 0,
+      navVersion: -1,     // cached-path layout version (>= navVersion = fresh)
+      walkGoal: null,     // { cx, cz, id, label, kind } the cached path targets
       state: 'idle',          // idle | walking | interacting | thinking
       stateTimer: Math.random() * 2,
       interactTarget: null,
@@ -791,12 +933,41 @@
     const goal = agent.pendingGoal || intentFor(agent);
     agent.pendingGoal = null;
     if (!goal) { agent.state = 'idle'; agent.stateTimer = 1; return; }
-    const path = findPath(agent.cx, agent.cz, goal.cx, goal.cz);
+    const path = pathFor(agent, goal);
     if (!path || path.length < 2) { arriveAtGoal(agent, goal); return; }
     agent.path = path; agent.pathIndex = 1; // path includes start
+    agent.walkGoal = { cx: goal.cx, cz: goal.cz, id: goal.id, label: goal.label, kind: goal.kind };
+    agent.navVersion = navVersion;
     agent.state = 'walking';
     agent.intent = goal;
     agent.interactTarget = { id: goal.id, label: goal.label };
+  }
+
+  // Recompute a walking agent's cached path toward its current walkGoal. Used
+  // when the layout changed (navVersion bump), the agent's own cell became
+  // blocked (furniture placed on it), or the next waypoint is now blocked.
+  // Falls back to the nearest reachable cell and never walks through a wall.
+  function repathAgent(agent) {
+    const goal = agent.walkGoal;
+    if (!goal) { agent.state = 'idle'; agent.stateTimer = 0.5; return; }
+    // If furniture appeared underneath the agent, pop it out to the nearest free cell.
+    if (isBlocked(agent.cx, agent.cz)) {
+      const nf = nearestFree(agent.cx, agent.cz);
+      if (nf) {
+        const w = cellToWorld(nf.cx, nf.cz);
+        agent.cx = nf.cx; agent.cz = nf.cz;
+        agent.mesh.position.x = w.x; agent.mesh.position.z = w.z;
+      }
+    }
+    agent.path = pathFor(agent, goal) || [{ cx: agent.cx, cz: agent.cz }];
+    agent.pathIndex = 1;
+    agent.navVersion = navVersion;
+    if (agent.path.length < 2) arriveAtGoal(agent, goal);
+    else {
+      agent.state = 'walking';
+      agent.intent = goal;
+      agent.interactTarget = { id: goal.id, label: goal.label };
+    }
   }
 
   function updateAgent(agent, dt) {
@@ -812,6 +983,15 @@
         if (agent.stateTimer <= 0) startWalk(agent);
         break;
       case 'walking': {
+        // Recompute the cached path when the layout changed under us, or the
+        // next waypoint is now blocked (furniture placed on the route).
+        if (agent.navVersion !== navVersion ||
+            (agent.path[agent.pathIndex] && isBlocked(agent.path[agent.pathIndex].cx, agent.path[agent.pathIndex].cz)) ||
+            isBlocked(agent.cx, agent.cz)) {
+          repathAgent(agent);
+          agent.bobPhase += dt * 8;
+          if (agent.state !== 'walking') break; // repath may have arrived/idled
+        }
         if (agent.pathIndex >= agent.path.length) {
           // arrived
           const last = agent.path[agent.path.length - 1];
@@ -1498,7 +1678,7 @@
     }
     let walked = false;
     if (target) {
-      const path = findPath(a.cx, a.cz, target.cx, target.cz);
+      const path = pathFor(a, target);
       if (path && path.length >= 2) {
         a.path = path; a.pathIndex = 1;
         a.state = 'walking';
@@ -1892,9 +2072,11 @@
             setBubble(toA, '💬 ' + d.text, 'chat', 2.6);
             const adj = adjacentCells(toA.cx, toA.cz).filter(c => !isBlocked(c.cx, c.cz));
             if (adj.length) {
-              const p = findPath(fromA.cx, fromA.cz, adj[0].cx, adj[0].cz);
+              const p = findPath({ cx: fromA.cx, cz: fromA.cz }, adj[0]);
               if (p && p.length > 1) {
                 fromA.path = p; fromA.pathIndex = 1;
+                fromA.walkGoal = { cx: p[p.length - 1].cx, cz: p[p.length - 1].cz, id: 'talk', label: 'talking to ' + d.to, kind: 'talk' };
+                fromA.navVersion = navVersion;
                 fromA.state = 'walking';
                 fromA.intent = { kind: 'talk', id: 'talk', label: 'talking to ' + d.to };
                 fromA.interactTarget = { id: 'talk', label: 'talking to ' + d.to };
@@ -1941,7 +2123,7 @@
     console.warn('[source] source.js not loaded — running with inline simulated data');
   }
   // Diagnostics/debug hook (harmless in production)
-  window.__hermes = { agents, scene, camera, renderer, updateCamera, openMenu, startHandoff, getSysop, handoffState: () => handoffAnim, getLayout: () => layout, designMode: () => designMode, setDesignMode, getSelected: () => selectedItemId, sourceMode: () => (window.source ? window.source.getMode() : 'none'), sourceState: () => (window.source ? window.source.getState() : null), cellScreenPos: (cx, cz) => { const v = new THREE.Vector3(cx - halfW + 0.5, 0, cz - halfH + 0.5); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight }; } };
+  window.__hermes = { agents, scene, camera, renderer, updateCamera, openMenu, startHandoff, getSysop, handoffState: () => handoffAnim, getLayout: () => layout, designMode: () => designMode, setDesignMode, getSelected: () => selectedItemId, findPath, findPathToTarget, itemDims, isBlocked: (cx, cz) => isBlocked(cx, cz), getBlocked: () => [...blocked], navVersion: () => navVersion, sourceMode: () => (window.source ? window.source.getMode() : 'none'), sourceState: () => (window.source ? window.source.getState() : null), cellScreenPos: (cx, cz) => { const v = new THREE.Vector3(cx - halfW + 0.5, 0, cz - halfH + 0.5); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight }; } };
 
   // ---------- Main loop ----------
   // setTimeout-driven (not requestAnimationFrame) so the simulation keeps
@@ -1961,5 +2143,29 @@
     renderer.render(scene, camera);
     setTimeout(loop, 33);
   }
+  // Safety net: if agents were created before the nav grid was populated, or a
+  // saved layout puts furniture where an agent stands, pop them to a free cell.
+  agents.forEach(a => {
+    if (!isBlocked(a.cx, a.cz)) return;
+    const nf = nearestFree(a.cx, a.cz);
+    if (!nf) return;
+    const w = cellToWorld(nf.cx, nf.cz);
+    a.cx = nf.cx; a.cz = nf.cz;
+    a.mesh.position.set(w.x, a.mesh.position.y, w.z);
+  });
+
+  // Debug hook for automated verification: open the page with ?debug=1
+  if (/[?&]debug=1/.test(location.search)) {
+    window.__officeDebug = {
+      agents,
+      blocked,
+      navVersion: () => navVersion,
+      findPath,
+      findPathToTarget,
+      itemDims,
+      cellOf: (a) => ({ cx: Math.floor(a.mesh.position.x + halfW), cz: Math.floor(a.mesh.position.z + halfH) }),
+    };
+  }
+
   setTimeout(loop, 33);
 })();

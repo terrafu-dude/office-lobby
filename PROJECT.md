@@ -160,6 +160,25 @@ dropdown in Design mode).
 - Assets are tracked with **Git LFS** (`.gitattributes`).
 - **Attribution: MariaIsMe, CC BY 4.0 — see [CREDITS.md](CREDITS.md).**
 
+## Design editor
+
+- **The grid is for major furniture only.** An item is major when its footprint is ≥ 2
+  cells or its role is one of desk/lobby/copy/study/cooler/typewriter/chair. Majors snap
+  to cells and block navigation. Everything else (mug, papers, notebook, organizer, plant,
+  trash can) is a **prop**: free placement inside a cell (`ox`/`oz`, 0.05 snap), stackable,
+  never blocking.
+- **Props rest on surfaces.** Placement raycasts the pointer against furniture, then
+  straight down for the support height — upward-facing faces only and ≤ 1.35, so a cubicle
+  wall top can never hold a mug. `y` is stored per item.
+- **Rotation at placement.** Rotate button / `R` (Shift+R reverses) turns the selected item
+  or the pending type, with a live angle readout; the footprint swaps at 90°/270° for
+  collision, bounds checks and the hover highlight.
+- **Agents path with A\*** over the real (rotated) footprints: 8-neighbour, no corner
+  cutting, nearest-reachable fallback, automatic repath on any layout change
+  (`navVersion`), and a startup safety pass so no agent is ever left inside furniture.
+- **Debug hook:** append `&debug=1` to expose `window.__officeDebug` (`agents`, `blocked`,
+  `navVersion()`, `cellOf(agent)`) for automated verification.
+
 ## Repo layout
 
 ```
