@@ -13,10 +13,11 @@ It is one three.js app, used by two hosts: the same document runs inside both th
 ## Features
 
 - **Voxel furniture catalogue** — 119 voxel models (chairs, couches, tables, cubicles, cabinets, plants, electronics) that you can place anywhere.
+- **Retro pixel UI** — blocky Press Start 2P / Silkscreen type, a 16-colour palette, hard-edged game panels, scanline CRT overlay, chiptune sound effects (all generated locally, no CDN), a boot screen and keyboard-driven menus.
 - **Design editor** — a grid for major furniture; free placement and stacking for props; rotation; wall-mounting; undo/redo; camera presets.
-- **Pathfinding** — agents walk with A* around furniture, never cut corners, and repath automatically when the layout changes.
-- **Live status** — agents switch between working, thinking, and resting as their real state changes.
-- **Dark theme** — clean, low-poly, easy to read at a glance.
+- **Assign seats** — click any chair or cubicle and give it to an agent; they walk over, sit down, and stay there. Seats survive a reload.
+- **Pathfinding** — agents walk with A* around furniture, into cubicles through their open side, never cut corners, and repath automatically when the layout changes.
+- **Live data** — the roster comes from `/api/profiles`, the board from the real Hermes kanban (all eight columns), and messages and reasoning thoughts from your actual sessions. No demo data.
 
 ## Install in Hermes
 

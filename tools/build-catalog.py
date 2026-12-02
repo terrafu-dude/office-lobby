@@ -56,22 +56,30 @@ def placement_attrs(rel, size):
             default_wall_y = 2.2
         elif re.search(r"_Door_", rel):
             default_wall_y = 0
-        return mount, support, blocks, snap, default_wall_y
+        # Per-model front-face direction. The wall-mount rotation convention
+        # (north wall ry 0, clocks) assumes the functional face is local +Z.
+        # Measured from the voxel geometry: TVs, whiteboards, picture frames and
+        # doors draw their face on local -Z, so they need a 180° flip to face
+        # the room. Clocks, corkboards and the wall graph face +Z (no flip).
+        facing = 0
+        if (re.search(r"_TV_Wall_|_Whiteboard_|_PictureFrame_|_Door_", rel)):
+            facing = 180
+        return mount, support, blocks, snap, default_wall_y, facing
 
     # countertop / small props — sit on a support surface
     if (re.search(r"_PC_|_Tablet|_Phone|_Misc_Papers|_Notebook|_Notepad|_Organizer|_Mug|_Pot_|_Stream|_Console_", rel)
             or re.search(r"Office_Misc_Coffee_Machine_", rel)):
-        return "surface", None, False, False, None
+        return "surface", None, False, False, None, 0
 
     # floor-standing furniture.  Tables/cabinets/TV-stands/printer/fax also
     # host items on their top at size[1] (the model's vertical extent).
     if rel.startswith("Tables/Office_Table"):
-        return "floor", supp(h), True, True, None
+        return "floor", supp(h), True, True, None, 0
     if re.search(r"Cabinet_|TV_Stand_|_Printer|_Fax", rel):
-        return "floor", supp(h), True, True, None
+        return "floor", supp(h), True, True, None, 0
 
     # everything else on the floor, blocking, grid-snapped
-    return "floor", None, True, True, None
+    return "floor", None, True, True, None, 0
 
 
 def bbox(path):
@@ -83,7 +91,11 @@ def bbox(path):
                 xs.append(float(x)); ys.append(float(y)); zs.append(float(z))
     if not xs:
         return None
-    return max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)
+    return {
+        "min": [min(xs), min(ys), min(zs)],
+        "max": [max(xs), max(ys), max(zs)],
+        "size": [max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)],
+    }
 
 
 def label(name):
@@ -108,11 +120,11 @@ def main():
             b = bbox(src_obj)
             if not b:
                 continue
-            sx, sy, sz = b
+            sx, sy, sz = b["size"]
             w = max(1, int(round(sx)))
             h = max(1, int(round(sz)))
             fit = min(1.0, (w / sx if sx else 1.0), (h / sz if sz else 1.0))
-            mount, support, blocks, snap, default_wall_y = placement_attrs(rel, [sx, sy, sz])
+            mount, support, blocks, snap, default_wall_y, facing = placement_attrs(rel, [sx, sy, sz])
             # Copy the model as .model.json (OBJ + MTL text): the dashboard's
             # plugin-asset allowlist serves .json, not .obj/.mtl, so we wrap the
             # source text and the client parses it. Textures are .png.
@@ -138,6 +150,8 @@ def main():
                 "obj": base_rel + ".model.json",
                 "tex": base_rel + ".png",
                 "size": [round(sx, 3), round(sy, 3), round(sz, 3)],
+                "bboxMin": [round(v, 3) for v in b["min"]],
+                "bboxMax": [round(v, 3) for v in b["max"]],
                 "cells": [w, h],
                 "fit": round(fit, 4),
                 "mount": mount,
@@ -150,6 +164,8 @@ def main():
                 entries[-1]["support"]["top"] = round(entries[-1]["support"]["top"], 3)
             if default_wall_y is not None and mount == "wall":
                 entries[-1]["defaultWallY"] = default_wall_y
+            if facing:
+                entries[-1]["facing"] = facing
     entries.sort(key=lambda e: (e["category"], e["label"]))
     catalog = {
         "pack": "3D Voxel Office Pack",

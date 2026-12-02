@@ -10,12 +10,28 @@
   const CELL = 1.0;                      // world units per cell
   const FLOOR_Y = 0;
   const STORAGE_KEY = 'hermes-office-layout-v1';
+  const PREFS_KEY = 'hermes-office-prefs-v1';
+  const BOOT_KEY = 'hermes-office-boot-v1';
+  const DEFAULT_PREFS = { crt: true, pixelScale: 1, sound: true };
+  let prefs = Object.assign({}, DEFAULT_PREFS);
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (raw) prefs = Object.assign({}, DEFAULT_PREFS, JSON.parse(raw));
+  } catch (e) { /* storage unavailable — non-fatal */ }
+  function savePrefs() { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {} }
+  const reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   // ---------- Renderer / Scene / Camera ----------
   const app = document.getElementById('app');
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  // Chunkier 3D: cap the pixel ratio at the pref (1 by default, 0.5 in "2x
+  // pixels" mode) so 2x renders low and upscales with image-rendering:
+  // pixelated on the canvas (set in index.html CSS).
+  function applyPixelScale() {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, prefs.pixelScale));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+  applyPixelScale();
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -40,23 +56,161 @@
   }
   updateCamera();
 
-  // Fit the room into ~72% of the viewport at any aspect ratio. Camera stays at
-  // the current iso angle (theta/phi/target); we solve for the orbit.radius that
-  // makes the room's projected bounding box span ~0.72 of the tighter screen
-  // axis. Measured empirically (project the room box corners) so aspect is
-  // handled exactly, and recomputed on resize.
-  function fitRadiusForFraming() {
-    const xs = [-halfW - 0.4, halfW + 0.4];
-    const zs = [-halfH - 0.4, halfH + 0.4];
-    const ys = [0, 2.45];
-    // cull exclusion flag: any corner behind the near plane marks "too close"
-    // and returns a huge span so the bisection moves the camera outward.
+  // ================= Retro chrome: chiptune SFX, CRT, boot, toasts =================
+  // ---- Chiptune SFX (WebAudio, first user gesture only) ----
+  // Autoplay policy: the AudioContext is created lazily on the first
+  // pointerdown/keydown. window.__sfxState is 'idle' before that gesture and
+  // 'ready' after — never create a context at load.
+  window.__sfxState = 'idle';
+  let sfxCtx = null, sfxGain = null;
+  const SFX_DEFS = {
+    hover:  { type: 'square',   f0: 740,  f1: 880,  dur: 0.045, vol: 0.10 },
+    select: { type: 'square',   f0: 523,  f1: 784,  dur: 0.07,  vol: 0.16 },
+    place:  { type: 'square',   f0: 392,  f1: 523,  dur: 0.09,  vol: 0.20 },
+    delete: { type: 'sawtooth', f0: 330,  f1: 110,  dur: 0.14,  vol: 0.16 },
+    error:  { type: 'sawtooth', f0: 160,  f1: 80,   dur: 0.18,  vol: 0.20 },
+    undo:   { type: 'triangle', f0: 660,  f1: 330,  dur: 0.09,  vol: 0.16 },
+    redo:   { type: 'triangle', f0: 330,  f1: 660,  dur: 0.09,  vol: 0.16 },
+    seat:   { type: 'square',   f0: 587,  f1: 880,  dur: 0.12,  vol: 0.18 }
+  };
+  function sfxEnsure() {
+    if (sfxCtx || window.__sfxState === 'ready') return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      sfxCtx = new AC();
+      sfxGain = sfxCtx.createGain();
+      sfxGain.gain.value = 0.06;                 // master gain low
+      sfxGain.connect(sfxCtx.destination);
+      window.__sfxState = 'ready';
+    } catch (e) { /* audio unavailable — non-fatal */ }
+  }
+  function sfx(kind) {
+    if (!prefs.sound) return;
+    sfxEnsure();
+    if (!sfxCtx || !sfxGain) return;
+    const d = SFX_DEFS[kind];
+    if (!d) return;
+    const t0 = sfxCtx.currentTime;
+    const osc = sfxCtx.createOscillator();
+    osc.type = d.type;
+    osc.frequency.setValueAtTime(d.f0, t0);
+    osc.frequency.exponentialRampToValueAtTime(d.f1, t0 + d.dur);
+    const g = sfxCtx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(d.vol, t0 + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + d.dur);
+    osc.connect(g); g.connect(sfxGain);
+    osc.start(t0); osc.stop(t0 + d.dur + 0.02);
+  }
+  // Arm the AudioContext on the first gesture only.
+  window.addEventListener('pointerdown', sfxEnsure, { once: true, capture: true });
+  window.addEventListener('keydown', sfxEnsure, { once: true, capture: true });
+
+  // ---- CRT overlay + DISPLAY panel (persisted prefs) ----
+  function applyCrt() {
+    let crt = document.getElementById('crt');
+    if (prefs.crt) {
+      if (!crt) {
+        crt = document.createElement('div');
+        crt.id = 'crt';
+        crt.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(crt);
+      }
+    } else if (crt) {
+      crt.remove();
+    }
+    const btn = document.getElementById('disp-crt');
+    if (btn) btn.classList.toggle('active', !!prefs.crt);
+  }
+  function applyPixelButton() {
+    const btn = document.getElementById('disp-pix');
+    if (btn) {
+      btn.textContent = prefs.pixelScale === 0.5 ? 'Pix 2x' : 'Pix 1x';
+      btn.classList.toggle('active', prefs.pixelScale === 0.5);
+    }
+  }
+  function applySoundButton() {
+    const btn = document.getElementById('disp-snd');
+    if (btn) btn.classList.toggle('active', !!prefs.sound);
+  }
+  const dispCrt = document.getElementById('disp-crt');
+  const dispPix = document.getElementById('disp-pix');
+  const dispSnd = document.getElementById('disp-snd');
+  if (dispCrt) dispCrt.addEventListener('click', () => { prefs.crt = !prefs.crt; savePrefs(); applyCrt(); sfx('select'); });
+  if (dispPix) dispPix.addEventListener('click', () => { prefs.pixelScale = prefs.pixelScale === 0.5 ? 1 : 0.5; savePrefs(); applyPixelScale(); applyPixelButton(); sfx('select'); });
+  if (dispSnd) dispSnd.addEventListener('click', () => { prefs.sound = !prefs.sound; savePrefs(); applySoundButton(); sfx('select'); });
+  applyCrt(); applyPixelButton(); applySoundButton();
+
+  // Throttled hover blips over UI rows/tiles (short, quiet).
+  let _lastHoverBlip = 0;
+  document.addEventListener('pointerover', e => {
+    if (window.__sfxState !== 'ready') return;
+    const t = e.target;
+    if (!t || !t.closest) return;
+    if (!t.closest('.sel-row, .r-item, .model-btn, .cat-tab, .tab, .top-btn')) return;
+    const now = performance.now();
+    if (now - _lastHoverBlip < 120) return;
+    _lastHoverBlip = now;
+    sfx('hover');
+  }, true);
+
+  // ---- Boot splash (first load only, persisted dismissal) ----
+  const bootEl = document.getElementById('boot');
+  const bootTitle = document.getElementById('boot-title');
+  function initBoot() {
+    if (!bootEl) return;
+    let seen = false;
+    try { seen = localStorage.getItem(BOOT_KEY) === '1'; } catch (e) {}
+    if (seen) return;
+    bootEl.hidden = false;
+    const TEXT = 'HERMES OFFICE';
+    let i = 0;
+    if (reducedMotion) { bootTitle.textContent = TEXT; }
+    else {
+      const iv = setInterval(() => {
+        i++;
+        bootTitle.textContent = TEXT.slice(0, i);
+        if (i >= TEXT.length) clearInterval(iv);
+      }, 110);
+    }
+    const dismiss = () => {
+      if (bootEl.hidden) return;
+      bootEl.hidden = true;
+      try { localStorage.setItem(BOOT_KEY, '1'); } catch (e) {}
+      sfx('select');
+    };
+    window.addEventListener('keydown', dismiss, { once: true });
+    window.addEventListener('pointerdown', dismiss, { once: true });
+  }
+  initBoot();
+
+  // ---- Game-style toast banners (max 2, auto-dismiss ~2s, stepped slide) ----
+  const toastBox = document.getElementById('toasts');
+  function toast(text) {
+    if (!toastBox) return;
+    while (toastBox.children.length >= 2) toastBox.firstChild.remove();
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.textContent = text;
+    toastBox.appendChild(t);
+    setTimeout(() => t.classList.add('out'), 2000);
+    setTimeout(() => { if (t.parentNode) t.parentNode.removeChild(t); }, 2400);
+  }
+
+  // Fit a world-space box into ~fill of the viewport at a given camera pose.
+  // Camera stays at that pose (theta/phi/target); we solve for the orbit.radius
+  // that makes the box's projected bounding box span ~fill of the larger screen
+  // axis (aspect handled exactly by projecting the corners), and recomputed on
+  // resize. Guarantees ≤(1-fill) empty margin on the long axis.
+  function fitRadius(theta, phi, targetXYZ, xs, zs, ys, fill, axis) {
+    const tgt = new THREE.Vector3(targetXYZ[0], targetXYZ[1], targetXYZ[2]);
+    const landscape = window.innerWidth >= window.innerHeight;
     const spanAt = R => {
-      // Set camera to the trial radius at the current iso angle.
-      const sp = Math.sin(orbit.phi), cp = Math.cos(orbit.phi);
-      const px = Math.sin(orbit.theta), pz = Math.cos(orbit.theta);
-      camera.position.set(orbit.target.x + R * sp * px, orbit.target.y + R * cp, orbit.target.z + R * sp * pz);
-      camera.lookAt(orbit.target);
+      const sp = Math.sin(phi), cp = Math.cos(phi);
+      const px = Math.sin(theta), pz = Math.cos(theta);
+      camera.position.set(tgt.x + R * sp * px, tgt.y + R * cp, tgt.z + R * sp * pz);
+      camera.lookAt(tgt);
       camera.updateMatrixWorld(true);
       camera.updateProjectionMatrix();
       const v = new THREE.Vector3();
@@ -71,23 +225,36 @@
         minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
       }
       if (clipped || !any) return 99;                       // too close → push out
-      const sx = maxX - minX, sy = maxY - minY;
-      return Math.max(sx / window.innerWidth, sy / window.innerHeight);
+      // The measured axis depends on the shot: 'long' fills the widest screen
+      // axis (so overviews don't float in side margins); 'height' fits an
+      // object fully by the vertical axis (top-down must show the whole floor).
+      if (axis === 'height') return (maxY - minY) / window.innerHeight;
+      if (axis === 'width')  return (maxX - minX) / window.innerWidth;
+      return landscape ? (maxX - minX) / window.innerWidth : (maxY - minY) / window.innerHeight;
     };
-    const TARGET = 0.72;
     let lo = 0.2, hi = 60;
-    // span decreases as R grows → bisection for span == TARGET.
+    // span decreases as R grows → bisection for span == fill, guaranteeing
+    // ≤(1-fill) empty margin on the fitted axis (acceptance: ≤20% on the long).
     for (let i = 0; i < 50; i++) {
       const mid = (lo + hi) / 2;
-      if (spanAt(mid) > TARGET) lo = mid; else hi = mid;
+      if (spanAt(mid) > fill) lo = mid; else hi = mid;
     }
     return (lo + hi) / 2;
   }
 
   function applyFraming() {
-    CAM_PRESETS[2].radius = fitRadiusForFraming();
+    const xsI = [-halfW - 0.4, halfW + 0.4];
+    const zsI = [-halfH - 0.4, halfH + 0.4];
+    const ysI = [0, 2.45];
+    // Iso (1): the whole room — walls + furniture — spans ~80% of the long axis.
+    CAM_PRESETS[1].radius = fitRadius(CAM_PRESETS[1].theta, CAM_PRESETS[1].phi, CAM_PRESETS[1].target, xsI, zsI, ysI, 0.80, 'long');
+    // Top-down (2): the ENTIRE floor must fit (16x12 floor at near-vertical is
+    // depth-inflated by perspective, so height is the binding axis). Fill ~80%
+    // keeps the whole floor on screen (radius >= 24, per camera acceptance) with
+    // clean side margins.
+    CAM_PRESETS[2].radius = fitRadius(CAM_PRESETS[2].theta, CAM_PRESETS[2].phi, CAM_PRESETS[2].target, [-halfW, halfW], [-halfH, halfH], [0, 0.3], 0.80, 'height');
     // If the user is sitting on the default framing, snap the live orbit too.
-    if (!followAgent && !camAnim) orbit.radius = CAM_PRESETS[2].radius;
+    if (!followAgent && !camAnim) orbit.radius = CAM_PRESETS[1].radius;
   }
 
   // ---------- Lights ----------
@@ -167,15 +334,37 @@
   // Bumped every time the blocked set changes (add/remove/move/rotate any major
   // item) so cached agent paths are re-run without a reload.
   let navVersion = 0;
+  // Cubicle pods are hollow shells: only the wall/perimeter cells block, the
+  // interior stays walkable, and the open edge (the entrance) faces the pod's
+  // front — +Z for the default S facing — rotating with the model's yaw.
+  // Returns the open-edge direction in grid space {dx,dz}, or null for non-pods.
+  function podOpenDir(item) {
+    if (String(item.type).indexOf('m:Cubicles/') !== 0) return null;
+    const f = item.facing === 'N' ? -1 : 1;   // S (default) opens +Z, N opens -Z
+    const r = (((item.rot || 0) % 360) + 360) % 360;
+    const th = r * Math.PI / 180;
+    return { dx: Math.round(f * Math.sin(th)), dz: Math.round(f * Math.cos(th)) };
+  }
   function recomputeBlocked(items) {
     blocked.clear();
     navVersion++;
     items.forEach(it => {
       if (!typeBlocks(it.type)) return;       // surface/wall items never block cells
       const { w, h } = itemDims(it.type, it.rot);
+      const open = podOpenDir(it);
       for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) {
         const cx = it.cx + dx, cz = it.cz + dz;
-        if (cx >= 0 && cz >= 0 && cx < GRID_W && cz < GRID_H) blocked.add(cx + ',' + cz);
+        if (cx < 0 || cz < 0 || cx >= GRID_W || cz >= GRID_H) continue;
+        if (open) {
+          // Pod: block only the wall/perimeter cells (the panels). The interior
+          // stays walkable and the open edge is the entrance — both free.
+          const onPerimeter = dx === 0 || dx === w - 1 || dz === 0 || dz === h - 1;
+          if (!onPerimeter) continue;
+          const onOpenEdge = (open.dx === 1 && dx === w - 1) || (open.dx === -1 && dx === 0) ||
+                             (open.dz === 1 && dz === h - 1) || (open.dz === -1 && dz === 0);
+          if (onOpenEdge) continue;
+        }
+        blocked.add(cx + ',' + cz);
       }
     });
   }
@@ -222,12 +411,22 @@
     }
   }
 
-  // ---------- Walls (back + left, open front/right for camera) ----------
+  // ---------- Walls (full perimeter; wall-mounted decor hangs flush) ----------
   const wallH = 2.2;
-  box(GRID_W + 1, wallH, 0.4, M.wall, 0, wallH / 2, -halfH - 0.2);
+  const wallMeshes = [];   // for label/bubble occlusion raycasts (room walls)
+  function wallBox(w, h, d, mat, x, y, z) {
+    const m = box(w, h, d, mat, x, y, z);
+    wallMeshes.push(m);
+    return m;
+  }
+  wallBox(GRID_W + 1, wallH, 0.4, M.wall, 0, wallH / 2, -halfH - 0.2);
   box(GRID_W + 1, 0.35, 0.5, M.wallTop, 0, wallH + 0.17, -halfH - 0.2);
-  box(0.4, wallH, GRID_H + 1, M.wall, -halfW - 0.2, wallH / 2, 0);
+  wallBox(0.4, wallH, GRID_H + 1, M.wall, -halfW - 0.2, wallH / 2, 0);
   box(0.5, 0.35, GRID_H + 1, M.wallTop, -halfW - 0.2, wallH + 0.17, 0);
+  wallBox(GRID_W + 1, wallH, 0.4, M.wall, 0, wallH / 2, halfH + 0.2);
+  box(GRID_W + 1, 0.35, 0.5, M.wallTop, 0, wallH + 0.17, halfH + 0.2);
+  wallBox(0.4, wallH, GRID_H + 1, M.wall, halfW + 0.2, wallH / 2, 0);
+  box(0.5, 0.35, GRID_H + 1, M.wallTop, halfW + 0.2, wallH + 0.17, 0);
 
   // ---------- Furniture layout (data-driven, persisted) ----------
   let interactables = [];
@@ -329,6 +528,106 @@
   // Surface and wall items place freely (not grid-snapped); floor items snap.
   function isFreePlacement(type) { return typeMount(type) !== 'floor'; }
   function isWallType(type) { return typeMount(type) === 'wall'; }
+
+  // ---------- Wall-mount placement (single source of truth) ----------
+  // A wall item's `rot` encodes its wall: 0 north, 90 west, 180 south, 270 east
+  // (the measured convention: north clock works at rot 0, west at rot 90).
+  // The model's front face is local +Z for the whole pack (dial/screen/board),
+  // so the back face is local -Z; the group is placed so the back face sits
+  // exactly ON the wall plane and the front faces into the room. The voxel
+  // bboxes are NOT origin-centred, so every offset comes from the measured
+  // per-model bbox (catalog bboxMin/bboxMax * fit), never from size/2.
+  const WALL_DEFS = {
+    north: { rot: 0,   axis: 'z', plane: -halfH, along: 'x' },
+    south: { rot: 180, axis: 'z', plane:  halfH, along: 'x' },
+    west:  { rot: 90,  axis: 'x', plane: -halfW, along: 'z' },
+    east:  { rot: 270, axis: 'x', plane:  halfW, along: 'z' },
+  };
+  function wallFromRot(rot) {
+    const r = ((rot || 0) % 360 + 360) % 360;
+    if (r === 180) return 'south';
+    if (r === 90) return 'west';
+    if (r === 270) return 'east';
+    return 'north';
+  }
+  // Scaled bbox for a model in group-local units (fallback: centred size box).
+  function wallBBox(type) {
+    const e = MODEL_BY_TYPE[type];
+    const t = FURNITURE_TYPES[type];
+    const fit = (t && t.fit) || 1;
+    if (e && Array.isArray(e.bboxMin) && Array.isArray(e.bboxMax)) {
+      return {
+        min: [e.bboxMin[0] * fit, e.bboxMin[1] * fit, e.bboxMin[2] * fit],
+        max: [e.bboxMax[0] * fit, e.bboxMax[1] * fit, e.bboxMax[2] * fit],
+      };
+    }
+    const s = (t && t.size) || [1, 1, 0.1];
+    return { min: [-s[0] / 2 * fit, -s[1] / 2 * fit, -s[2] / 2 * fit], max: [s[0] / 2 * fit, s[1] / 2 * fit, s[2] / 2 * fit] };
+  }
+  // Group transform for a wall item: {x, y, z, rot(deg)}. The back face (the
+  // side touching the wall) is on the wall plane; the model's visual centre
+  // sits at item.y and its centre along the wall sits at the stored
+  // cell+offset. `facing` (catalog, 0 or 180) is the model's own front-face
+  // direction: most wall decor faces local +Z, but TVs/whiteboards/picture
+  // frames/doors draw their face on local -Z, so they need a 180° flip.
+  function wallMountPlacement(item) {
+    const bb = wallBBox(item.type);
+    const t = FURNITURE_TYPES[item.type];
+    const fit = (t && t.fit) || 1;
+    const facing = (MODEL_BY_TYPE[item.type] && MODEL_BY_TYPE[item.type].facing) || 0;
+    const backLocal = facing === 180 ? bb.max[2] : bb.min[2];
+    const xc = (bb.min[0] + bb.max[0]) / 2;
+    const yc = (bb.min[1] + bb.max[1]) / 2;
+    const wall = wallFromRot(item.rot);
+    const def = WALL_DEFS[wall];
+    const theta = ((def.rot + facing) * Math.PI) / 180;
+    const cosT = Math.cos(theta), sinT = Math.sin(theta);
+    let along;
+    if (def.along === 'x') {
+      const base = cellToWorld(item.cx, 0).x;
+      along = base + ((item.ox != null ? item.ox : 0.5) - 0.5) * CELL;
+    } else {
+      const base = cellToWorld(0, item.cz).z;
+      along = base + ((item.oz != null ? item.oz : 0.5) - 0.5) * CELL;
+    }
+    let x, z;
+    if (wall === 'north' || wall === 'south') {
+      // depth axis = z: back face world z = group.z + backLocal*cosT = plane
+      x = along - xc * cosT;                    // local x centre tracks along
+      z = def.plane - backLocal * cosT;
+    } else {
+      // depth axis = x: back face world x = group.x + backLocal*sinT = plane
+      x = def.plane - backLocal * sinT;
+      z = along + xc * sinT;                    // local x centre tracks along (z)
+    }
+    // Anchor on the bbox bottom for floor-standing wall items (doors, whose
+    // defaultWallY is 0); otherwise anchor on the bbox centre so item.y is the
+    // visual centre height the user picks on the wall.
+    const anchor = typeWallY(item.type) === 0 ? bb.min[1] : yc;
+    return { x, y: (item.y || 0) - anchor, z, rot: (def.rot + facing) % 360 };
+  }
+  // Build a wall item from a wall-pick hit (shared by the ghost preview and the
+  // commit path so previewing and clicking produce the SAME transform).
+  function wallItemFromPick(wp, type) {
+    const def = WALL_DEFS[wp.wall];
+    const t = FURNITURE_TYPES[type];
+    const minY = typeWallY(type) === 0 ? 0 : 0.9;
+    let y = wp.p.y;
+    if (!(y >= minY && y <= 2.3)) y = typeWallY(type);
+    y = Math.max(minY, Math.min(2.3, y));
+    const item = { type, cx: 0, cz: 0, ox: 0.5, oz: 0.5, rot: def.rot, y };
+    const { w, h } = itemDims(type, def.rot);
+    if (def.along === 'x') {
+      const of = offsetOf(wp.p.x, 0);
+      item.cx = Math.max(0, Math.min(GRID_W - w, of.cx));
+      item.ox = of.ox;
+    } else {
+      const of = offsetOf(0, wp.p.z);
+      item.cz = Math.max(0, Math.min(GRID_H - h, of.cz));
+      item.oz = of.oz;
+    }
+    return item;
+  }
 
   // Footprint dimensions of a furniture type at a rotation (swap w/h at
   // 90°/270°). Single source of truth for collision/bounds/ring and the
@@ -567,11 +866,12 @@
     { type: 'm:Misc/Office_Misc_Cabinet_02', cx: 15, cz: 7, rot: 270 },
     { type: 'm:Misc/Trashcans/Office_Misc_Trashcan_Small_01', cx: 13, cz: 11 },
 
-    // ---- plants + wall decor ----
+    // ---- plants + wall decor (wall-mounts: flush back face on the wall plane,
+    // facing into the room; y is the visual-centre height, 0.9..2.3) ----
     { type: 'm:Misc/Office_Misc_Plant_01', cx: 15, cz: 0 },
     { type: 'm:Misc/Office_Misc_Plant_02', cx: 8, cz: 11 },
-    { type: 'm:Misc/Electronics/Office_Misc_TV_Wall_01', cx: 4, cz: 0, y: 1.9 },
-    { type: 'm:Misc/Office_Misc_Wall_Clock_01', cx: 7, cz: 0, y: 2.1 },
+    { type: 'm:Misc/Electronics/Office_Misc_TV_Wall_01', cx: 4, cz: 0, y: 1.6 },
+    { type: 'm:Misc/Office_Misc_Wall_Clock_01', cx: 7, cz: 0, y: 1.9 },
     { type: 'm:Misc/Office_Misc_PictureFrame_01', cx: 1, cz: 0, y: 1.8 },
   ];
 
@@ -635,21 +935,17 @@
     const t = FURNITURE_TYPES[item.type];
     const g = t.build(item);
     let x, z;
+    let wallY = null, wallRotDeg = null;
     const mount = typeMount(item.type);
     if (mount === 'wall') {
-      // wall items sit flush against a wall plane; position from the stored
-      // cell along that wall + the model's depth, at the stored height.
-      const fit = (t && t.fit) || 1;
-      const depth = (item.modelDepth != null ? item.modelDepth : (t && t.size ? t.size[2] * fit : 0.1)) / 2;
-      const r = ((item.rot || 0) % 360 + 360) % 360;
-      const base = cellToWorld(item.cx, item.cz);
-      if (r === 90) {          // west wall: x fixed, z varies along wall
-        x = -halfW + depth + 0.01;
-        z = base.z + ((item.oz != null ? item.oz : 0.5) - 0.5) * CELL;
-      } else {                 // north wall: z fixed, x varies along wall
-        x = base.x + ((item.ox != null ? item.ox : 0.5) - 0.5) * CELL;
-        z = -halfH + depth + 0.01;
-      }
+      // Wall items: the BACK face of the model's bbox sits exactly on the wall
+      // plane (gap 0). The depth axis is the model's own local z; because the
+      // voxel bboxes are NOT origin-centred (e.g. a clock's z spans -0.8..-0.7),
+      // the offset must come from the bbox, not from size[2]/2.
+      const tr = wallMountPlacement(item);
+      x = tr.x; z = tr.z;
+      wallY = tr.y;
+      wallRotDeg = tr.rot;
     } else if (isFreePlacement(item.type)) {
       // surface items: place within the cell (sub-grid offset), on the stored height
       const base = cellToWorld(item.cx, item.cz);
@@ -670,8 +966,8 @@
       else { const rsz = rotSize(item); sw = rsz.w * CELL; sd = rsz.h * CELL; }
       g.add(makeContactShadow(sw * 0.92, sd * 0.92));
     }
-    g.position.set(x, item.y || 0, z);
-    if (item.rot) g.rotation.y = (item.rot * Math.PI) / 180;
+    g.position.set(x, wallY != null ? wallY : (item.y || 0), z);
+    g.rotation.y = ((wallRotDeg != null ? wallRotDeg : (item.rot || 0)) * Math.PI) / 180;
     g.traverse(o => { o.userData.itemId = item.id; });
     scene.add(g);
     furnitureGroups.set(item.id, { item, group: g });
@@ -690,17 +986,21 @@
   // Every layout mutation (place, delete, drag-end, rotate, prop drop, reset)
   // pushes the pre-mutation state onto the undo stack. Ctrl+Z / Ctrl+Shift+Z
   // (Cmd on mac) walk the stacks; a fresh mutation clears the redo stack.
+  // Snapshots carry BOTH the layout items and the seat assignments, so
+  // undoing a delete restores the chair AND its seat mapping.
   const HISTORY_MAX = 50;
   const undoStack = [];
   const redoStack = [];
   function cloneLayout() { return layout.map(i => Object.assign({}, i)); }
+  function snapshotState() { return { layout: cloneLayout(), seats: Object.assign({}, seats) }; }
   function pushLayoutHistory(snap) {
-    undoStack.push(snap || cloneLayout());
+    undoStack.push(snap || snapshotState());
     if (undoStack.length > HISTORY_MAX) undoStack.shift();
     redoStack.length = 0;
   }
   function restoreLayout(snap) {
-    layout = snap;
+    layout = snap.layout || snap;
+    seats = Object.assign({}, (snap.seats || {}));
     nextItemId = Math.max(0, ...layout.map(i => i.id)) + 1;
     rebuildFurniture();
     if (selectedItemId !== null && !layout.some(i => i.id === selectedItemId)) {
@@ -710,16 +1010,22 @@
     }
     updateDeleteButton();
     saveLayout();
+    saveSeats();
+    syncSeatMarkers();
   }
   function undoLayout() {
-    if (!undoStack.length) return;
-    redoStack.push(cloneLayout());
+    if (!undoStack.length) { sfx('error'); return; }
+    redoStack.push(snapshotState());
     restoreLayout(undoStack.pop());
+    sfx('undo');
+    toast('UNDO ' + undoStack.length + '/' + HISTORY_MAX);
   }
   function redoLayout() {
-    if (!redoStack.length) return;
-    undoStack.push(cloneLayout());
+    if (!redoStack.length) { sfx('error'); return; }
+    undoStack.push(snapshotState());
     restoreLayout(redoStack.pop());
+    sfx('redo');
+    toast('REDO ' + redoStack.length + '/' + HISTORY_MAX);
   }
 
   // Kanban board on back wall (placeholder visual)
@@ -1094,55 +1400,13 @@
     agents.forEach(a => {
       const p = a.mesh.position;
       a.ring.position.set(p.x, 0.025, p.z);
-      a.label.position.set(p.x, p.y + 1.92, p.z);
+      a.label.position.set(p.x, p.y + 1.92, p.z);   // base (unlifted) anchor
       const d = camera.position.distanceTo(a.label.position);
-      let op = 1;
-      if (d > 28) op = 0;
-      else if (d > 16) op = 1 - (d - 16) / 12;
-      const sel = a === selectedAgent;
-      if (sel) { a.label.material.opacity = 1; a.label.visible = true; }
-      else { a.label.material.opacity = op; a.label.visible = op > 0.01; }
+      a._labelDist = d;
       // selected agent: bright ring + slow pulse so it stays highlighted
+      const sel = a === selectedAgent;
       a.ring.material.opacity = sel ? (0.75 + 0.25 * Math.abs(Math.sin(a.bobPhase))) : 0.9;
       a.ring.scale.setScalar(sel ? 1.4 : 1);
-    });
-
-    // ---- Label declutter on the current frame's projected positions ----
-    // Relative lifts are recomputed every frame, so we figure offset pairs from
-    // the base (unlifted) label height each pass.
-    const visible = agents
-      .filter(a => a.label.visible)
-      .map(a => {
-        const s = projectToScreen(a.label.position);
-        // base un-lifted screen Y (label.height of two unlifted labels)
-        return { a, s, lift: 0 };
-      });
-    const LABEL_H_PX = 30;            // a label pill's on-screen height budget
-    for (let i = 0; i < visible.length; i++) {
-      for (let j = i + 1; j < visible.length; j++) {
-        const A = visible[i], B = visible[j];
-        const dx = A.s.x - B.s.x;
-        const dy = A.s.y - B.s.y;
-        const dist = Math.hypot(dx, dy);
-        if (Math.abs(dx) > 90 || dist > 40) continue;    // not a near collision
-        // Push the lower one (larger screen Y) up by the overlap + a label height.
-        let liftPx = (40 - dist) + LABEL_H_PX;
-        if (liftPx <= 0) continue;
-        if (dy > 0) A.lift = Math.max(A.lift, liftPx);   // A is lower on screen
-        else        B.lift = Math.max(B.lift, liftPx);
-      }
-    }
-    visible.forEach(({ a, lift }) => {
-      if (lift <= 0) return;
-      // Convert the px lift to a world Y delta at this label's depth so the
-      // sprite moves up by `lift` screen pixels along the camera's up axis.
-      const top = projectToScreen(a.label.position).y;
-      let grad = 0.1;
-      const probe = _projV.copy(a.label.position); probe.y += 4;
-      const topRaw = projectToScreen(probe).y;
-      const dz = (top - topRaw);                        // px higher per +4 world-units
-      if (Math.abs(dz) > 0.001) grad = (lift * 4) / dz; // world units to move up
-      a.label.position.y += Math.max(0, grad);
     });
   }
 
@@ -1150,10 +1414,51 @@
   function makeBubble() {
     const div = document.createElement('div');
     div.className = 'bubble';
+    const span = document.createElement('span');
+    span.className = 'bub-text';
+    div.appendChild(span);
     div.style.opacity = '0';
     document.body.appendChild(div);
     return div;
   }
+
+  // Bubble display text: clamp by kind so a bubble never becomes a wall of
+  // text. Tool = just the tool name; thought = short (2 lines); everything
+  // else = 3 lines. Long unbroken tokens (pasteable paths) are truncated
+  // mid-word so they collapse instead of blowing the bubble out.
+  const BUBBLE_LIMIT = { tool: 26, thought: 68, chat: 92, thinking: 92, message: 92 };
+  function clampBubbleText(text, kind) {
+    let s = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (kind === 'tool') {
+      const name = s.replace(/^[▸→>:•\-\s]+/, '');
+      return '▸ ' + (name || 'tool');
+    }
+    const limit = BUBBLE_LIMIT[kind] || BUBBLE_LIMIT.message;
+    if (s.length <= limit) return s;
+    // Break an over-long unbroken token (a pasted path) mid-word.
+    s = s.replace(/(\S{40})(?=\S)/g, '$1 ');
+    if (s.length <= limit) return s;
+    let cut = limit;
+    if (/\s/.test(s)) cut = s.lastIndexOf(' ', limit);
+    if (cut < Math.floor(limit * 0.5)) cut = limit;
+    return s.slice(0, cut).replace(/[\s,;.:!?…\-–—]+$/, '') + '…';
+  }
+
+  // Retro-safe bubble styling (CSS variables only — this file is the deploy
+  // unit, so the clamp rules ship with app.js, not just index.html).
+  (function injectBubbleCSS() {
+    if (document.getElementById('office-bubble-css')) return;
+    const st = document.createElement('style');
+    st.id = 'office-bubble-css';
+    st.textContent =
+      '.bubble { max-width: 220px; max-height: 15vh; overflow: hidden; word-break: break-all; overflow-wrap: anywhere; }' +
+      '.bubble .bub-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }' +
+      '.bubble.thought .bub-text { -webkit-line-clamp: 2; }' +
+      '.bubble.tool { max-width: 140px; font-style: italic; opacity: .85; }' +
+      '.bubble.tool .bub-text { -webkit-line-clamp: 1; }';
+    document.head.appendChild(st);
+  })();
+
 
   const agents = [];
   agentDefs.forEach((def, i) => {
@@ -1207,13 +1512,143 @@
     mesh.userData.agentIndex = i;
   });
 
-  function setBubble(agent, text, kind, seconds) {
+  // ---------- Seats (assign a chair/workstation to an agent) ----------
+  // Independent store, separate from the layout JSON:
+  //   localStorage['hermes-office-seats-v1'] = { "<itemId>": "<agentKey>" }
+  // agentKey is the ROLE_COLORS palette key (coder/researcher/sysop/writer/
+  // default) so the mapping matches the roster dots. Each item id holds at
+  // most one agent; each agent holds at most one chair.
+  const SEATS_KEY = 'hermes-office-seats-v1';
+  let seats = {};
+  function isSeatableItem(item) {
+    if (!item) return false;
+    const t = FURNITURE_TYPES[item.type];
+    if (t && t.role === 'chair') return true;
+    return String(item.type).indexOf('m:Cubicles/') === 0;   // pods are workstations
+  }
+  function loadSeats() {
+    seats = {};
+    try {
+      const raw = localStorage.getItem(SEATS_KEY);
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== 'object') return;
+      Object.keys(obj).forEach(id => {
+        const key = String(obj[id]);
+        if (!ROLE_COLORS[key]) return;                 // unknown agent key
+        if (!layout.some(i => i.id === Number(id))) return;  // item gone
+        seats[id] = key;
+      });
+    } catch (e) { seats = {}; }
+  }
+  function saveSeats() {
+    try { localStorage.setItem(SEATS_KEY, JSON.stringify(seats)); } catch (e) { /* storage unavailable — non-fatal */ }
+  }
+  function seatKeyOf(itemId) { return seats[String(itemId)] || null; }
+  function seatItemForAgent(agent) {
+    const key = roleKey(agent.def);
+    for (const id in seats) if (seats[id] === key) return itemById(Number(id));
+    return null;
+  }
+  function resolveAgentKey(input) {
+    const s = String(input == null ? '' : input);
+    if (ROLE_COLORS[s]) return s;                       // already a palette key
+    const a = agents.find(x => x.def.name === s);
+    return a ? roleKey(a.def) : null;
+  }
+  // Assign `agent` (role key or display name) to the seat at `itemId`.
+  // A taken chair moves: the previous holder loses it; the agent's previous
+  // chair (if any) is released too. Returns true on success.
+  function assignSeat(itemId, agentKey) {
+    const key = resolveAgentKey(agentKey);
+    const item = itemById(Number(itemId));
+    if (!key || !item || !isSeatableItem(item)) { sfx('error'); return false; }
+    // release the agent's previous chair (one seat per agent)
+    for (const id in seats) if (seats[id] === key && Number(id) !== Number(itemId)) delete seats[id];
+    seats[String(itemId)] = key;
+    saveSeats();
+    syncSeatMarkers();
+    // the assigned agent heads to its seat now (from any state)
+    const holder = agents.find(a => roleKey(a.def) === key);
+    if (holder) goToSeat(holder);
+    renderItemInspector();
+    refreshMenu();
+    sfx('seat');
+    toast('SEAT ASSIGNED: ' + key.toUpperCase());
+    return true;
+  }
+  function releaseSeat(itemId) {
+    const id = String(itemId);
+    if (!(id in seats)) { sfx('error'); return false; }
+    delete seats[id];
+    saveSeats();
+    syncSeatMarkers();
+    renderItemInspector();
+    refreshMenu();
+    sfx('delete');
+    toast('SEAT RELEASED');
+    return true;
+  }
+  // Release a seat when the chair is deleted; restoreLayout (undo) restores
+  // the snapshot's seats store, and the marker sync follows the store.
+  // ---- Agent-coloured seat markers (disc + ring at the chair's base) ----
+  const seatMarkerGroups = new Map();   // itemId -> THREE.Group
+  function makeSeatMarker(color) {
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.52, 32),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false })
+    );
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.42, 32),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })
+    );
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.045;
+    disc.rotation.x = -Math.PI / 2; disc.position.y = 0.043;
+    ring.renderOrder = 5; disc.renderOrder = 5;
+    g.add(ring); g.add(disc);
+    scene.add(g);
+    return g;
+  }
+  // Rebuild/refresh markers to match the current seats store. Marker group is
+  // placed at the item's world footprint centre (same spot as the selection
+  // ring), at a small height above the floor.
+  function syncSeatMarkers() {
+    const seen = new Set();
+    for (const id in seats) {
+      const item = itemById(Number(id));
+      if (!item || !isSeatableItem(item)) continue;
+      seen.add(String(item.id));
+      let g = seatMarkerGroups.get(String(item.id));
+      const color = ROLE_COLORS[seats[id]] || ROLE_COLORS.default;
+      if (!g) { g = makeSeatMarker(color); seatMarkerGroups.set(String(item.id), g); }
+      const c = footprintCenter(item);
+      g.position.set(c.x, 0, c.z);
+      g.children.forEach(ch => { if (ch.material) ch.material.color.setHex(color); });
+    }
+    for (const [id, g] of seatMarkerGroups) {
+      if (seen.has(id)) continue;
+      scene.remove(g);
+      seatMarkerGroups.delete(id);
+    }
+  }
+  // Restore persisted seat assignments (item ids must still exist in the
+  // layout) and draw their markers; holders return to their chairs via the
+  // normal idle intent (seatGoalFor) on the next startWalk.
+  loadSeats();
+  syncSeatMarkers();
+  // Startup kick: a restored seat holder heads to the chair immediately
+  // instead of waiting for its next idle timer.
+  agents.forEach(a => { if (seatItemForAgent(a)) goToSeat(a); });
+ 
+  function setBubble(agent, text, kind, seconds, live) {
     if (!agent.bubbles) agent.bubbles = [];
     // Dedupe: an identical consecutive message on the most recent live bubble
     // just extends its lifetime — no second bubble, no stutter.
     const lastB = agent.bubbles[agent.bubbles.length - 1];
     if (lastB && lastB.timer > 0 && lastB.text === text && lastB.kind === kind) {
       lastB.timer = Math.max(lastB.timer, seconds);
+      lastB.live = !!live;
       agent.bubbleTimer = lastB.timer;
       agent.bubbleText = text;
       agent.bubbleKind = kind;
@@ -1231,9 +1666,15 @@
     }
     rec.text = text;
     rec.kind = kind;
+    rec.live = !!live;
     rec.timer = seconds;
-    rec.div.textContent = text;
-    rec.div.className = 'bubble' + (kind === 'thinking' ? ' thinking' : '');
+    rec.display = clampBubbleText(text, kind);
+    rec.div.title = text;                       // full text in the tooltip
+    rec.div.querySelector('.bub-text').textContent = rec.display;
+    rec.div.className = 'bubble' +
+      (kind === 'thinking' ? ' thinking' : '') +
+      (kind === 'thought' ? ' thought' : '') +
+      (kind === 'tool' ? ' tool' : '');
     rec.div.style.opacity = '1';
     agent.bubbleText = text;
     agent.bubbleKind = kind;
@@ -1245,7 +1686,13 @@
   // typewriter (text tasks) or a desk (everything else) and works there; an
   // idle agent settles on the lobby sofa. No more random wandering.
   const WRITING_RE = /writ|docs?|devlog|note|readme|draft|essay|prose|blog|script|report|spec/i;
-  function doingFor(name) { return kanbanTasks.filter(t => t.who === name && t.col === 'doing'); }
+  // An agent carries a paper when it owns a task in the 'running' status
+  // (fall back to 'ready' when it has no running task). Used for both the 3D
+  // papers and the multi-task shadows.
+  function carryingFor(name) {
+    return kanbanTasks.filter(t => t.who === name && (t.col === 'running' || t.col === 'ready'));
+  }
+  function doingFor(name) { return carryingFor(name); }
   function interactableById(id) { for (let i = 0; i < interactables.length; i++) if (interactables[i].id === id) return interactables[i]; return null; }
   function seatCellFor(it, index) {
     if (!it || !it.cells.length) return null;
@@ -1257,9 +1704,85 @@
     }
     return null;
   }
+  // True when (cx,cz) is orthogonally adjacent to any cell in `cells`.
+  function isAdjacentCell(cx, cz, cells) {
+    for (let i = 0; i < cells.length; i++) {
+      const [tx, tz] = cells[i];
+      if (Math.abs(cx - tx) + Math.abs(cz - tz) === 1) return true;
+    }
+    return false;
+  }
+  // A seat-holding idle agent's destination: a free cell adjacent to its
+  // assigned chair, pathfound from its current cell. Returns a goal cell or
+  // null when the chair is unreachable (logs once, keeps normal behaviour).
+  function seatGoalFor(agent) {
+    const item = seatItemForAgent(agent);
+    if (!item || !isSeatableItem(item)) return null;
+    const cells = [];
+    const { w, h } = rotSize(item);
+    for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) cells.push([item.cx + dx, item.cz + dz]);
+    const path = findPathToTarget({ cx: agent.cx, cz: agent.cz }, { cells });
+    if (!path || !path.length) {
+      if (!agent.seatUnreachableLogged) {
+        agent.seatUnreachableLogged = true;
+        console.warn('[seat] ' + agent.def.name + ': assigned chair (item ' + item.id + ') unreachable — keeping normal behaviour');
+      }
+      return null;
+    }
+    const last = path[path.length - 1];
+    // A degenerate fallback path can end on the start cell when the target is
+    // sealed off — only accept it if it is genuinely adjacent to the chair.
+    if (!isAdjacentCell(last.cx, last.cz, cells)) {
+      if (!agent.seatUnreachableLogged) {
+        agent.seatUnreachableLogged = true;
+        console.warn('[seat] ' + agent.def.name + ': assigned chair (item ' + item.id + ') unreachable — keeping normal behaviour');
+      }
+      return null;
+    }
+    return { kind: 'seat', itemId: item.id, cx: last.cx, cz: last.cz, label: 'chair' };
+  }
+  // Send the agent to its assigned seat now: walk to the adjacent cell, then
+  // arriveAtGoal('seat') turns it to the chair's rotation and enters 'seated'.
+  function goToSeat(agent) {
+    const item = seatItemForAgent(agent);
+    if (!item || !isSeatableItem(item)) return;
+    const cells = [];
+    const { w, h } = rotSize(item);
+    for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) cells.push([item.cx + dx, item.cz + dz]);
+    const path = findPathToTarget({ cx: agent.cx, cz: agent.cz }, { cells });
+    if (!path || !path.length) {
+      if (!agent.seatUnreachableLogged) {
+        agent.seatUnreachableLogged = true;
+        console.warn('[seat] ' + agent.def.name + ': assigned chair (item ' + item.id + ') unreachable — keeping normal behaviour');
+      }
+      return;   // keep normal behaviour
+    }
+    const last = path[path.length - 1];
+    if (!isAdjacentCell(last.cx, last.cz, cells)) {
+      // fallback collapsed onto the start cell while the chair is sealed off
+      if (!agent.seatUnreachableLogged) {
+        agent.seatUnreachableLogged = true;
+        console.warn('[seat] ' + agent.def.name + ': assigned chair (item ' + item.id + ') unreachable — keeping normal behaviour');
+      }
+      return;
+    }
+    if (path.length < 2) {   // already adjacent — sit immediately
+      arriveAtGoal(agent, { kind: 'seat', itemId: item.id, cx: agent.cx, cz: agent.cz, label: 'chair' });
+      return;
+    }
+    agent.path = path; agent.pathIndex = 1;
+    agent.walkGoal = { cx: last.cx, cz: last.cz, id: 'seat:' + item.id, label: 'chair', kind: 'seat', itemId: item.id };
+    agent.navVersion = navVersion;
+    agent.state = 'walking';
+    agent.intent = { kind: 'seat', itemId: item.id, cx: last.cx, cz: last.cz, label: 'chair' };
+    agent.interactTarget = { id: 'seat:' + item.id, label: 'chair' };
+  }
   function intentFor(agent) {
     const tasks = doingFor(agent.def.name);
     if (!tasks.length) {
+      // an assigned seat is the idle destination (takes priority over the sofa)
+      const seatGoal = seatGoalFor(agent);
+      if (seatGoal) return seatGoal;
       const sofa = interactableById('lobby');
       const cell = seatCellFor(sofa, agent.seatIndex);
       return cell ? { kind: 'rest', cx: cell.cx, cz: cell.cz, id: 'lobby', label: 'lobby sofa' } : null;
@@ -1275,6 +1798,29 @@
     goal = goal || { kind: 'rest', id: 'idle', label: 'idle' };
     agent.intent = goal;
     agent.interactTarget = { id: goal.id, label: goal.label };
+    if (goal.kind === 'seat') {
+      // Sit at the assigned chair: face the chair's rotation (toward the desk),
+      // ground the mesh, and hold the seated state until the seat is taken
+      // away or the agent is sent walking to a task. If the chair vanished
+      // mid-walk (deleted), don't sit — resume normal roaming.
+      const item = goal.itemId != null ? itemById(goal.itemId) : null;
+      if (!item || !isSeatableItem(item) || !seatItemForAgent(agent)) {
+        agent.state = 'idle';
+        agent.stateTimer = 0.4 + Math.random();
+        agent.interactTarget = null;
+        agent.intent = null;
+        agent.task = '—';
+        return;
+      }
+      agent.state = 'seated';
+      agent.stateTimer = 0;              // held indefinitely (see updateAgent)
+      agent.task = 'seated';
+      const rot = ((item.rot || 0) % 360) * Math.PI / 180;
+      agent.mesh.rotation.y = rot;
+      agent.mesh.position.y = 0;
+      setBubble(agent, '💺 seated', 'chat', 2.4);
+      return;
+    }
     if (goal.kind === 'work') {
       agent.state = 'interacting';
       agent.stateTimer = 25 + Math.random() * 25;
@@ -1334,6 +1880,10 @@
     }
   }
 
+  // Seat walks run ~2.4x normal speed so an assignment reads as responsive;
+  // normal roaming keeps the base speed. Still animated along the A* path.
+  const SEAT_WALK_MUL = 2.4;
+
   function updateAgent(agent, dt) {
     agent.stateTimer -= dt;
     // update each stacked bubble's timer; fade the div when one expires
@@ -1379,7 +1929,7 @@
         const pos = agent.mesh.position;
         const dx = tx - pos.x, dz = tz - pos.z;
         const dist = Math.hypot(dx, dz);
-        const step = agent.speed * dt;
+        const step = agent.speed * (agent.intent && agent.intent.kind === 'seat' ? SEAT_WALK_MUL : 1) * dt;
         if (dist <= step) {
           pos.x = tx; pos.z = tz;
           agent.cx = target.cx; agent.cz = target.cz;
@@ -1399,6 +1949,20 @@
         if (agent.stateTimer <= 0) {
           agent.state = 'idle';
           agent.stateTimer = 0.8 + Math.random() * 1.5;
+          agent.interactTarget = null;
+          agent.intent = null;
+          agent.task = '—';
+        }
+        break;
+      case 'seated':
+        // Hold the seat. Stand up and roam when the seat mapping is gone
+        // (reassigned to another agent, released, or the chair deleted).
+        // Walking to a task overrides this state elsewhere (startWalk sets
+        // 'walking'), so a task call sends the agent off the chair; when the
+        // task ends and the agent is idle again, intentFor returns it here.
+        if (!seatItemForAgent(agent)) {
+          agent.state = 'idle';
+          agent.stateTimer = 0.4 + Math.random();
           agent.interactTarget = null;
           agent.intent = null;
           agent.task = '—';
@@ -1425,6 +1989,9 @@
   // Random ambient chat between two agents
   let ambientTimer = 3;
   function ambientChat(dt) {
+    // In live mode the fake chit-chat lines are disabled — the office shows
+    // only the real session feed (thoughts + messages) above the agents.
+    if (window.source && window.source.getMode && window.source.getMode() === 'real') return;
     ambientTimer -= dt;
     if (ambientTimer <= 0) {
       ambientTimer = 5 + Math.random() * 7;
@@ -1435,38 +2002,96 @@
     }
   }
 
-  // ---------- Camera controls (simple orbit) ----------
-  let dragging = false, lastX = 0, lastY = 0;
+  // ---------- Camera controls (damped orbit + pan + zoom-to-cursor) ----------
+  // The camera orbits a floor-locked target in spherical coords. Inputs write
+  // into a residual "damp" accumulator (OrbitControls-style): each frame part
+  // of the unspent motion is applied to the camera and the rest decays, so
+  // drags feel smooth and glide a beat after release.
+  let draggable = false;         // pointer is down on the canvas
+  let dragMode = null;           // 'rotate' | 'pan'
+  let lastX = 0, lastY = 0;
+  const DAMP = 0.08;             // damping factor (surplus applied per frame)
+  const damp = { theta: 0, phi: 0, tx: 0, tz: 0 };
+  const MIN_POLAR = 0.15 * Math.PI, MAX_POLAR = 0.495 * Math.PI;
+  const MIN_DIST = 4, MAX_DIST = 45;
+  // Pan clamp: the target may roam the floor plane (GRID_W x GRID_H world,
+  // i.e. ±halfW / ±halfH) plus a small margin past the walls — never further.
+  const PAN_M = 1.0;
+  const panMinX = -halfW - PAN_M, panMaxX = halfW + PAN_M;
+  const panMinZ = -halfH - PAN_M, panMaxZ = halfH + PAN_M;
+  function clampTarget(t) {
+    t.x = Math.max(panMinX, Math.min(panMaxX, t.x));
+    t.z = Math.max(panMinZ, Math.min(panMaxZ, t.z));
+  }
+
   // Camera presets + smooth tween + optional agent follow.
-  // 1 Plan (top-down), 2 Floor (default iso), 3 Desk (low angle).
+  // 1 Iso (default framing), 2 Top-down, 3 Eye-level, 4 North wall.
   let followAgent = null;
+  let currentPreset = 1;         // last preset applied
+  let camFocused = false;        // Escape should restore the pre-focus preset
+  let prevPreset = 1;
   const CAM_PRESETS = {
-    1: { theta: Math.PI / 4, phi: 0.12, radius: 16, target: [0, 0.2, 0] },
-    2: { theta: Math.PI / 4, phi: 0.95, radius: 21, target: [0, 0.8, 0] },
-    3: { theta: Math.PI / 4, phi: 1.45, radius: 10, target: [0, 1.0, 0] },
+    1: { theta: Math.PI / 4, phi: 0.95, radius: 21, target: [0, 0.8, 0] },
+    // 2 Top-down: real plan view. theta PI/4 (rotated diamond fills the frame;
+    // theta 0 would shrink the fitted radius below the >= 24 acceptance).
+    // phi is *steep on purpose* — it sits below the user-facing drag clamp
+    // (MIN_POLAR) so the camera lands near-vertical, but applyDamping still
+    // clamps any subsequent user drag, so nobody can push it under the floor.
+    // radius is re-fit by applyFraming on boot/resize.
+    2: { theta: Math.PI / 4, phi: 0.06, radius: 26, target: [0, 0.2, 0] },
+    // Eye-level inside the enclosed room (was outside the open SE corner).
+    3: { theta: -Math.PI / 4, phi: 1.45, radius: 7, target: [0, 1.0, 0] },
+    4: { theta: Math.PI,     phi: 0.90, radius: 14, target: [0, 0.8, 0] },
   };
-  let camAnim = null;           // { from, to, t, dur }
-  function shortestAngle(a, b) { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; }
+  let camAnim = null;            // { from, to, t, dur }
+  const TAU = Math.PI * 2;
+  function shortestAngle(a, b) { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; }
   function cloneOrbit() { return { theta: orbit.theta, phi: orbit.phi, radius: orbit.radius, target: orbit.target.clone() }; }
   function tweenTo(preset, dur) {
+    const from = cloneOrbit();
+    const toT = new THREE.Vector3(preset.target[0], preset.target[1], preset.target[2]);
+    toT.y = preset.target[1]; clampTarget(toT);
+    // A preset/focus should land exactly, so flush any leftover damped motion
+    // (residual drag inertia) before the tween starts. Radius is a degenerate
+    // pose — never let a preset tween carry it inside geometry or past the far
+    // clip (guard against a tween started from a clamped/inverted state).
+    const toR = Math.max(MIN_DIST, Math.min(MAX_DIST, preset.radius));
+    damp.theta = 0; damp.phi = 0; damp.tx = 0; damp.tz = 0;
     camAnim = {
-      from: cloneOrbit(),
-      to: { theta: preset.theta, phi: preset.phi, radius: preset.radius, target: new THREE.Vector3(preset.target[0], preset.target[1], preset.target[2]) },
-      t: 0, dur: dur || 0.7,
+      from,
+      to: { theta: preset.theta, phi: preset.phi, radius: toR, target: toT },
+      t: 0, dur: dur || 0.45,
     };
   }
   function setCameraPreset(n) {
     const p = CAM_PRESETS[n];
     if (!p) return;
+    // Applying a preset cancels any in-flight focus — the user asked for a
+    // named framing, so Escape should snap to THIS preset's predecessor rather
+    // than resurrecting whatever focus was mid-flight.
+    camFocused = false;
     followAgent = null;
     syncFollowToggle();
-    tweenTo(p, 0.7);
+    currentPreset = n;
+    prevPreset = n;
+    tweenTo(p, 0.45);
+  }
+  // Focus the camera on an arbitrary world point (agent or furniture), dropping
+  // to a gentle iso angle ~back units out. Remembers the preset for Escape.
+  function focusObject(pos, back) {
+    if (!pos) return;
+    if (!camFocused) { prevPreset = currentPreset; camFocused = true; }
+    followAgent = null;
+    syncFollowToggle();
+    tweenTo({ theta: orbit.theta, phi: 0.5, radius: back || 8, target: [pos.x, 0.8, pos.z] }, 0.45);
   }
   function focusAgent(agent, follow) {
     if (!agent) return;
     if (follow) followAgent = agent;
     syncFollowToggle();
-    tweenTo({ theta: orbit.theta, phi: 0.5, radius: 8.5, target: [agent.mesh.position.x, 0.8, agent.mesh.position.z] }, 0.8);
+    const p = agent.mesh.position;
+    if (!camFocused) { prevPreset = currentPreset; camFocused = true; }
+    tweenTo({ theta: orbit.theta, phi: 0.5, radius: 8.5, target: [p.x, 0.8, p.z] }, 0.45);
   }
   function updateCameraAnim(dt) {
     if (camAnim) {
@@ -1476,7 +2101,11 @@
       orbit.theta = f.theta + shortestAngle(f.theta, to.theta) * k;
       orbit.phi = f.phi + (to.phi - f.phi) * k;
       orbit.radius = f.radius + (to.radius - f.radius) * k;
-      orbit.target.lerpVectors(f.target, to.target, k);
+      const t = orbit.target;
+      t.x = f.target.x + (to.target.x - f.target.x) * k;
+      t.z = f.target.z + (to.target.z - f.target.z) * k;
+      t.y = to.target.y;
+      clampTarget(t);
       updateCamera();
       if (camAnim.t >= 1) camAnim = null;
     } else if (followAgent) {
@@ -1485,26 +2114,114 @@
       updateCamera();
     }
   }
+  // Apply the unspent damped motion and decay it (OrbitControls order: decay
+  // first, then move). Called from the render loop so inertia feels smooth.
+  function applyDamping() {
+    if (!damp.theta && !damp.phi && !damp.tx && !damp.tz) return;
+    const k = 1 - DAMP;
+    damp.theta *= k; damp.phi *= k; damp.tx *= k; damp.tz *= k;
+    orbit.theta = ((orbit.theta + damp.theta) % TAU + TAU) % TAU;
+    orbit.phi = Math.max(MIN_POLAR, Math.min(MAX_POLAR, orbit.phi + damp.phi));
+    orbit.target.x = Math.max(panMinX, Math.min(panMaxX, orbit.target.x + damp.tx));
+    orbit.target.z = Math.max(panMinZ, Math.min(panMaxZ, orbit.target.z + damp.tz));
+    updateCamera();
+  }
+  // World-space pan displacement for a screen-space drag of (dx, dy). Keeps the
+  // target on the floor (drops the up-vector's Y component entirely).
+  function applyPan(dx, dy) {
+    const d = orbit.target.distanceTo(camera.position);
+    const f = 2 * d * Math.tan(camera.fov * Math.PI / 360) * 1.4 / window.innerHeight;
+    camera.updateMatrixWorld(true);
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+    damp.tx += (-dx * right.x + dy * up.x) * f;
+    damp.tz += (-dx * right.z + dy * up.z) * f;
+  }
+  const zoomPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  // World point under the cursor on the horizontal plane through the target.
+  function pointUnderCursor(e) {
+    pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+    pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    zoomPlane.constant = -orbit.target.y;
+    const out = new THREE.Vector3();
+    return raycaster.ray.intersectPlane(zoomPlane, out) ? out : null;
+  }
+  // Wheel: dolly towards the point under the cursor, radius clamped [4,45].
+  function zoomAtPointer(e) {
+    const R = orbit.radius;
+    const newR = Math.max(MIN_DIST, Math.min(MAX_DIST, R * Math.pow(0.95, -e.deltaY * 0.05)));
+    if (Math.abs(newR - R) < 0.0001) return;
+    const targetY = orbit.target.y;
+    const p = pointUnderCursor(e);
+    if (p) {
+      const C = camera.position.clone();
+      const view = new THREE.Vector3().subVectors(C, orbit.target).normalize();
+      const a = new THREE.Vector3().subVectors(p, C);
+      const k = newR / R;
+      // Move the camera along the ray C->p so the cursor point holds its pixel,
+      // then re-seat the target on the view axis at the new distance. This
+      // lerps the target towards the hit.
+      const C2 = C.clone().addScaledVector(a, 1 - k);
+      orbit.target.copy(C2).addScaledVector(view, -newR);
+      orbit.target.y = targetY;
+      clampTarget(orbit.target);
+    }
+    orbit.radius = newR;
+    damp.tx = 0; damp.tz = 0;
+    updateCamera();
+  }
+  // Discrete keyboard zoom (dolly along the view axis, radius damped then final).
+  function zoomStep(dir) { // dir > 0 = zoom in
+    const newR = Math.max(MIN_DIST, Math.min(MAX_DIST, orbit.radius * (dir > 0 ? 0.85 : 1.17)));
+    orbit.radius = newR;
+    damp.tx = 0; damp.tz = 0;
+    updateCamera();
+  }
+  // Discrete keyboard pan: move the target a fixed screen-pixel step in the
+  // given direction (clamped to the room), immediately — not through the decay
+  // accumulator (that would overshoot a one-shot by ~1/DAMP).
+  const KEY_PAN_PX = 55;
+  function keyPan(dx, dy) {
+    const d = orbit.target.distanceTo(camera.position);
+    const f = 2 * d * Math.tan(camera.fov * Math.PI / 360) * 1.4 / window.innerHeight * KEY_PAN_PX;
+    camera.updateMatrixWorld(true);
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+    orbit.target.x = Math.max(panMinX, Math.min(panMaxX, orbit.target.x + (-dx * right.x + dy * up.x) * f));
+    orbit.target.z = Math.max(panMinZ, Math.min(panMaxZ, orbit.target.z + (-dx * right.z + dy * up.z) * f));
+    updateCamera();
+  }
+  // Discrete keyboard rotation (Q/E): snap 15° around the azimuth.
+  function keyRot(dir) {
+    orbit.theta = ((orbit.theta + dir * Math.PI / 12) % TAU + TAU) % TAU;
+    damp.theta = 0;
+    updateCamera();
+  }
+
+  renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
   renderer.domElement.addEventListener('pointerdown', e => {
     if (designMode) { handleDesignPointerDown(e); return; }
-    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    draggable = true; lastX = e.clientX; lastY = e.clientY;
+    const panReq = e.button === 2 || e.button === 1 || (e.button === 0 && (e.shiftKey || e.ctrlKey || e.metaKey));
+    dragMode = panReq ? 'pan' : 'rotate';
   });
   window.addEventListener('pointermove', e => {
     if (designMode) { handleDesignPointerMove(e); return; }
-    if (!dragging) return;
-    orbit.theta -= (e.clientX - lastX) * 0.006;
-    orbit.phi = Math.max(0.35, Math.min(1.35, orbit.phi - (e.clientY - lastY) * 0.005));
+    if (!draggable) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
     lastX = e.clientX; lastY = e.clientY;
-    updateCamera();
+    if (dragMode === 'pan') applyPan(dx, dy);
+    else { damp.theta -= dx * 0.006; damp.phi -= dy * 0.005; }
+    // motion is applied + smoothed by applyDamping() in the render loop
   });
   window.addEventListener('pointerup', e => {
     if (designMode) { handleDesignPointerUp(e); return; }
-    dragging = false;
+    draggable = false; dragMode = null;
   });
   renderer.domElement.addEventListener('wheel', e => {
     e.preventDefault();
-    orbit.radius = Math.max(8, Math.min(34, orbit.radius + e.deltaY * 0.02));
-    updateCamera();
+    zoomAtPointer(e);
   }, { passive: false });
 
   // ---------- Raycast click ----------
@@ -1520,6 +2237,7 @@
   });
   renderer.domElement.addEventListener('pointerup', e => {
     if (designMode) return; // design mode handled by its own pointerup
+    if (e.button !== 0) return; // only left-click inspects; middle/right pan
     if (!downPos) return;
     const dx = e.clientX - downPos[0], dy = e.clientY - downPos[1];
     downPos = null;
@@ -1549,16 +2267,24 @@
         const d = Math.hypot(sx - e.clientX, sy - e.clientY);
         if (d < bestD) { bestD = d; best = a; }
       });
-      if (best) openMenu(best);
-    } else {
-      closeMenu();
+      if (best) { openMenu(best); return; }
     }
+    // No agent hit: a furniture item opens the Item inspector (when not in
+    // design mode — design mode has its own pointerup).
+    const furnitureId = findItemAtPointer(e);
+    if (furnitureId !== null) { openItemInspector(furnitureId); return; }
+    closeMenu();
   });
-  // Double-click an agent -> smooth tween to frame it + start following.
+  // Double-click an agent or a furniture item -> smooth tween to frame it.
   renderer.domElement.addEventListener('dblclick', e => {
     if (designMode) return;
     const a = findAgentAtPointer(e);
-    if (a) { openMenu(a); focusAgent(a, true); }
+    if (a) { openMenu(a); focusAgent(a, true); return; }
+    const itemId = findItemAtPointer(e);
+    if (itemId !== null) {
+      const it = itemById(itemId);
+      if (it) { const c = footprintCenter(it); focusObject({ x: c.x, z: c.z }, 8); }
+    }
   });
 
   // ---------- Design mode ----------
@@ -1627,10 +2353,14 @@
   function updateHover(e) {
     const ag = findAgentAtPointer(e);
     const furnitureId = findItemAtPointer(e);
-    let cursor = 'default';
-    if (furnitureId !== null) cursor = 'grab';
-    if (ag !== null) cursor = 'pointer';
-    renderer.domElement.style.cursor = cursor;
+    let cursor = '';
+    // Outside design mode every furniture item is clickable (opens the Item
+    // inspector), so it gets the pointer cursor; in design mode furniture is
+    // grabbed/dragged and keeps the pixel-crosshair default (crosshair works
+    // in both — the pixel hand = interactive, crosshair = actionable).
+    if (furnitureId !== null || ag !== null) cursor = 'var(--cur-hand)';
+    renderer.domElement.classList.toggle('cur-hand', cursor !== '');
+    // faint hover blip (quiet, throttled by the pointermove rate limit below)
     // muted ring on the hovered furniture (skip the currently selected item —
     // its own selection ring already marks it, and it's being dragged)
     let ringId = furnitureId;
@@ -1655,7 +2385,7 @@
   });
   renderer.domElement.addEventListener('pointerleave', () => {
     hoverRing.visible = false; hoverItemId = null;
-    renderer.domElement.style.cursor = '';
+    renderer.domElement.classList.remove('cur-hand');
     if (designMode) { highlight.visible = false; mountHighlight.visible = false; wallHighlight.visible = false; supportRing.visible = false; }
   });
 
@@ -1667,16 +2397,25 @@
   groundPick.position.y = 0.01;
   scene.add(groundPick);
 
-  // Invisible vertical planes flush against the (back) north wall z=-halfH and
-  // the west wall x=-halfW, used to place wall items at the pointer height.
+  // Invisible vertical planes flush against the four room walls (north z=-halfH,
+  // south z=+halfH, west x=-halfW, east x=+halfW), used to place wall items at
+  // the pointer height.
   const wallMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
   const wallPickN = new THREE.Mesh(new THREE.PlaneGeometry(GRID_W + 1, 4), wallMat);
   wallPickN.position.set(0, 2, -halfH + 0.02);
   scene.add(wallPickN);
+  const wallPickS = new THREE.Mesh(new THREE.PlaneGeometry(GRID_W + 1, 4), wallMat);
+  wallPickS.rotation.y = Math.PI;
+  wallPickS.position.set(0, 2, halfH - 0.02);
+  scene.add(wallPickS);
   const wallPickW = new THREE.Mesh(new THREE.PlaneGeometry(GRID_H + 1, 4), wallMat);
   wallPickW.rotation.y = Math.PI / 2;
   wallPickW.position.set(-halfW + 0.02, 2, 0);
   scene.add(wallPickW);
+  const wallPickE = new THREE.Mesh(new THREE.PlaneGeometry(GRID_H + 1, 4), wallMat);
+  wallPickE.rotation.y = -Math.PI / 2;
+  wallPickE.position.set(halfW - 0.02, 2, 0);
+  scene.add(wallPickE);
 
   // Placement highlight for surface/wall items (a face at the target spot):
   // amber when a surface item has no support underneath (would fall to floor).
@@ -1769,26 +2508,35 @@
     } else supportRing.visible = false;
   }
 
-  // Wall item preview: a vertical face on the nearest wall plane at cursor height.
+  // Wall item preview: a vertical face showing EXACTLY where the item's back
+  // face will land (same transform as the commit path: wallItemFromPick +
+  // wallMountPlacement), so previewing and clicking produce the same result.
   function updateWallHighlight(e) {
     const wp = wallPickAtPointer(e);
     if (!wp) { hideMountHighlights(); return; }
-    let y = wp.p.y;
-    if (!(y >= 0.6 && y <= 2.4)) y = typeWallY(pendingType);
+    const type = pendingType;
+    const item = wallItemFromPick(wp, type);
+    const tr = wallMountPlacement(item);
     mountHighlight.visible = false;
     wallHighlight.material = freeMat;
     supportRing.visible = false;
-    const t = FURNITURE_TYPES[pendingType];
-    const w = Math.max(0.4, (t ? t.w : 1) * CELL);
-    const h = Math.max(0.4, (t ? t.h : 1) * CELL);
-    wallHighlight.scale.set(w, h, 1);
-    if (wp.wall === 'north') {
-      wallHighlight.rotation.set(0, 0, 0);
-      wallHighlight.position.set(wp.p.x, y, -halfH + 0.05);
-    } else {
-      wallHighlight.rotation.set(0, Math.PI / 2, 0);
-      wallHighlight.position.set(-halfW + 0.05, y, wp.p.z);
-    }
+    const bb = wallBBox(type);
+    const facing = (MODEL_BY_TYPE[type] && MODEL_BY_TYPE[type].facing) || 0;
+    const backLocal = facing === 180 ? bb.max[2] : bb.min[2];
+    const along = WALL_DEFS[wp.wall].along === 'x'
+      ? (bb.max[0] - bb.min[0])
+      : (bb.max[2] - bb.min[2]);
+    const h = Math.max(0.3, bb.max[1] - bb.min[1]);
+    wallHighlight.scale.set(Math.max(0.3, along), h, 1);
+    wallHighlight.rotation.set(0, tr.rot * Math.PI / 180, 0);
+    // The ghost face sits at the model's BACK face (the wall plane) — exactly
+    // where the committed item's back lands — nudged 0.05 off the plane so it
+    // stays visible in front of the wall geometry.
+    const rot = tr.rot * Math.PI / 180;
+    const eps = 0.05;
+    const gx = wp.wall === 'north' || wp.wall === 'south' ? tr.x : tr.x + backLocal * Math.sin(rot) + (wp.wall === 'west' ? eps : -eps);
+    const gz = wp.wall === 'west' || wp.wall === 'east' ? tr.z : tr.z + backLocal * Math.cos(rot) + (wp.wall === 'north' ? eps : -eps);
+    wallHighlight.position.set(gx, item.y, gz);
     wallHighlight.visible = true;
   }
 
@@ -1863,11 +2611,11 @@
       updateHint();
     } else {
       setSelectedItem(null);
-      if (hint) { hint.style.display = ''; hint.textContent = 'Drag to orbit · Scroll to zoom · Click an agent to inspect'; }
+      if (hint) { hint.style.display = ''; hint.textContent = 'Drag to orbit · Right/Shift-drag to pan · Scroll to zoom · Double-click to focus'; }
     }
   }
 
-  designBtn.addEventListener('click', () => setDesignMode(!designMode));
+  designBtn.addEventListener('click', () => { sfx(designMode ? 'undo' : 'select'); setDesignMode(!designMode); });
 
   // ---------- Catalog browser (categories + search + model list) ----------
   // Replaces the legacy procedural palette. Every tab + list entry derives
@@ -1898,6 +2646,7 @@
       b.textContent = c;
       b.type = 'button';
       b.addEventListener('click', () => {
+        sfx('select');
         activeCategory = c;
         renderCatalogTabs();
         renderModelList();
@@ -1945,11 +2694,15 @@
       b.type = 'button';
       b.className = 'model-btn' + (pendingType === 'm:' + e.id ? ' active' : '');
       b.dataset.type = 'm:' + e.id;
-      b.textContent = e.label;
+      const icon = document.createElement('span');
+      icon.className = 'm-icon ' + (e.mount || 'floor');
+      const cap = document.createElement('span');
+      cap.className = 'm-cap';
+      cap.textContent = e.label;
       const badge = document.createElement('span');
       badge.className = 'm-badge ' + (e.mount || 'floor');
       badge.textContent = mountBadgeLabel(e.mount || 'floor');
-      b.appendChild(badge);
+      b.appendChild(icon); b.appendChild(cap); b.appendChild(badge);
       b.addEventListener('click', () => clickModel('m:' + e.id));
       list.appendChild(b);
     });
@@ -1994,19 +2747,30 @@
     pushLayoutHistory();                    // reset becomes undoable, no confirm dialog
     layout = defaultLayout();
     nextItemId = layout.length + 1;
+    // seats for items that no longer exist are dropped (undo restores them)
+    const ids = new Set(layout.map(i => String(i.id)));
+    let seatChanged = false;
+    for (const id in seats) if (!ids.has(id)) { delete seats[id]; seatChanged = true; }
+    if (seatChanged) saveSeats();
     setSelectedItem(null);
     rebuildFurniture();
+    syncSeatMarkers();
     saveLayout();
+    sfx('select');
+    toast('LAYOUT RESET');
   });
 
   function deleteItem(id) {
     pushLayoutHistory();                    // undoable delete
     layout = layout.filter(i => i.id !== id);
+    if (String(id) in seats) { delete seats[String(id)]; saveSeats(); }   // seat cleared with the chair
     if (selectedItemId === id) setSelectedItem(null);
     removeFurnitureGroup(id);
     recomputeBlocked(layout);
     rebuildInteractables();
+    syncSeatMarkers();
     saveLayout();
+    sfx('delete');
   }
 
   // ---------- Placement (catalog-driven: mount/support/blocks/snap) ----------
@@ -2089,7 +2853,7 @@
     const c = placeCenter(type, cx, cz, pendingRot);
     const sup = supportHeightAt(c.x, c.z, null);
     const onSupport = sup != null && sup > 0;
-    if (!free && !onSupport) return null;          // occupied, nothing to host
+    if (!free && !onSupport) { sfx('error'); return null; }          // occupied, nothing to host
     const item = { id: nextItemId++, type, cx, cz, ox: 0.5, oz: 0.5, rot: pendingRot, y: onSupport ? sup : 0 };
     if (type === 'desk') item.facing = t.defaultFacing || 'S';
     pushLayoutHistory();                    // undoable place
@@ -2098,6 +2862,8 @@
     recomputeBlocked(layout);
     rebuildInteractables();
     saveLayout();
+    sfx('place');
+    toast('+1 ' + itemTypeLabel(item).toUpperCase() + ' PLACED');
     return item;
   }
 
@@ -2122,46 +2888,48 @@
     recomputeBlocked(layout);
     rebuildInteractables();
     saveLayout();
+    sfx('place');
+    toast('+1 ' + itemTypeLabel(item).toUpperCase() + ' PLACED');
     return item;
   }
 
-  // Wall item: snap to the nearest wall plane (north z=-halfH, west x=-halfW),
-  // at the pointer height clamped to [0.6, 2.4], defaulting to defaultWallY.
+  // Wall item: snap to the nearest wall plane (north z=-halfH, south z=+halfH,
+  // west x=-halfW, east x=+halfW), at the pointer height clamped to [0.9, 2.3]
+  // (doors anchor at the floor, y=0), defaulting to defaultWallY.
   function wallPickAtPointer(e) {
     pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
     pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
-    const nhits = raycaster.intersectObject(wallPickN, false);
-    const whits = raycaster.intersectObject(wallPickW, false);
-    const n0 = nhits[0], w0 = whits[0];
-    if (n0 && w0) return n0.distance <= w0.distance ? { p: n0.point, wall: 'north', rot: 0 } : { p: w0.point, wall: 'west', rot: 90 };
-    if (n0) return { p: n0.point, wall: 'north', rot: 0 };
-    if (w0) return { p: w0.point, wall: 'west', rot: 90 };
-    return null;
+    const candidates = [
+      { mesh: wallPickN, wall: 'north' },
+      { mesh: wallPickS, wall: 'south' },
+      { mesh: wallPickW, wall: 'west' },
+      { mesh: wallPickE, wall: 'east' },
+    ];
+    let best = null;
+    for (const c of candidates) {
+      const hits = raycaster.intersectObject(c.mesh, false);
+      if (hits[0] && (!best || hits[0].distance < best.distance)) {
+        best = { p: hits[0].point, wall: c.wall, rot: WALL_DEFS[c.wall].rot };
+      }
+    }
+    return best;
   }
 
   function placeWallAtPointer(e) {
     const wp = wallPickAtPointer(e);
     if (!wp) return null;
     const type = pendingType;
-    const t = FURNITURE_TYPES[type];
-    const { w, h } = itemDims(type, 0);
-    let y = wp.p.y;
-    if (!(y >= 0.6 && y <= 2.4)) y = typeWallY(type);   // invalid pointer height -> catalog default
-    const item = { id: nextItemId++, type, cx: 0, cz: 0, ox: 0.5, oz: 0.5, rot: wp.rot, y };
-    if (wp.wall === 'north') {
-      item.cx = Math.max(0, Math.min(GRID_W - w, Math.round(wp.p.x + halfW - w / 2)));
-      item.cz = 0;
-    } else {
-      item.cz = Math.max(0, Math.min(GRID_H - h, Math.round(wp.p.z + halfH - h / 2)));
-      item.cx = 0;
-    }
+    const item = wallItemFromPick(wp, type);
+    item.id = nextItemId++;
     pushLayoutHistory();                    // undoable wall place
     layout.push(item);
     addFurnitureGroup(item);
     recomputeBlocked(layout);
     rebuildInteractables();
     saveLayout();
+    sfx('place');
+    toast('+1 ' + itemTypeLabel(item).toUpperCase() + ' PLACED');
     return item;
   }
 
@@ -2210,7 +2978,7 @@
       setSelectedItem(itemId);
       dragItemId = itemId;
       dragMoved = false;
-      dragHistorySnapshot = cloneLayout();   // one undo step per completed drag
+      dragHistorySnapshot = snapshotState();   // one undo step per completed drag
       const it = itemById(itemId);
       dragStart = { cx: it.cx, cz: it.cz };
       // remember where the item was grabbed, relative to the hit point, so a
@@ -2247,12 +3015,30 @@
         const gx = p.x + (dragGrip ? dragGrip.x : 0);
         const gz = p.z + (dragGrip ? dragGrip.z : 0);
         if (isWallType(it.type)) {
-          // wall item: keep height, just track x/z across the wall plane
-          it.y = typeWallY(it.type);
-          it.ox = offsetOf(gx, gz).ox; it.oz = offsetOf(gx, gz).oz;
-          it.cx = Math.max(0, Math.min(GRID_W - 1, Math.floor(gx + halfW)));
-          it.cz = Math.max(0, Math.min(GRID_H - 1, Math.floor(gz + halfH)));
-          gp.group.position.set(it.cx - halfW + it.ox, it.y, it.cz - halfH + it.oz);
+          // wall item: keep height, track along the item's OWN wall plane
+          // (rot encodes the wall); reuse the commit transform so a dragged
+          // item stays flush and at its height
+          const wall = wallFromRot(it.rot);
+          const mesh = wall === 'north' ? wallPickN : wall === 'south' ? wallPickS : wall === 'west' ? wallPickW : wallPickE;
+          pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+          pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+          raycaster.setFromCamera(pointer, camera);
+          const hits = raycaster.intersectObject(mesh, false);
+          const wp = hits[0] ? { p: hits[0].point, wall } : null;
+          if (wp) {
+            const def = WALL_DEFS[wall];
+            const { w, h } = itemDims(it.type, def.rot);
+            const along = def.along === 'x' ? wp.p.x : wp.p.z;
+            if (def.along === 'x') {
+              const of = offsetOf(along, 0);
+              it.cx = Math.max(0, Math.min(GRID_W - w, of.cx)); it.ox = of.ox;
+            } else {
+              const of = offsetOf(0, along);
+              it.cz = Math.max(0, Math.min(GRID_H - h, of.cz)); it.oz = of.oz;
+            }
+            const tr = wallMountPlacement(it);
+            gp.group.position.set(tr.x, tr.y, tr.z);
+          }
         } else {
           const sup = supportHeightAt(gx, gz, it.id);
           it.y = sup != null ? sup : 0;
@@ -2305,7 +3091,7 @@
         // commit the final placement (already mirrored on the group) as one
         // undoable drag; a click that never moved leaves the history untouched
         {
-          const prevSnap = dragHistorySnapshot ? dragHistorySnapshot.find(s => s.id === itemId) : null;
+          const prevSnap = dragHistorySnapshot ? dragHistorySnapshot.layout.find(s => s.id === itemId) : null;
           const ser = x => JSON.stringify([x.cx || 0, x.cz || 0, Math.round((x.ox != null ? x.ox : 0.5) * 100), Math.round((x.oz != null ? x.oz : 0.5) * 100), x.rot || 0, Math.round((x.y || 0) * 100), x.facing || '']);
           if (dragHistorySnapshot && (!prevSnap || ser(prevSnap) !== ser(it))) pushLayoutHistory(dragHistorySnapshot);
         }
@@ -2361,6 +3147,21 @@
     const mod = e.ctrlKey || e.metaKey;   // Ctrl+Z (and Cmd on mac)
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redoLayout() : undoLayout(); return; }
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redoLayout(); return; }
+    // Panel key navigation: when the rail is open, Up/Down move the visible
+    // "▶" selection inside the active list, Enter activates it, Esc backs out.
+    if (railOpen && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Enter')) {
+      const rows = railNavRows();
+      if (rows.length) {
+        e.preventDefault();
+        if (e.key === 'ArrowDown') railNavIndex = (railNavIndex + 1) % rows.length;
+        else if (e.key === 'ArrowUp') railNavIndex = (railNavIndex - 1 + rows.length) % rows.length;
+        else if (e.key === 'Enter' && railNavIndex >= 0) { rows[railNavIndex].click(); sfx('select'); return; }
+        if (railNavIndex < 0) railNavIndex = 0;
+        syncRailNav();
+        sfx('hover');
+        return;
+      }
+    }
     switch (e.key) {
       case 'Delete': case 'Backspace':
         if (designMode && selectedItemId !== null) { e.preventDefault(); deleteItem(selectedItemId); }
@@ -2371,6 +3172,20 @@
       case '1': setCameraPreset(1); break;
       case '2': setCameraPreset(2); break;
       case '3': setCameraPreset(3); break;
+      case '4': setCameraPreset(4); break;
+      case 'w': case 'W': keyPan(0, -1); break;
+      case 's': case 'S': keyPan(0, 1); break;
+      case 'a': case 'A': keyPan(-1, 0); break;
+      case 'd': case 'D': keyPan(1, 0); break;
+      case 'ArrowUp': keyPan(0, -1); break;
+      case 'ArrowDown': keyPan(0, 1); break;
+      case 'ArrowLeft': keyPan(-1, 0); break;
+      case 'ArrowRight': keyPan(1, 0); break;
+      case 'q': case 'Q': keyRot(-1); break;
+      case 'e': case 'E': keyRot(1); break;
+      case '+': case '=': zoomStep(1); break;
+      case '-': case '_': zoomStep(-1); break;
+      case 'Home': setCameraPreset(1); break;
       case 'f': case 'F':
         if (selectedAgent) focusAgent(selectedAgent, true);
         break;
@@ -2388,17 +3203,22 @@
   function hideShortcuts() { shortcutsOpen = false; shortcutsEl.classList.remove('open'); }
   shortcutsEl.addEventListener('click', hideShortcuts);
 
-  // Esc: close the shortcut sheet / coach first, then the rail, then (second
-  // press) clear selection + return the camera to preset 2.
+  // Esc: back out of the panel ▶ selection first, then close the shortcut
+  // sheet / coach / rail, then (second press) clear selection + return the
+  // camera to preset 2.
   function handleEscape() {
+    if (railOpen && railNavIndex >= 0) { resetRailNav(); sfx('hover'); return; }
     if (shortcutsOpen) { hideShortcuts(); return; }
     if (coachVisible) { hideCoach(); return; }
     if (railOpen) { closeRail(); return; }
-    if (selectedAgent !== null || followAgent !== null) {
+    if (selectedAgent !== null || followAgent !== null || camFocused) {
       selectedAgent = null;
       followAgent = null;
       syncFollowToggle();
-      setCameraPreset(2);
+      // If the camera is sitting on a focus, Escape returns to the preset that
+      // was active before the focus; otherwise it snaps back to iso (1).
+      setCameraPreset(camFocused ? prevPreset : currentPreset);
+      camFocused = false;
     }
   }
 
@@ -2425,31 +3245,53 @@
     }));
   }
 
-  // ---------- Right rail (Agent · Kanban · Messages) ----------
+  // ---------- Right rail (Agent · Item · Kanban · Messages) ----------
   const el = id => document.getElementById(id);
   const railEl = document.getElementById('rail');
   const menuPanel = document.getElementById('menu');
+  const itemPanel = document.getElementById('item-panel');
   const messagesPanel = document.getElementById('messages');
   const kanbanPanel = document.getElementById('kanban');
   const railTabs = Array.prototype.slice.call(document.querySelectorAll('#rail-tabs .tab'));
   let selectedAgent = null;
+  let inspectedItemId = null;
   let railOpen = false;
   let railTab = 'agent';
+  // Panel key navigation state: the visible "▶" selection inside the active
+  // rail list (agent picker, seat rows, task cards, messages).
+  let railNavIndex = -1;
+  function railNavRows() {
+    if (!railOpen) return [];
+    const active = document.querySelector('#rail .rail-panel.active');
+    if (!active) return [];
+    return Array.prototype.slice.call(active.querySelectorAll('.sel-row'));
+  }
+  function syncRailNav() {
+    const rows = railNavRows();
+    rows.forEach((r, i) => r.classList.toggle('sel', i === railNavIndex));
+    const cur = railNavIndex >= 0 ? rows[railNavIndex] : null;
+    if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+  }
+  function resetRailNav() { railNavIndex = -1; syncRailNav(); }
   function railOn(tab) { return railOpen && railTab === tab; }
   function setRailTab(tab) {
     railTab = tab;
     railTabs.forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
     menuPanel.classList.toggle('active', tab === 'agent');
+    itemPanel.classList.toggle('active', tab === 'item');
     messagesPanel.classList.toggle('active', tab === 'messages');
     kanbanPanel.classList.toggle('active', tab === 'kanban');
-    // The rail hosts three sections; only the active one may render (the .active
-    // class alone had no display rule, so all three stacked). Set it explicitly.
-    [[menuPanel, 'agent'], [messagesPanel, 'messages'], [kanbanPanel, 'kanban']].forEach(([p, key]) => {
-      if (p) p.style.display = (key === tab) ? 'flex' : 'none';
+    // The rail hosts four sections; only the active one may render (the .active
+    // class alone had no display rule, so all stacked). Set it explicitly.
+    [[menuPanel, 'agent'], [itemPanel, 'item'], [messagesPanel, 'messages'], [kanbanPanel, 'kanban']].forEach(([p, key]) => {
+      if (p) p.style.display = (key === tab) ? (key === 'item' ? 'block' : 'flex') : 'none';
     });
+    railNavIndex = -1;
     if (tab === 'agent') refreshMenu();
+    if (tab === 'item') renderItemInspector();
     if (tab === 'kanban') renderKanban();
     if (tab === 'messages') renderMessages();
+    syncRailNav();
   }
   function openRail(tab) {
     railOpen = true;
@@ -2459,10 +3301,13 @@
   function closeRail() {
     railOpen = false;
     railEl.classList.remove('open');
+    railNavIndex = -1;
     selectedAgent = null;
+    inspectedItemId = null;
     updateRosterSelection();
+    syncRailNav();
   }
-  railTabs.forEach(b => b.addEventListener('click', () => openRail(b.dataset.tab)));
+  railTabs.forEach(b => b.addEventListener('click', () => { sfx('select'); openRail(b.dataset.tab); }));
   function openMenu(agent) {
     selectedAgent = agent;
     openRail('agent');
@@ -2471,8 +3316,102 @@
   }
   function closeMenu() { closeRail(); }
   document.getElementById('menu-close').addEventListener('click', closeRail);
+  document.getElementById('item-close').addEventListener('click', closeRail);
   document.getElementById('messages-close').addEventListener('click', closeRail);
   document.getElementById('kanban-close').addEventListener('click', closeRail);
+
+  // ---------- Item inspector (right rail "Item" tab) ----------
+  // Opens when a placed furniture item is clicked outside design mode. Shows
+  // catalog identity + placement facts, and seat-assignment actions for
+  // chairs/workstations (catalog role "chair" + cubicle pods).
+  const SEAT_ORDER = ['default', 'coder', 'researcher', 'sysop', 'writer'];
+  function itemTypeLabel(item) {
+    const t = FURNITURE_TYPES[item.type];
+    return (t && t.label) || item.type;
+  }
+  function itemCategoryLabel(item) {
+    const e = MODEL_BY_TYPE[item.type];
+    if (e && e.category) return e.category;
+    return 'Procedural';
+  }
+  function openItemInspector(itemId) {
+    inspectedItemId = itemId;
+    selectedAgent = null;
+    updateRosterSelection();
+    openRail('item');
+    renderItemInspector();
+  }
+  function renderItemInspector() {
+    const box = document.getElementById('item-inspector');
+    if (!box) return;
+    const item = inspectedItemId != null ? itemById(inspectedItemId) : null;
+    if (!item) {
+      box.innerHTML = '<div class="ae-hint">Click a furniture item in the scene to inspect it here.</div>';
+      return;
+    }
+    const t = FURNITURE_TYPES[item.type];
+    const mount = typeMount(item.type);
+    const mountPhrase = mount === 'wall' ? 'Wall' : mount === 'surface' ? 'Surface' : 'Floor';
+    const rot = ((item.rot || 0) % 360 + 360) % 360;
+    const seatable = isSeatableItem(item);
+    const assigned = seatKeyOf(item.id);
+    const e = MODEL_BY_TYPE[item.type];
+    const cat = (e && e.category) || 'Furniture';
+
+    let html = '';
+    html += '<h2>' + escHtml(itemTypeLabel(item)) + '</h2>';
+    html += '<div class="role">' + escHtml(cat) + '</div>';
+    html += '<div class="item-id">id #' + item.id + '</div>';
+    html += '<div class="stat-row"><span>Category</span><span class="v">' + escHtml(cat) + '</span></div>';
+    html += '<div class="stat-row"><span>Mount</span><span class="v">' + mountPhrase + '</span></div>';
+    html += '<div class="stat-row"><span>Cell</span><span class="v">(' + item.cx + ', ' + item.cz + ')</span></div>';
+    html += '<div class="stat-row"><span>Offset</span><span class="v">' + (item.ox != null ? item.ox.toFixed(2) : '0.50') + ' , ' + (item.oz != null ? item.oz.toFixed(2) : '0.50') + '</span></div>';
+    html += '<div class="stat-row"><span>Rotation</span><span class="v">' + rot + '°</span></div>';
+    if (item.y) html += '<div class="stat-row"><span>Height</span><span class="v">' + item.y.toFixed(2) + '</span></div>';
+
+    if (seatable) {
+      html += '<div class="sec">Assign seat</div>';
+      html += '<div class="seat-note">Claim this chair for an agent — the agent will walk over and sit. A taken chair moves to the new agent.</div>';
+      SEAT_ORDER.forEach(key => {
+        const who = agents.filter(a => roleKey(a.def) === key).map(a => a.def.name).join(', ');
+        const color = '#' + ('000000' + (ROLE_COLORS[key] || ROLE_COLORS.default).toString(16)).slice(-6);
+        const checked = assigned === key ? ' checked' : '';
+        const cur = assigned === key ? '<span class="cur">current</span>' : '';
+        html += '<label class="seat-row sel-row">'
+          + '<input type="radio" name="seat-' + item.id + '" value="' + key + '"' + checked + '>'
+          + '<span class="dot" style="background:' + color + '"></span>'
+          + '<span class="who">' + key + '</span>'
+          + (who ? '<span class="key">· ' + escHtml(who) + '</span>' : '')
+          + cur
+          + '</label>';
+      });
+      const unchecked = assigned == null ? ' checked' : '';
+      const curNone = assigned == null ? '<span class="cur">current</span>' : '';
+      html += '<label class="seat-row sel-row">'
+        + '<input type="radio" name="seat-' + item.id + '" value=""' + unchecked + '>'
+        + '<span class="key">(unassigned)</span>' + curNone
+        + '</label>';
+    } else {
+      html += '<div class="sec">Actions</div>';
+      html += '<div class="placeholder">No actions for this item type.</div>';
+    }
+
+    box.innerHTML = html;
+    // wire the seat radios
+    if (seatable) {
+      box.querySelectorAll('input[name="seat-' + item.id + '"]').forEach(inp => {
+        inp.addEventListener('change', () => {
+          if (inp.value) assignSeat(item.id, inp.value);
+          else releaseSeat(item.id);
+          renderItemInspector();
+        });
+      });
+    }
+    syncRailNav();
+  }
+  function escHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
 
   // Focus / follow controls in the Agent tab.
   document.getElementById('focus-btn').addEventListener('click', () => {
@@ -2506,7 +3445,7 @@
       const st = document.createElement('span');
       st.className = 'st';
       b.appendChild(dot); b.appendChild(nm); b.appendChild(st);
-      b.addEventListener('click', () => { openMenu(a); focusAgent(a, true); });
+      b.addEventListener('click', () => { sfx('select'); openMenu(a); focusAgent(a, true); });
       roster.appendChild(b);
     });
   }
@@ -2537,7 +3476,7 @@
     agents.forEach(a => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'ae-item';
+      b.className = 'ae-item sel-row';
       const dot = document.createElement('span');
       dot.className = 'dot';
       dot.style.background = '#' + ('000000' + roleColorFor(a.def).toString(16)).slice(-6);
@@ -2545,9 +3484,10 @@
       nm.className = 'nm';
       nm.textContent = a.def.name;
       b.appendChild(dot); b.appendChild(nm);
-      b.addEventListener('click', () => openMenu(a));
+      b.addEventListener('click', () => { sfx('select'); openMenu(a); });
       list.appendChild(b);
     });
+    syncRailNav();
   }
 
   function refreshMenu() {
@@ -2566,11 +3506,27 @@
     el('menu-status').textContent = a.state;   // exact state; topbar uses stateBucket()
     const zone = a.interactTarget ? a.interactTarget.label : (a.state === 'walking' ? 'walking' : 'idle');
     el('menu-loc').textContent = 'cell (' + a.cx + ',' + a.cz + ') · ' + zone;
+    // Seat row: the chair the agent holds (if any) + a release button.
+    const seatItem = seatItemForAgent(a);
+    const seatEl = el('menu-seat');
+    const releaseBtn = document.getElementById('release-seat-btn');
+    if (seatItem) {
+      const t = FURNITURE_TYPES[seatItem.type];
+      const label = (t && t.label) || seatItem.type;
+      if (seatEl) seatEl.textContent = label + ' (#' + seatItem.id + ')';
+      if (releaseBtn) {
+        releaseBtn.style.display = '';
+        releaseBtn.dataset.itemId = seatItem.id;
+      }
+    } else {
+      if (seatEl) seatEl.textContent = '—';
+      if (releaseBtn) { releaseBtn.style.display = 'none'; releaseBtn.dataset.itemId = ''; }
+    }
     el('menu-ctx').textContent = a.ctx + '%';
     el('menu-ctx-bar').style.width = a.ctx + '%';
     el('menu-tasks').textContent = String(a.tasksToday);
     el('menu-task').textContent = a.carrying ? 'carrying: ' + a.carrying + (a.task !== '—' ? ' · ' + a.task : '') : (a.task !== '—' ? a.task : '— (no active task)');
-    el('menu-msgs').textContent = a.bubbleTimer > 0 && a.bubbleKind === 'chat' ? '“' + a.bubbleText + '”' : '(none yet — bot-to-bot messaging not implemented)';
+    el('menu-msgs').textContent = a.bubbleTimer > 0 && a.bubbleKind === 'chat' ? '“' + a.bubbleText + '”' : '(no live messages yet)';
     const btn = document.getElementById('handoff-btn');
     const carrying = a.carrying && !(handoffAnim && handoffAnim.fromAgent === a);
     const isSysop = a.def.name === SYSOP_NAME;
@@ -2581,6 +3537,11 @@
   }
   document.getElementById('handoff-btn').addEventListener('click', () => {
     if (selectedAgent) startHandoff(selectedAgent);
+  });
+  document.getElementById('release-seat-btn').addEventListener('click', () => {
+    const b = document.getElementById('release-seat-btn');
+    const id = b && b.dataset.itemId;
+    if (id !== undefined && id !== '') releaseSeat(Number(id));
   });
 
   // ---------- Talk / instructions ----------
@@ -2620,40 +3581,191 @@
     if (e.key === 'Enter') sendTalkInstruction();
   });
 
-  // ---------- Bubble positioning ----------
-  const v = new THREE.Vector3();
-  const bubbleState = () => ({
-    menu: railOpen && railTab === 'agent',
-    kanban: railOpen && railTab === 'kanban',
-    messages: railOpen && railTab === 'messages',
-  });
-  // Stack up to 2 bubbles per agent (newest on top), clamp each into the
-  // viewport (never off-screen) and fade to 40% when it overlaps the open
-  // right-hand rail or sits behind the camera.
-  function updateBubbles() {
-    const panels = bubbleState();
-    const rightOpen = railOpen;
-    agents.forEach(a => {
-      const list = (a.bubbles || []).filter(b => b.timer > 0);
-      if (!list.length) return;
-      const n = list.length;
-      list.forEach((b, i) => {
-        v.copy(a.mesh.position); v.y += 1.62 + i * 0.55;   // i: newest is last -> top
-        v.project(camera);
-        if (v.z > 1) { b.div.style.opacity = '0'; return; } // behind the camera
-        let x = (v.x * 0.5 + 0.5) * window.innerWidth;
-        let y = (-v.y * 0.5 + 0.5) * window.innerHeight;
-        // never off-screen (leave margin for the tail + a blink)
-        x = Math.max(12, Math.min(window.innerWidth - 12, x));
-        y = Math.max(40, Math.min(window.innerHeight - 24, y));
-        let op = 1;
-        if (rightOpen && x > window.innerWidth - 420) op = Math.min(op, 0.4);
-        b.div.style.left = x + 'px';
-        b.div.style.top = y + 'px';
-        b.div.style.opacity = String(op);
-      });
-    });
+  // ---------- Bubble & label layout (shared 2D declutter) ----------
+  // Labels and bubbles are laid out together in screen space each frame:
+  //  - hide (never clamp) an anchor that is behind the camera, off-frustum,
+  //    behind the open rail, or occluded by a room wall (raycast),
+  //  - clamp the rest into the canvas (minus the open rail width),
+  //  - declutter: offset vertically (up to 3 stack slots, ~40 px margin);
+  //    anything that still can't be placed fades to 0.25 instead of overlapping.
+  // Priority: labels first, then bubbles by kind (message > thought > tool).
+  const RAIL_W = 380;                 // CSS #rail width
+  const LAYOUT_MARGIN = 40;           // ~40 px clearance between items
+  const STACK_MAX = 3;                // up to 3 vertical stack slots
+  const PRAGMA = { chat: 1, message: 1, thinking: 1, thought: 2, tool: 3, label: 0 };
+  const _occlRay = new THREE.Raycaster();
+  function occludedByWall(worldPos) {
+    _occlRay.set(camera.position, _occlRay.ray.direction.copy(worldPos).sub(camera.position).normalize());
+    const distCam = camera.position.distanceTo(worldPos);
+    const hits = _occlRay.intersectObjects(wallMeshes, false);
+    for (let i = 0; i < hits.length; i++) if (hits[i].distance < distCam - 0.05) return true;
+    return false;
   }
+  const _viewV = new THREE.Vector3();
+  // Project a world position to screen px + view-space info. `z` is signed so
+  // we can reject points behind the camera (positive z) and off-frustum.
+  function projForLayout(pos, out) {
+    // view-space z without disturbing pos (project() applies it internally too)
+    _viewV.copy(pos).applyMatrix4(camera.matrixWorldInverse);
+    const viewZ = _viewV.z;
+    _projV.copy(pos).project(camera);                            // NDC (applies view+proj once)
+    const x = (_projV.x * 0.5 + 0.5) * window.innerWidth;
+    const y = (-_projV.y * 0.5 + 0.5) * window.innerHeight;
+    out.x = x; out.y = y; out.z = _projV.z; out.viewZ = viewZ;
+    return out;
+  }
+  const updateBubbles = (() => {
+    const L = { x: 0, y: 0, z: 0, viewZ: 0 };
+    const _items = [];
+    function visibleAnchor(worldPos) {
+      projForLayout(worldPos, L);
+      if (L.viewZ > 0.02) return null;                                  // behind camera
+      if (L.z < -1 || L.z > 1 || L.x < 0 || L.x > window.innerWidth || L.y < 0 || L.y > window.innerHeight) return null; // off-frustum -> hide, not clamp
+      if (railOpen && L.x > window.innerWidth - RAIL_W) return null;    // anchor behind the open rail
+      if (occludedByWall(worldPos)) return null;                        // behind a wall
+      return { x: L.x, y: L.y };
+    }
+    // world-Y -> screen px gradient at a label's depth (sprite up axis).
+    function labelLiftGrad(label) {
+      const a = projForLayout(label.position, L);
+      _projV.copy(label.position); _projV.y += 4;
+      const b = projForLayout(_projV, L);
+      const dz = a.y - b.y;                                  // px higher per +4 world
+      return Math.abs(dz) > 0.001 ? 4 / dz : 0.1;            // world units per px
+    }
+    function rectsOverlap(A, B) {
+      const m = LAYOUT_MARGIN;
+      return !(A.x1 > B.x2 + m || B.x1 > A.x2 + m || A.y1 > B.y2 + m || B.y1 > A.y2 + m);
+    }
+    function pushRectIfFree(item, cx, cy, placed) {
+      if (cx < 0 || cx > window.innerWidth || cy < 0 || cy > window.innerHeight) return false;
+      // viewport clamp for the right rail + a small margin
+      const right = railOpen ? window.innerWidth - RAIL_W - 8 : window.innerWidth - 8;
+      const x1 = Math.max(8, cx - item.w / 2), x2 = Math.min(right, cx + item.w / 2);
+      const y1 = Math.max(12, cy - item.h / 2), y2 = Math.min(window.innerHeight - 6, cy + item.h / 2);
+      // keep the whole box on-screen: reject a candidate pushed past the top.
+      if (cy - item.h / 2 < 12) return false;
+      const r = { x1, x2, y1, y2, owner: item };
+      for (let i = 0; i < placed.length; i++) if (rectsOverlap(r, placed[i])) return false;
+      placed.push(r);
+      // store the final screen centre so the item can place its px without
+      // another clamp; `py` is the box CENTRE in screen px.
+      item.px = cx; item.py = cy;
+      item.x1 = r.x1; item.x2 = r.x2; item.y1 = r.y1; item.y2 = r.y2;
+      return true;
+    }
+    function relayout() {
+      camera.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+      _items.length = 0;
+      const placed = [];
+      // ---- collect labels ----
+      agents.forEach(a => {
+        const anc = visibleAnchor(a.label.position);
+        const sel = a === selectedAgent;
+        const d = a._labelDist;
+        // distance fade (28 u hard, 16–28 ramp)
+        let op = 1;
+        if (d > 28) op = 0; else if (d > 16) op = 1 - (d - 16) / 12;
+        if (!anc || op <= 0.01) { a.label.visible = false; a.label.material.opacity = 0; a._placed = false; return; }
+        if (sel) op = 1;
+        // label screen size: sprite is 0.58 world tall, aspect from texture
+        const ar = labelEntry(a.def.name).w / labelEntry(a.def.name).h;
+        // measure via projecting sprite top edge (0.58 world units up)
+        _projV.copy(a.label.position); _projV.y += 0.58;
+        const t = projForLayout(_projV, L);
+        const hpx = Math.min(64, Math.max(18, anc.y - t.y));
+        const li = {
+          kind: 'label', a, prio: PRAGMA.label, sel,
+          w: hpx * ar || 60, h: hpx, op,
+          cx: anc.x, cy: anc.y - hpx / 2, placed: false, fade: false,
+        };
+        _items.push(li);
+      });
+      // ---- collect bubbles ----
+      agents.forEach(a => {
+        const list = (a.bubbles || []).filter(b => b.timer > 0);
+        list.forEach((b, i) => {
+          const yoff = 1.62 + i * 0.55;
+          _projV.copy(a.mesh.position); _projV.y += yoff;
+          const anc = visibleAnchor(_projV);
+          const d = a._labelDist;
+          let op = 1;
+          if (d > 28) op = 0; else if (d > 16) op = 1 - (d - 16) / 12;
+          const kind = b.kind || 'chat';
+          // thought bubbles dimmer + short are handled by CSS (italic) + clamp
+          if (kind === 'thought') op *= 0.9;
+          if (b._placed && b.div.style.opacity === '0') op = 0;
+          if (!anc || op <= 0.01) { b.div.style.opacity = '0'; b._placed = false; return; }
+          const w = Math.max(60, b.div.offsetWidth || 160);
+          const h = Math.max(24, b.div.offsetHeight || 30);
+          _items.push({
+            kind: 'bubble', b, a, prio: PRAGMA[kind] == null ? 1 : PRAGMA[kind],
+            w, h, op, cx: anc.x, cy: anc.y - h / 2, placed: false, fade: false,
+          });
+        });
+      });
+      // ---- place, highest priority first ----
+      // Labels stack UPWARD (float above heads). Bubbles also try upward first,
+      // but fall back to DOWNWARD (below head) and horizontal shakeouts so a
+      // tight cluster of agents with big bubbles never forces every label out —
+      // each bubble gets at least a base slot; only genuine space exhaustion
+      // fades it (opacity 0.25) instead of overlapping.
+      _items.sort((p, q) => p.prio - q.prio || (q.sel ? 1 : 0) - (p.sel ? 1 : 0));
+      _items.forEach(it => {
+        // candidate Offsets (cx,cy) delta in px, best-first. Vertical only: a
+        // bubble tail must keep pointing at its agent's head, so horizontal
+        // shakeouts would detach it. Up slots first, then down slots.
+        const step = it.h + LAYOUT_MARGIN;
+        const cand = [{ dx: 0, dy: 0 }];
+        for (let s = 1; s <= STACK_MAX; s++) { cand.push({ dx: 0, dy: -s * step }); }
+        if (it.kind === 'bubble') {
+          for (let s = 1; s <= STACK_MAX; s++) { cand.push({ dx: 0, dy: s * step }); }
+        }
+        for (let k = 0; k < cand.length; k++) {
+          const cx = it.cx + cand[k].dx;
+          const cy = it.cy + cand[k].dy;
+          if (pushRectIfFree(it, cx, cy, placed)) { it.placed = true; break; }
+        }
+        if (!it.placed) { it.fade = true; it.px = it.cx; it.py = it.cy; }
+      });
+      // ---- apply ----
+      _items.forEach(it => {
+        if (it.kind === 'label') {
+          const a = it.a;
+          const op = it.fade ? 0.25 : (it.op || 1);
+          a.label.material.opacity = op;
+          a.label.visible = op > 0.01;
+          // lift sprite so its centre lands at the decluttered screen centre it.py
+          const base = projForLayout(a.label.position, L);
+          const grad = labelLiftGrad(a.label);          // world units per px up
+          const upPx = it.fade ? 0 : Math.max(0, base.y - it.py);
+          a.label.position.y = a.mesh.position.y + 1.92 + Math.max(0, upPx * grad);
+          a._placed = true;
+        } else {
+          const b = it.b;
+          // The bubble div is anchored bottom-centre (translate(-50%,-100%)):
+          // `top` = the tail point (box centre it.py + half height).
+          const h = b.div.offsetHeight || it.h || 30;
+          const w = b.div.offsetWidth || it.w || 160;
+          // Keep the WHOLE box inside the canvas minus the open rail (tail must
+          // stay pointing at the agent, so clamp the centre by half the width).
+          const leftEdge = 14, rightEdge = (railOpen ? window.innerWidth - RAIL_W : window.innerWidth) - 14;
+          const minCx = leftEdge + w / 2, maxCx = rightEdge - w / 2;
+          const x = (it.px < minCx ? minCx : (it.px > maxCx ? maxCx : it.px));
+          const topY = 34, bottomY = window.innerHeight - 12;
+          const minCy = topY + h, maxCy = bottomY + h / 2;
+          const y = it.py < minCy ? minCy : (it.py > maxCy ? maxCy : it.py);
+          b.div.style.left = x + 'px';
+          b.div.style.top = y + 'px';
+          const op = it.fade ? 0.25 : (it.op || 1);
+          b.div.style.opacity = String(op);
+          b._placed = true;
+        }
+      });
+    }
+    return relayout;
+  })();
 
   // ---------- Clock ----------
   function updateClock() {
@@ -2668,19 +3780,30 @@
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  // ---------- Kanban board (simulated) ----------
-  const now0 = Date.now();
-  const kanbanTasks = (window.source && window.source.tasks()) || [
-    { id: 1, title: 'Wire Hermes kanban bindings', who: 'Ada', col: 'doing', startedAt: now0 - 14 * 60000 },
-    { id: 2, title: 'Polish copy-room interaction', who: 'Bo', col: 'doing', startedAt: now0 - 6 * 60000 },
-    { id: 3, title: 'Sketch lobby sofa assets', who: 'Cy', col: 'todo', startedAt: null },
-    { id: 4, title: 'Write DEVLOG milestone notes', who: 'Dev', col: 'todo', startedAt: null },
-    { id: 5, title: 'Milestone 1: three.js scene', who: 'Ada', col: 'done', startedAt: now0 - 95 * 60000 },
-    { id: 6, title: 'Milestone 1: agents + bubbles', who: 'Dev', col: 'done', startedAt: now0 - 80 * 60000 },
-  ];
+  // ---------- Kanban board (live — 8 Hermes columns) ----------
+  const kanbanTasks = (window.source && window.source.tasks()) || [];
 
-  // Task papers: agents carrying a 'doing' kanban task show a paper in hand
-  // (suppressed for the two agents involved in an in-flight hand-off)
+  const KANBAN_COLS = ['triage', 'todo', 'scheduled', 'ready', 'running', 'blocked', 'review', 'done'];
+  const COL_LABEL = {
+    triage: 'Triage', todo: 'To Do', scheduled: 'Scheduled', ready: 'Ready',
+    running: 'Running', blocked: 'Blocked', review: 'Review', done: 'Done'
+  };
+  const STATUS_ACCENT = {
+    triage: 'rgb(139,139,148)', todo: 'rgb(107,114,128)', scheduled: 'rgb(148,163,184)',
+    ready: 'rgb(14,165,233)', running: 'rgb(34,197,94)', blocked: 'rgb(239,68,68)',
+    review: 'rgb(245,158,11)', done: 'rgb(59,130,246)'
+  };
+  function colLabel(col) { return COL_LABEL[col] || (String(col || '').slice(0, 1).toUpperCase() + String(col || '').slice(1)); }
+  function initialsOf(name) {
+    return String(name || '?').split(/[\s_\-]+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
+  }
+  function cssHex(color) {
+    if (typeof color === 'number') return '#' + ('00000' + color.toString(16)).slice(-6);
+    return String(color || '#9ca3af');
+  }
+
+  // Task papers: agents carrying a live 'running'/'ready' task show a paper in
+  // hand (suppressed for the two agents involved in an in-flight hand-off)
   let handoffAnim = null; // { task, fromAgent, toAgent, t, duration, fromPos:Vector3 }
   function updateTaskPapers() {
     agents.forEach(a => {
@@ -2690,7 +3813,7 @@
         else a.carrying = null;
         return;
       }
-      const t = kanbanTasks.find(t => t.who === a.def.name && t.col === 'doing');
+      const t = carryingFor(a.def.name)[0];
       a.paper.visible = !!t;
       a.carrying = t ? t.title : null;
     });
@@ -2740,7 +3863,7 @@
 
   function startHandoff(agent) {
     if (handoffAnim) return;
-    const t = kanbanTasks.find(t => t.who === agent.def.name && t.col === 'doing');
+    const t = carryingFor(agent.def.name)[0];
     if (!t) return;
     const sysop = getSysop();
     if (!sysop) return;
@@ -2797,20 +3920,46 @@
   }
   function renderKanban() {
     const detailEl = document.getElementById('kanban-detail');
-    ['todo', 'doing', 'done'].forEach(col => {
-      const body = document.querySelector('.col-body[data-col="' + col + '"]');
-      if (!body) return;
-      body.replaceChildren();
-      kanbanTasks.filter(t => t.col === col).forEach(t => {
+    const colsEl = document.getElementById('kanban-cols');
+    if (!colsEl) return;
+    colsEl.replaceChildren();
+    let total = 0;
+    KANBAN_COLS.forEach(col => {
+      const list = kanbanTasks.filter(t => t.col === col);
+      total += list.length;
+      const colDiv = document.createElement('div');
+      colDiv.className = 'col';
+      colDiv.dataset.col = col;
+      const accent = STATUS_ACCENT[col] || 'rgb(148,163,184)';
+      const head = document.createElement('h3');
+      head.style.borderLeft = '3px solid ' + accent;
+      head.style.paddingLeft = '6px';
+      const nameSpan = document.createElement('span'); nameSpan.className = 'col-name'; nameSpan.textContent = colLabel(col);
+      const cnt = document.createElement('span'); cnt.className = 'col-count'; cnt.dataset.col = col; cnt.textContent = String(list.length);
+      cnt.style.color = accent;
+      head.appendChild(nameSpan); head.appendChild(document.createTextNode(' ')); head.appendChild(cnt);
+      const body = document.createElement('div');
+      body.className = 'col-body';
+      body.dataset.col = col;
+      if (!list.length) {
+        const empty = document.createElement('div'); empty.className = 'col-empty'; empty.textContent = '—';
+        body.appendChild(empty);
+      }
+      list.forEach(t => {
         const card = document.createElement('div');
-        card.className = 'task-card' + (col === 'done' ? ' done' : '');
+        card.className = 'task-card sel-row' + (col === 'done' ? ' done' : '');
         card.tabIndex = 0;
-        const elapsed = t.startedAt ? fmtElapsed(Date.now() - t.startedAt) : '—';
+        const startedBase = t.startedAt || ((t.real && t.real.created_at) ? Number(t.real.created_at) * 1000 : null);
+        const elapsed = startedBase ? fmtElapsed(Date.now() - startedBase) : '—';
         const tDiv = document.createElement('div'); tDiv.className = 't'; tDiv.textContent = t.title;
         const meta = document.createElement('div'); meta.className = 'meta';
-        const who = document.createElement('span'); who.className = 'who'; who.textContent = t.who || 'unassigned';
+        const whoWrap = document.createElement('span'); whoWrap.className = 'who-wrap';
+        const whoText = String(t.who || 'unassigned');
+        const ini = document.createElement('span'); ini.className = 'ini'; ini.textContent = initialsOf(whoText);
+        const who = document.createElement('span'); who.className = 'who'; who.textContent = whoText;
+        whoWrap.appendChild(ini); whoWrap.appendChild(who);
         const el = document.createElement('span'); el.className = 'elapsed'; el.textContent = elapsed;
-        meta.appendChild(who); meta.appendChild(el);
+        meta.appendChild(whoWrap); meta.appendChild(el);
         card.appendChild(tDiv); card.appendChild(meta);
         // Click a card -> show the real Hermes ticket fields (id/assignee/
         // status/priority/dates/body), reusing the `real` block the adapter
@@ -2820,7 +3969,14 @@
         card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showDetail(); } });
         body.appendChild(card);
       });
+      colDiv.appendChild(head); colDiv.appendChild(body);
+      colsEl.appendChild(colDiv);
     });
+    syncRailNav();
+    const note = document.getElementById('kanban-note');
+    if (note) note.textContent = total === 0
+      ? 'No live tasks — the Hermes board is empty.'
+      : 'Live Hermes board · ' + total + ' task' + (total === 1 ? '' : 's');
   }
   // Render a ticket's real Hermes fields into the kanban detail drawer.
   function renderTaskDetail(t, el) {
@@ -2864,6 +4020,12 @@
   document.getElementById('kanban-btn').addEventListener('click', toggleKanban);
   document.getElementById('messages-btn').addEventListener('click', toggleMessages);
   setInterval(() => { if (railOn('kanban')) renderKanban(); }, 1000);
+  // Every ~5s pull the live session feed into the messages list + bubbles.
+  setInterval(() => {
+    syncMessagesFromSource();
+    if (railOn('messages')) renderMessages();
+    updateLiveBubbles();
+  }, 5000);
 
   // Create a new ticket from the office. Routes through the source adapter so a
   // connected hermes adapter POSTs to /api/plugins/kanban/tasks; offline, the
@@ -2886,30 +4048,79 @@
   });
   kanbanNewTitle.addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('kanban-new-add').click(); });
 
-  // ---------- Bot-to-bot messaging log (simulated) ----------
-  const messages = (window.source && window.source.messages && window.source.messages()) || [
-    { from: 'Ada', to: 'Bo', text: 'ping!', at: '09:12:04' },
-    { from: 'Bo', to: 'Cy', text: 'on my way!', at: '09:12:31' },
-    { from: 'Cy', to: 'Dev', text: 'mockups nearly done — take a look?', at: '09:13:05' },
-    { from: 'Dev', to: 'Ada', text: 'DEVLOG entry drafted, almost ready', at: '09:14:18' },
-    { from: 'Sam', to: 'Ada', text: 'hand-off complete — paper received', at: '09:15:02' },
-    { from: 'Ada', to: 'Sam', text: 'thanks, back to the board', at: '09:15:40' },
-  ];
+  // ---------- Live session feed (thoughts + messages + agent-to-agent) ----------
+  let messages = (window.source && window.source.messages && window.source.messages()) || [];
   const messagesEl = document.getElementById('messages');
   const messagesList = document.getElementById('messages-list');
+
+  // Adopt the adapter's freshly-built feed (newest first) each poll.
+  function syncMessagesFromSource() {
+    if (window.source && window.source.messages) messages = window.source.messages() || [];
+  }
+
+  // Stable colour dot per agent (grey for a profile not in the roster).
+  function agentColor(name) {
+    const a = agents.find(x => x.def.name === name);
+    return a ? roleColorFor(a.def) : 0x9ca3af;
+  }
+
   function renderMessages() {
     messagesList.replaceChildren();
+    if (!messages.length) {
+      const e = document.createElement('div'); e.className = 'placeholder';
+      e.textContent = 'No messages yet — the live session feed will appear here.';
+      messagesList.appendChild(e);
+      const note = document.getElementById('messages-note');
+      if (note) note.textContent = 'No messages yet — watching Hermes sessions.';
+      return;
+    }
+    const note = document.getElementById('messages-note');
+    if (note) note.textContent = 'Live session feed · newest first';
     messages.forEach(m => {
       const div = document.createElement('div');
-      div.className = 'msg';
+      div.className = 'msg sel-row' + (m.kind === 'thought' ? ' thought' : (m.kind === 'tool' ? ' tool' : ''));
       const head = document.createElement('div'); head.className = 'head';
+      const dot = document.createElement('span'); dot.className = 'dot';
+      dot.style.background = cssHex(agentColor(m.from));
       const who = document.createElement('span'); who.className = 'who';
-      who.textContent = m.from + ' → ' + m.to;
-      const at = document.createElement('span'); at.textContent = m.at;
-      head.appendChild(who); head.appendChild(at);
+      who.textContent = String(m.from) + ' → ' + String(m.to || 'you');
+      const at = document.createElement('span'); at.className = 'at'; at.textContent = m.at || '';
+      head.appendChild(dot); head.appendChild(who); head.appendChild(at);
       const body = document.createElement('div'); body.className = 'body'; body.textContent = m.text;
       div.appendChild(head); div.appendChild(body);
+      if (m.kind === 'thought') { const k = document.createElement('div'); k.className = 'kind'; k.textContent = 'thought'; div.appendChild(k); }
+      if (m.kind === 'tool') { const k = document.createElement('div'); k.className = 'kind'; k.textContent = 'tool'; div.appendChild(k); }
       messagesList.appendChild(div);
+    });
+    syncRailNav();
+  }
+
+  // Bubbles above each agent from the live feed: latest real `thought`
+  // (styled dimmer/italic) + latest `message`, max 2 per agent.
+  function updateLiveBubbles() {
+    const per = {};
+    messages.forEach(m => { (per[m.from] = per[m.from] || []).push(m); });
+    agents.forEach(a => {
+      const list = per[a.def.name] || [];
+      let thought = null, msg = null, tool = null;
+      for (let i = 0; i < list.length; i++) {
+        const m = list[i];
+        if (m.kind === 'thought' && !thought) thought = m;
+        else if (m.kind === 'message' && !msg) msg = m;
+        else if (m.kind === 'tool' && !tool) tool = m;
+        if (thought && msg) break;
+      }
+      // Priority: thought + message (2 bubbles). A tool call fills the second
+      // slot only when there's no real message yet.
+      const want = [thought, msg, tool].filter(Boolean).slice(0, 2);
+      const bubs = a.bubbles || (a.bubbles = []);
+      for (let j = bubs.length - 1; j >= 0; j--) {
+        if (bubs[j].live) { try { if (bubs[j].div && bubs[j].div.parentNode) bubs[j].div.parentNode.removeChild(bubs[j].div); } catch (e) {} bubs.splice(j, 1); }
+      }
+      want.forEach(m => {
+        const kind = m.kind === 'thought' ? 'thought' : (m.kind === 'tool' ? 'tool' : 'chat');
+        setBubble(a, m.text, kind, 6, true);
+      });
     });
   }
 
@@ -2929,7 +4140,7 @@
     switch (ev.type) {
       case 'task.created': {
         if (kanbanTasks.some(t => t.id === d.id)) break;
-        kanbanTasks.push({ id: d.id != null ? d.id : nextBridgeTaskId++, title: d.title || 'Untitled task', who: d.who || 'unassigned', col: d.col || 'todo', startedAt: d.startedAt || null });
+        kanbanTasks.push({ id: d.id != null ? d.id : nextBridgeTaskId++, title: d.title || 'Untitled task', who: d.who || 'unassigned', status: 'todo', col: d.col || 'todo', startedAt: d.startedAt || null });
         updateTaskPapers();
         if (railOn('kanban')) renderKanban();
         break;
@@ -2937,7 +4148,8 @@
       case 'task.started': {
         const t = kanbanTasks.find(t => t.id === d.id);
         if (t) {
-          t.col = 'doing';
+          t.col = 'running';
+          t.status = t.status || 'running';
           t.startedAt = d.startedAt || Date.now();
           if (d.who) t.who = d.who;
         }
@@ -2947,7 +4159,7 @@
       }
       case 'task.completed': {
         const t = kanbanTasks.find(t => t.id === d.id);
-        if (t) t.col = 'done';
+        if (t) { t.col = 'done'; t.status = 'done'; }
         updateTaskPapers();
         if (railOn('kanban')) renderKanban();
         break;
@@ -2963,6 +4175,13 @@
         const a = agents.find(a => a.def.name === d.name);
         if (!a) break;
         const s = d.state;
+        // A seated agent holds the chair: only a 'walking' event (task call,
+        // talk, message) releases it; thinking/interacting telemetry doesn't
+        // yank the agent out of its seat mid-poll.
+        if (a.state === 'seated' && s !== 'walking') {
+          if (d.task) a.task = d.task;
+          break;
+        }
         if (s === 'walking') startWalk(a);
         else if (s === 'interacting') {
           a.state = 'interacting';
@@ -3011,8 +4230,10 @@
           setBubble(fromA, d.text, 'chat', 2.6);
           if (toA && toA !== fromA) {
             setBubble(toA, '💬 ' + d.text, 'chat', 2.6);
+            // A seated agent chats from its chair instead of walking over.
+            const seated = fromA.state === 'seated';
             const adj = adjacentCells(toA.cx, toA.cz).filter(c => !isBlocked(c.cx, c.cz));
-            if (adj.length) {
+            if (!seated && adj.length) {
               const p = findPath({ cx: fromA.cx, cz: fromA.cz }, adj[0]);
               if (p && p.length > 1) {
                 fromA.path = p; fromA.pathIndex = 1;
@@ -3040,10 +4261,12 @@
     statusEl.classList.toggle('simulated', !real);
     if (statusLabel) statusLabel.textContent = real ? 'Plugin: Connected' : 'Plugin: Simulated';
     statusEl.title = real ? 'Plugin status: connected to Hermes' : 'Plugin status: simulation mode';
-    const note = document.getElementById('kanban-note');
-    if (note) note.textContent = real
-      ? 'Hermes kanban connected — tickets are the real board.'
-      : 'Simulated board — Hermes kanban integration not wired up yet.';
+    // In live mode renderKanban owns the note (task count / empty). Offline we
+    // say so explicitly rather than pretending.
+    if (!real) {
+      const note = document.getElementById('kanban-note');
+      if (note) note.textContent = 'Simulated board — Hermes kanban not reachable.';
+    }
   }
 
   // Subscribe the scene to the source's event stream: bridge.mode drives the
@@ -3064,7 +4287,55 @@
     console.warn('[source] source.js not loaded — running with inline simulated data');
   }
   // Diagnostics/debug hook (harmless in production)
-  window.__hermes = { agents, scene, camera, renderer, updateCamera, openMenu, startHandoff, getSysop, handoffState: () => handoffAnim, getLayout: () => layout, designMode: () => designMode, setDesignMode, getSelected: () => selectedItemId, findPath, findPathToTarget, itemDims, isBlocked: (cx, cz) => isBlocked(cx, cz), getBlocked: () => [...blocked], navVersion: () => navVersion, sourceMode: () => (window.source ? window.source.getMode() : 'none'), sourceState: () => (window.source ? window.source.getState() : null), cellScreenPos: (cx, cz) => { const v = new THREE.Vector3(cx - halfW + 0.5, 0, cz - halfH + 0.5); v.project(camera); return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight }; }, setCameraPreset, focusAgent, camState: () => (camAnim ? { t: +camAnim.t.toFixed(2), dur: camAnim.dur, to: [camAnim.to.target.x, camAnim.to.target.y, camAnim.to.target.z] } : null), followName: () => (followAgent ? followAgent.def.name : null) };
+  const __hermes = window.__hermes = {
+    agents, scene, camera, renderer, updateCamera, openMenu, startHandoff, getSysop, handoffState: () => handoffAnim, getLayout: () => layout, designMode: () => designMode, setDesignMode, getSelected: () => selectedItemId, findPath, findPathToTarget, itemDims, isBlocked: (cx, cz) => isBlocked(cx, cz), getBlocked: () => [...blocked], navVersion: () => navVersion, sourceMode: () => (window.source ? window.source.getMode() : 'none'), sourceState: () => (window.source ? window.source.getState() : null), cellScreenPos: (cx, cz) => {
+      const v = new THREE.Vector3(cx - halfW + 0.5, 0, cz - halfH + 0.5);
+      v.project(camera);
+      return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight };
+    }, camOrbit: () => ({ theta: orbit.theta, phi: orbit.phi, radius: orbit.radius, tx: orbit.target.x, tz: orbit.target.z }), camPos: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z }), setCameraPreset, focusAgent, camState: () => (camAnim ? { t: +camAnim.t.toFixed(2), dur: camAnim.dur, to: [camAnim.to.target.x, camAnim.to.target.y, camAnim.to.target.z] } : null), followName: () => (followAgent ? followAgent.def.name : null),
+    setBubble: (name, text, kind, seconds) => {
+      const a = agents.find(x => x.def.name === name);
+      if (!a) throw new Error('no agent ' + name);
+      return setBubble(a, text, kind || 'chat', seconds || 8, true);
+    },
+    positionAt: (name, cx, cz) => {
+      const a = agents.find(x => x.def.name === name);
+      const w = cellToWorld(cx, cz);
+      if (a && a.mesh) { a.mesh.position.set(w.x, 0, w.z); a.cx = cx; a.cz = cz; }
+      return w;
+    },
+    bubbleRects: (faded) => {
+      const out = [];
+      agents.forEach(a => (a.bubbles || []).forEach(b => {
+        if (!b.div || !b.div.parentNode) return;
+        const r = b.div.getBoundingClientRect();
+        if (faded === false && b.div.style.opacity === '0.25') return;
+        out.push({ agent: a.def.name, text: b.div.textContent, opacity: b.div.style.opacity, x: r.x, y: r.y, w: r.width, h: r.height });
+      }));
+      return out;
+    },
+    labelRects: () => agents.map(a => {
+      const r = { visible: a.label.visible, opacity: a.label.material.opacity };
+      const s = _projV.copy(a.label.position).project(camera);
+      r.sx = (s.x * 0.5 + 0.5) * window.innerWidth;
+      r.sy = (-s.y * 0.5 + 0.5) * window.innerHeight;
+      return r;
+    }),
+    railOpen: () => railOpen,
+  };
+
+
+  // Reposition seat markers to their items each frame so discs follow dragged
+  // or rotated chairs without needing an explicit sync call.
+  function updateSeatMarkers() {
+    if (!seatMarkerGroups.size) return;
+    for (const [id, g] of seatMarkerGroups) {
+      const item = itemById(Number(id));
+      if (!item) continue;
+      const c = footprintCenter(item);
+      g.position.set(c.x, 0, c.z);
+    }
+  }
 
   // ---------- Main loop ----------
   // setTimeout-driven (not requestAnimationFrame) so the simulation keeps
@@ -3076,11 +4347,13 @@
     last = now;
     agents.forEach(a => updateAgent(a, dt));
     updateCameraAnim(dt);
+    if (!camAnim && !followAgent) applyDamping();
     updateTaskPapers();
     updateHandoff(dt);
     ambientChat(dt);
-    updateBubbles();
-    updateAgentIdentity();
+    updateAgentIdentity();   // reset label base pos + ring pulse (runs first)
+    updateBubbles();         // shared 2D declutter applies lifts + fade
+    updateSeatMarkers();
     updateRosterStates();
     renderStatusSub();
     refreshMenu();
@@ -3109,6 +4382,17 @@
     let s = N + ' profiles · ' + working + ' working · ' + idle + ' idle · ' + (connected ? 'connected' : 'offline');
     if (!connected) s += ' · simulated';
     sub.textContent = s;
+    // Top-bar pixel status chips
+    const cN = document.getElementById('chip-count');
+    const cW = document.getElementById('chip-working');
+    const cI = document.getElementById('chip-idle');
+    const cU = document.getElementById('chip-undo');
+    const cS = document.getElementById('chip-self');
+    if (cN) cN.textContent = String(N);
+    if (cW) cW.textContent = String(working);
+    if (cI) cI.textContent = String(idle);
+    if (cU) cU.textContent = '\u21b6 ' + undoStack.length + ' \u21b7 ' + redoStack.length;
+    if (cS) cS.textContent = (window.source && window.source.selfName) ? 'P1 ' + window.source.selfName() : 'P1';
   }
   // Safety net: if agents were created before the nav grid was populated, or a
   // saved layout puts furniture where an agent stands, pop them to a free cell.
@@ -3139,15 +4423,117 @@
       placeSurfaceAtPointer,
       placeWallAtPointer,
       wallPickAtPointer,
+      // Wall-mount acceptance hooks: place a wall item on a named wall at an
+      // along-wall world coordinate + visual-centre height, and inspect the
+      // committed transform (back-face distance to the wall plane, front normal).
+      wallDefs: WALL_DEFS,
+      placeWallOn: (type, wall, along, y) => {
+        const def = WALL_DEFS[wall];
+        const minY = typeWallY(type) === 0 ? 0 : 0.9;
+        y = Math.max(minY, Math.min(2.3, y != null ? y : typeWallY(type)));
+        const item = { id: nextItemId++, type, cx: 0, cz: 0, ox: 0.5, oz: 0.5, rot: def.rot, y };
+        const { w, h } = itemDims(type, def.rot);
+        if (def.along === 'x') {
+          const of = offsetOf(along, 0);
+          item.cx = Math.max(0, Math.min(GRID_W - w, of.cx));
+          item.ox = of.ox;
+        } else {
+          const of = offsetOf(0, along);
+          item.cz = Math.max(0, Math.min(GRID_H - h, of.cz));
+          item.oz = of.oz;
+        }
+        pushLayoutHistory();
+        layout.push(item);
+        addFurnitureGroup(item);
+        recomputeBlocked(layout);
+        rebuildInteractables();
+        saveLayout();
+        return item;
+      },
+      wallMountPlacement,
+      wallBBox,
+      // Distance of the committed group's BACK face to the wall plane and the
+      // world front normal (local +Z rotated by ry). Both are derived from the
+      // same transform the commit path uses.
+      wallCheck: (item) => {
+        const tr = wallMountPlacement(item);
+        const wall = wallFromRot(item.rot);
+        const def = WALL_DEFS[wall];
+        const bb = wallBBox(item.type);
+        const facing = (MODEL_BY_TYPE[item.type] && MODEL_BY_TYPE[item.type].facing) || 0;
+        const backLocal = facing === 180 ? bb.max[2] : bb.min[2];
+        const theta = ((def.rot + facing) * Math.PI) / 180;
+        const cosT = Math.cos(theta), sinT = Math.sin(theta);
+        // Front normal: local +Z for facing 0, local -Z for facing 180,
+        // rotated by the group's yaw.
+        const front = facing === 180
+          ? { x: -sinT, y: 0, z: -cosT }
+          : { x: sinT, y: 0, z: cosT };
+        let dist, intoRoom;
+        if (wall === 'north' || wall === 'south') {
+          const backZ = tr.z + backLocal * cosT;
+          dist = Math.abs(backZ - def.plane);
+          intoRoom = wall === 'north' ? front.z > 0.99 : front.z < -0.99;
+        } else {
+          const backX = tr.x + backLocal * sinT;
+          dist = Math.abs(backX - def.plane);
+          intoRoom = wall === 'west' ? front.x > 0.99 : front.x < -0.99;
+        }
+        return { wall, dist, front, intoRoom, y: item.y || 0, rot: tr.rot };
+      },
       // interaction-pass test hooks (undo/redo + rail)
       pushHistory: () => pushLayoutHistory(),
       undoLayout,
       redoLayout,
+      deleteItem,
       getHistoryLength: () => undoStack.length,
       getRedoLength: () => redoStack.length,
       serializedLayout: () => JSON.stringify(layout.map(i => ({ type: i.type, cx: i.cx, cz: i.cz, ox: i.ox, oz: i.oz, facing: i.facing, rot: i.rot || 0, y: i.y || 0 }))),
       railOpen: () => railOpen,
       railTab: () => railTab,
+      // retro pass hooks (retro-pixel verification)
+      sfxState: () => window.__sfxState,
+      prefs: () => Object.assign({}, prefs),
+      setPref: (k, v) => { if (k in prefs) { prefs[k] = v; savePrefs(); if (k === 'crt') applyCrt(); if (k === 'pixelScale') { applyPixelScale(); applyPixelButton(); } if (k === 'sound') applySoundButton(); } },
+      crtPresent: () => !!document.getElementById('crt'),
+      bootHidden: () => !document.getElementById('boot') || document.getElementById('boot').hidden,
+      bootKey: BOOT_KEY,
+      sfx: (k) => sfx(k),
+      railNavIndex: () => railNavIndex,
+      railNavRows: () => railNavRows().map(r => r.className),
+      // live data hooks (live adapter verification)
+      sourceMode: () => (window.source && window.source.getMode) ? window.source.getMode() : 'none',
+      feed: () => (window.source && window.source.messages) ? window.source.messages() : [],
+      kanbanCols: () => KANBAN_COLS.slice(),
+      taskCount: (col) => kanbanTasks.filter(t => t.col === col).length,
+      // seat-acceptance hooks: assignSeat / seats / agentState
+      assignSeat: (itemId, agent) => assignSeat(itemId, agent),
+      releaseSeat: (itemId) => releaseSeat(itemId),
+      seats: () => Object.assign({}, seats),
+      seatOf: (itemId) => seatKeyOf(itemId),
+      seatable: (itemId) => isSeatableItem(itemById(Number(itemId))),
+      openItemInspector,
+      // camera acceptance hook: current live orbit pose
+      cameraState: () => ({
+        theta: orbit.theta,
+        phi: orbit.phi,
+        radius: orbit.radius,
+        target: [orbit.target.x, orbit.target.y, orbit.target.z],
+      }),
+      agentState: (name) => {
+        const a = agents.find(x => x.def.name === name) || agents.find(x => roleKey(x.def) === name);
+        if (!a) return null;
+        const seat = seatItemForAgent(a);
+        return {
+          name: a.def.name,
+          role: roleKey(a.def),
+          state: a.state,
+          cx: a.cx, cz: a.cz,
+          x: a.mesh.position.x, z: a.mesh.position.z,
+          seatItemId: seat ? seat.id : null,
+          seatLabel: seat ? itemTypeLabel(seat) : null,
+        };
+      },
     };
   }
 

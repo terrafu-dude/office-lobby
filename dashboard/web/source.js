@@ -1,8 +1,8 @@
 /* Hermes Office — data source adapter layer.
  *
  * One interface, two implementations (see docs/CONTRACT.md):
- *   - simulated : replays fixtures/hermes-sample.json offline (default)
- *   - hermes    : fetch stubs against the live Hermes dashboard (D2+)
+ *   - simulated : replays fixtures/hermes-sample.json offline (explicit only)
+ *   - hermes    : live Hermes dashboard — roster, kanban board, session feed
  *
  * The scene (app.js) reads ALL office data and events through this layer, so
  * milestones D1–D5 never have to touch the 3D/game code beyond what it
@@ -10,8 +10,8 @@
  *
  * Public interface (exposed as `window.source`):
  *   roster()               -> Array<{name, role, color?, skin?, sysop?}>
- *   tasks()                -> Array<{id, title, who, col, startedAt?}>
- *   messages()             -> Array<{from, to, text, at?}>
+ *   tasks()                -> Array<{id, title, who, col, status, startedAt?}>
+ *   messages()             -> Array<{from, to, kind, text, at, ts?}>
  *   createTask(input)      -> task        (mutates + emits task.created)
  *   assign(taskId, who)    -> task|null   (mutates + emits task.assigned)
  *   talk(profile, text)    -> Promise     (emits thinking.delta + message.delta)
@@ -24,17 +24,26 @@
  *   window.HERMES_SOURCE_ADAPTER   'simulated' | 'hermes'
  *   window.HERMES_SOURCE_FIXTURE   fixture URL       (default fixtures/hermes-sample.json)
  *   window.HERMES_API_BASE         hermes API base   (default '/api')
+ *
+ * DEFAULT ADAPTER RESOLUTION: whenever the page is served by the dashboard
+ * (embedded on a /dashboard-plugins/... or /plugins/... path) the live
+ * `hermes` adapter is the default and the fixture is NEVER fetched. The
+ * `simulated` fixture path is only reached through an explicit
+ * `?source=simulated` (or window.HERMES_SOURCE_ADAPTER='simulated') for
+ * offline/testing.
  */
 (function (global) {
   'use strict';
 
   var DEFAULT_FIXTURE = 'fixtures/hermes-sample.json';
-  var DEFAULT_ADAPTER = 'simulated';
+  var DEFAULT_ADAPTER = 'hermes';
   var DEFAULT_BASE = '/api';
   var REPLAY_GAP_MS = 1500; // pace between fixture events on replay
 
-  // Fallback snapshot so the page still renders if the fixture cannot be
-  // fetched (e.g. file:// or an offline/instrumented environment).
+  // Fallback snapshot so the simulated page still renders if the fixture
+  // cannot be fetched (e.g. file:// or an offline/instrumented environment).
+  // The live `hermes` adapter deliberately never touches this — it shows
+  // honest empty states instead of inventing content.
   var FALLBACK = {
     roster: [
       { name: 'Ada', role: 'Coder', color: 0x4f8fd0, skin: 0xf2c9a0 },
@@ -210,17 +219,14 @@
     };
   }
 
-  // ---- hermes adapter: real endpoints (D2: roster from GET /api/status) ----
-  // Keeps the same interface so app.js is agnostic. roster() reads the local
-  // Hermes dashboard /api/status (basic auth + session token) and maps the
-  // returned profiles to agents; when the dashboard is unreachable it keeps the
-  // fixture/inline snapshot as the simulated fallback.
-  var STATUS_PATH = '/api/status';
-  // Same-origin: the app is served BY the dashboard, so /api/status and
-  // /api/plugins/kanban resolve against the dashboard that embedded it.
-  // Override for a remote gateway with window.HERMES_DASHBOARD_ORIGIN.
+  // ---- hermes adapter: real endpoints (live dashboard) ----
+  var STATUS_PATH = 'status';
+  var PROFILES_PATH = 'profiles';
+  var SESSIONS_PATH = 'sessions';
+  // Same-origin: the app is served BY the dashboard, so the /api routes
+  // resolve against the dashboard that embedded it.
   var STATUS_ORIGIN = '';
-  var KANBAN_BASE = '/api/plugins/kanban';
+  var KANBAN_BASE = 'plugins/kanban';
   var DASHBOARD_USER = 'local';
   var DASHBOARD_PASS = 'local-demo-pass';
 
@@ -236,55 +242,28 @@
     { color: 0x5a6b46, skin: 0xe8c6a6 }
   ];
 
-  // Human role label from a profile name (D2 says role/accent may later come from
-  // SOUL/config; fall back to the profile name itself, title-cased).
+  // Human role label from a profile name (role/colour is derived from the
+  // name by app.js's role palette; fall back to the profile name title-cased).
   function roleForProfileName(name) {
     if (!name) return 'Agent';
     return name.charAt(0).toUpperCase() + name.slice(1);
   }
 
-  // D2 state mapping: busy (active) session -> 'desk', idle -> 'lobby',
-  // parked/no session -> 'roamer'. /api/status exposes per-profile busy only via
-  // the namespaced <profile>:<platform> platform states; its top-level counts are
-  // global, so idle is the default for a profile with no live platform entry.
-  function zoneForProfile(name, status) {
-    if (!status || typeof status !== 'object') return 'lobby';
-    var parked = status.parked_profiles;
-    if (Array.isArray(parked) && parked.indexOf(name) >= 0) return 'roamer';
-    var plats = status.gateway_platforms;
-    if (plats && typeof plats === 'object') {
-      var key = name + ':';
-      var live = { connected: true, running: true, ok: true };
-      for (var k in plats) {
-        if (k.indexOf(key) !== 0) continue;
-        var st = String(((plats[k] || {}).state) || ((plats[k] || {}).status) || '').toLowerCase();
-        if (live[st]) return 'desk';
-      }
-    }
-    return 'lobby';
-  }
-
   function HermesAdapter(opts) {
-    var doc = (opts && opts.doc) || null;
     var base = (opts && opts.base) || (global.HERMES_API_BASE) || DEFAULT_BASE;
     var statusOrigin = (opts && opts.statusOrigin) || (global.HERMES_DASHBOARD_ORIGIN) || STATUS_ORIGIN;
     var user = (opts && opts.user) || DASHBOARD_USER;
     var pass = (opts && opts.pass) || DASHBOARD_PASS;
     var sessionToken = (opts && opts.sessionToken) ||
       (global.HERMES_DASHBOARD_SESSION_TOKEN) || '';
-    var snap = doc || FALLBACK;
-    var roster = cloneArray(snap.roster);
-    var tasks = cloneArray(snap.tasks).map(function (t) {
-      t.startedAt = (t.startedAt == null || t.startedAt === null) ? null : Date.now() + Number(t.startedAt);
-      return t;
-    });
-    var messages = cloneArray(snap.messages);
-    var bus = makeBus('simulated');
-    var lastStatus = null;
 
-    function stub(name) {
-      console.info('[source] hermes adapter: ' + name + ' -> fetch(' + base + '/…) is a D3+ stub; serving fixture data offline');
-    }
+    var bus = makeBus('simulated');
+    var roster = [];   // real profiles only — empty drives an honest empty state
+    var tasks = [];    // real kanban board — empty drives "no live tasks"
+    var feed = [];     // session feed, newest first
+    var knownSessions = {}; // profile -> { sessionId: true } for parent resolution
+    var started = false;
+    var timers = [];
 
     // Base64 for the basic-auth header. btoa exists in browsers; the standalone /
     // node path (no btoa) just can't authenticate and falls back gracefully.
@@ -298,149 +277,277 @@
       });
     }
 
-    // Map a /api/status body to roster agents. profiles (array of names) is the
-    // authoritative fleet; gateway_shared_with is a same-list fallback.
-    function agentsFromStatus(status) {
-      var names = (Array.isArray(status.profiles) && status.profiles.length)
-        ? status.profiles
-        : (Array.isArray(status.gateway_shared_with) ? status.gateway_shared_with : null);
-      if (!Array.isArray(names) || !names.length) return null;
-      return names.filter(function (n) { return typeof n === 'string' && n; }).map(function (n, i) {
-        var palette = PROFILE_PALETTE[i % PROFILE_PALETTE.length];
-        var agent = {
-          name: n,
-          role: roleForProfileName(n),
-          color: palette.color,
-          skin: palette.skin,
-          zone: zoneForProfile(n, status)
-        };
-        if (n === 'sysop') agent.sysop = true;
-        return agent;
-      });
+    // Headers for authenticated dashboard requests. The provisioned session
+    // token (X-Hermes-Session-Token) is the primary credential; basic auth is
+    // a documented fallback, and withCredentials ships the session cookie too.
+    function buildHeaders(extra) {
+      var h = { 'Accept': 'application/json' };
+      if (sessionToken) h['X-Hermes-Session-Token'] = sessionToken;
+      h['Authorization'] = 'Basic ' + b64(user + ':' + pass);
+      if (extra) { for (var k in extra) h[k] = extra[k]; }
+      return h;
     }
 
-    // Fetch /api/status synchronously (same pattern as loadFixture) so roster()
-    // can serve real profiles on the scene's first call. Unreachable / error ->
-    // keep the snapshot and stay in simulated mode.
-    function refreshRoster() {
-      try {
-        if (typeof XMLHttpRequest === 'undefined') return false; // e.g. node --check
-        var xhr = new XMLHttpRequest();
-        xhr.open('GET', statusOrigin + STATUS_PATH, false);
-        xhr.withCredentials = true;
-        xhr.setRequestHeader('Authorization', 'Basic ' + b64(user + ':' + pass));
-        if (sessionToken) {
-          xhr.setRequestHeader('X-Hermes-Session-Token', sessionToken);
-        }
-        xhr.send(null);
-        if (xhr.status < 200 || xhr.status >= 300) {
-          console.warn('[source] hermes /api/status -> HTTP ' + xhr.status + '; using simulated roster');
-          bus.setMode('simulated');
-          return false;
-        }
-        lastStatus = JSON.parse(xhr.responseText);
-        var live = agentsFromStatus(lastStatus) || null;
-        if (live) {
-          roster = live;
-          bus.setMode('real');
-          bus.emit(envelope('bridge.mode', { mode: 'real' }));
-          console.info('[source] hermes adapter: roster connected — ' + roster.length + ' profile(s) from /api/status');
-          return true;
-        }
-        bus.setMode('simulated');
-        return false;
-      } catch (e) {
-        // Cross-origin from a non-dashboard origin, dashboard down, or bad body.
-        bus.setMode('simulated');
-        if (typeof XMLHttpRequest !== 'undefined') {
-          console.warn('[source] hermes /api/status unreachable: ' + e.message + '; using simulated roster');
-        }
-        return false;
-      }
-    }
-
-    // ---- real kanban board (D3) ------------------------------------------
-    // Same sync-XHR seam as roster() so tasks() serves the real board on the
-    // scene's first call. Hermes statuses map to the office's 3 columns
-    // (todo/doing/done); wire timestamps are epoch SECONDS, the office expects
-    // epoch ms, so startedAt is rebased *1000.
-    function officeColFor(hermesStatus) {
-      var s = String(hermesStatus || 'todo');
-      if (s === 'done' || s === 'archived') return 'done';
-      if (s === 'running' || s === 'blocked' || s === 'review') return 'doing';
-      return 'todo'; // todo, triage, scheduled, ready, unknown
-    }
-    function fromHermesTask(t) {
-      var started = (t && (t.current_run_started_at || t.started_at || t.created_at)) || null;
-      var office = {
-        id: t.id,
-        title: t.title || 'Untitled task',
-        who: t.assignee || 'unassigned',
-        col: officeColFor(t.status),
-        startedAt: (officeColFor(t.status) === 'todo') ? null : (started ? Number(started) * 1000 : null)
-      };
-      // Keep the real Hermes fields for the card-detail drawer (app.js reads
-      // this when a card is clicked) and for paper→task-id binding.
-      office.real = {
-        status: t.status, assignee: t.assignee, priority: t.priority, body: t.body,
-        created_at: t.created_at, started_at: t.started_at, completed_at: t.completed_at,
-        latest_summary: t.latest_summary
-      };
-      return office;
-    }
-    // One authenticated sync request. Returns parsed JSON, or null on any
-    // failure (drops to simulated fallback). Auth matches what the deployment
-    // gate expects: the provisioned session token as a Bearer credential (the
-    // kanban plugin routes are cookie/bearer-gated, unlike public /api/status),
-    // keeping the legacy basic-auth + X-Hermes-Session-Token header too.
-    function token() { return sessionToken || ''; }
-    function kanbanRequest(method, suffix, body) {
+    // Synchronous GET (same seam as loadFixture) so the scene's FIRST call to
+    // roster()/tasks() can serve real data immediately. Returns parsed JSON or
+    // null on any failure.
+    function syncGet(url) {
       try {
         if (typeof XMLHttpRequest === 'undefined') return null;
         var xhr = new XMLHttpRequest();
-        xhr.open(method, statusOrigin + KANBAN_BASE + suffix, false);
+        xhr.open('GET', statusOrigin + url, false);
         xhr.withCredentials = true;
-        var t = token();
-        if (t) xhr.setRequestHeader('Authorization', 'Bearer ' + t);
-        else xhr.setRequestHeader('Authorization', 'Basic ' + b64(user + ':' + pass));
-        if (sessionToken) xhr.setRequestHeader('X-Hermes-Session-Token', sessionToken);
-        if (body !== undefined) xhr.setRequestHeader('Content-Type', 'application/json');
-        xhr.send(body !== undefined ? JSON.stringify(body) : null);
-        if (xhr.status < 200 || xhr.status >= 300) {
-          console.warn('[source] kanban ' + method + ' ' + suffix + ' -> HTTP ' + xhr.status + '; simulated fallback');
-          // Don't downgrade bridge.mode here — roster connectivity owns it.
-          return null;
-        }
+        var h = buildHeaders();
+        for (var k in h) xhr.setRequestHeader(k, h[k]);
+        xhr.send(null);
+        if (xhr.status < 200 || xhr.status >= 300) return null;
         return JSON.parse(xhr.responseText);
       } catch (e) {
-        // Don't downgrade bridge.mode here — roster connectivity owns it.
-        if (typeof XMLHttpRequest !== 'undefined') {
-          console.warn('[source] kanban ' + method + ' unreachable: ' + e.message + '; simulated fallback');
+        if (typeof XMLHttpRequest !== 'undefined' && e && e.message) {
+          console.warn('[source] GET ' + url + ' failed: ' + e.message);
         }
         return null;
       }
     }
+
+    // Async GET for the polling paths. Returns Promise<parsed|null>.
+    function getJSON(url) {
+      if (typeof fetch !== 'function') return Promise.resolve(syncGet(url));
+      return fetch(statusOrigin + url, {
+        method: 'GET', credentials: 'include', headers: buildHeaders()
+      }).then(function (r) {
+        if (!r.ok) return null;
+        return r.json().catch(function () { return null; });
+      }).catch(function () { return null; });
+    }
+
+    function goReal() {
+      if (bus.getMode() === 'real') return;
+      bus.setMode('real');
+      bus.emit(envelope('bridge.mode', { mode: 'real' }));
+    }
+
+    // ---- roster from /api/profiles (keeps colours stable by name) ----
+    function agentsFromProfiles(data) {
+      var ps = data && data.profiles;
+      if (!Array.isArray(ps) || !ps.length) return null;
+      return ps.filter(function (p) { return p && p.name; }).map(function (p, i) {
+        var pal = PROFILE_PALETTE[i % PROFILE_PALETTE.length];
+        var agent = {
+          name: p.name,
+          role: roleForProfileName(p.name),
+          color: pal.color,
+          skin: pal.skin,
+          model: p.model || '',
+          gateway_running: !!p.gateway_running,
+          description: p.description || '',
+          display_name: p.display_name || ''
+        };
+        if (p.name === 'sysop') agent.sysop = true;
+        return agent;
+      });
+    }
+    function refreshProfiles() {
+      var d = syncGet(base + '/' + PROFILES_PATH);
+      if (d && Array.isArray(d.profiles) && d.profiles.length) {
+        roster = agentsFromProfiles(d);
+        if (roster.length) goReal();
+        return true;
+      }
+      return false;
+    }
+
+    // ---- kanban board from /api/plugins/kanban/board (8 columns) ----
+    function fromHermesTask(t) {
+      var started = (t && (t.current_run_started_at || t.started_at || t.created_at)) || null;
+      var status = String((t && t.status) || 'todo');
+      var startedMilli = (started || (t && t.created_at)) ? Number(started || (t && t.created_at)) * 1000 : null;
+      return {
+        id: t.id,
+        title: t.title || 'Untitled task',
+        who: t.assignee || 'unassigned',
+        status: status,
+        col: status,   // grouped by the live status for the 8-column rail
+        startedAt: startedMilli,
+        priority: t.priority,
+        comment_count: t.comment_count,
+        progress: t.progress,
+        real: {
+          status: t.status, assignee: t.assignee, priority: t.priority, body: t.body,
+          created_at: t.created_at, started_at: t.started_at, completed_at: t.completed_at,
+          latest_summary: t.latest_summary
+        }
+      };
+    }
+    function refreshTasks() {
+      var d = syncGet(base + '/' + KANBAN_BASE + '/board');
+      var live = [];
+      if (d && Array.isArray(d.columns)) {
+        d.columns.forEach(function (col) {
+          (col.tasks || []).forEach(function (t) { live.push(fromHermesTask(t)); });
+        });
+        tasks.splice(0, tasks.length);
+        for (var i = 0; i < live.length; i++) tasks.push(live[i]);
+        if (d.columns.length) goReal();
+        return true;
+      }
+      return false;
+    }
+
+    // ---- session feed (thoughts + messages + agent-to-agent) ----
+    function trunc(s, n) {
+      s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+      if (s.length <= n) return s;
+      return s.slice(0, n).replace(/[\s,;:-]+$/, '') + '…';
+    }
+    function locTime(t) {
+      var d = t ? new Date(t) : new Date();
+      if (isNaN(+d)) d = new Date();
+      return d.toLocaleTimeString();
+    }
+    function isoMs(t) {
+      var n = Number(t);
+      if (!isNaN(n)) {
+        if (n < 1e12) n *= 1000; // epoch seconds -> ms
+      } else {
+        n = new Date(t).getTime();
+      }
+      if (isNaN(n)) n = Date.now();
+      return n;
+    }
+    function toolNameOf(tc) {
+      if (!tc) return 'tool';
+      if (typeof tc === 'string') return tc;
+      if (typeof tc.name === 'string') return tc.name;
+      if (typeof tc.function === 'object' && tc.function && tc.function.name) return tc.function.name;
+      return 'tool';
+    }
+    // to = 'you' for a human-originated session (webui/telegram/cli/tui); the
+    // parent session's profile when parent_session_id resolves to ANOTHER
+    // profile -> that is an agent-to-agent message. Same-profile / unknown
+    // parents fall back to 'you' (the agent working for the orchestrator).
+    function resolveTo(sess) {
+      var pid = sess && sess.parent_session_id;
+      var myProfile = sess && (sess.profile || sess.profile_name);
+      if (pid) {
+        for (var p in knownSessions) {
+          if (p === myProfile || !knownSessions[p]) continue;
+          if (knownSessions[p][pid]) return p;
+        }
+      }
+      var src = String((sess && (sess.source || sess.created_source)) || '');
+      return (/^(webui|telegram|cli|tui)$/.test(src) || !src) ? 'you' : 'you';
+    }
+    // Build feed entries from one session's messages (assistant activity).
+    function entriesFromMessages(sess) {
+      var msgs = (sess && sess._messages) || [];
+      var out = [];
+      var from = sess && (sess.profile || sess.profile_name);
+      if (!from) return out;
+      var to = resolveTo(sess);
+      (msgs || []).forEach(function (m) {
+        if (!m) return;
+        var role = String(m.role || '');
+        // Only the agent's own activity becomes feed entries (assistant
+        // reasoning/content/tool calls). User prompts, system scaffolding and
+        // tool results are the context the agent reacted to, not feed items.
+        if (role === 'user' || role === 'system' || role === 'session_meta' ||
+            role === 'rights' || role === 'tool' || role === 'agent') return;
+        var r = m.reasoning_content || m.reasoning || '';
+        var content = (typeof m.content === 'string') ? m.content : '';
+        var ts = isoMs(m.timestamp);
+        if (r) {
+          out.push({ from: from, to: to, kind: 'thought', text: trunc(r, 140), at: locTime(ts), ts: ts });
+        }
+        if (content) {
+          out.push({ from: from, to: to, kind: 'message', text: trunc(content, 220), at: locTime(ts), ts: ts });
+        }
+        if (!r && !content && (m.tool_name || (Array.isArray(m.tool_calls) && m.tool_calls.length))) {
+          var tn = m.tool_name || toolNameOf((m.tool_calls && m.tool_calls[0]));
+          out.push({ from: from, to: to, kind: 'tool', text: '→ ' + tn, at: locTime(ts), ts: ts });
+        }
+      });
+      return out;
+    }
+    function activeTs(s) {
+      var a = s && s.last_activity_at, st = s && s.started_at;
+      if (a != null) return Number(a);
+      if (st != null) return Number(st);
+      return 0;
+    }
+    // Poll every profile's recent sessions, fetch their latest messages, build
+    // the feed (most recent active first, capped), newest feed first.
+    var refreshing = false;
+    function refreshMessages() {
+      if (refreshing) return;
+      refreshing = true;
+      var profileNames = roster.map(function (a) { return a.name; });
+      if (!profileNames.length) { refreshing = false; return; }
+      var jobs = profileNames.map(function (name) {
+        return getJSON(base + '/' + SESSIONS_PATH + '?profile=' + encodeURIComponent(name) + '&order=recent&limit=4')
+          .then(function (d) {
+            var list = (d && d.sessions) || [];
+            return list.filter(function (s) { return s && s.id; }).map(function (s) {
+              var s2 = Object.assign({}, s);
+              s2.profile = name;
+              s2._pid = s.id;
+              return s2;
+            });
+          });
+      });
+      Promise.all(jobs).then(function (perProfile) {
+        var all = [];
+        var known = {};
+        perProfile.forEach(function (list, i) {
+          var name = profileNames[i];
+          known[name] = {};
+          list.forEach(function (s) { if (s._pid) known[name][s._pid] = true; });
+          all = all.concat(list);
+        });
+        knownSessions = known;
+        // most recently active sessions first, cap ~6 for detail fetches
+        all.sort(function (a, b) { return activeTs(b) - activeTs(a); });
+        var picked = all.slice(0, 6);
+        var detailJobs = picked.map(function (s) {
+          return getJSON(base + '/' + SESSIONS_PATH + '/' + encodeURIComponent(s._pid) +
+            '/messages?profile=' + encodeURIComponent(s.profile))
+            .then(function (d) {
+              s._messages = (d && d.messages) || [];
+              return s;
+            });
+        });
+        return Promise.all(detailJobs).then(function () {
+          var next = [];
+          picked.forEach(function (s) { next = next.concat(entriesFromMessages(s)); });
+          next.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+          feed = next.slice(0, 80);
+          refreshing = false;
+        });
+      }).catch(function () { refreshing = false; });
+    }
+
+    // ---- live commands (POST / PATCH to the real board) ----
     function findTaskById(id) {
       for (var i = 0; i < tasks.length; i++) if (String(tasks[i].id) === String(id)) return tasks[i];
       return null;
     }
-    // Refresh the live board into the stable `tasks` array (same object, so the
-    // scene's captured reference sees updates). Returns true when real board
-    // took over; false keeps the snapshot/previous state and marks simulated.
-    function refreshTasks() {
-      var d = kanbanRequest('GET', '/board');
-      if (!d) return false;
-      var live = [];
-      (d.columns || []).forEach(function (col) {
-        (col.tasks || []).forEach(function (t) { live.push(fromHermesTask(t)); });
-      });
-      tasks.splice(0, tasks.length);
-      for (var i = 0; i < live.length; i++) tasks.push(live[i]);
-      bus.setMode('real');
-      bus.emit(envelope('bridge.mode', { mode: 'real' }));
-      return true;
+    function kanbanRequest(method, suffix, body) {
+      try {
+        if (typeof XMLHttpRequest === 'undefined') return null;
+        var xhr = new XMLHttpRequest();
+        xhr.open(method, base + '/' + KANBAN_BASE + suffix, false);
+        xhr.withCredentials = true;
+        var h = buildHeaders({ 'Content-Type': 'application/json' });
+        var t = sessionToken;
+        if (t) h['Authorization'] = 'Bearer ' + t;
+        for (var k in h) xhr.setRequestHeader(k, h[k]);
+        xhr.send(body !== undefined ? JSON.stringify(body) : null);
+        if (xhr.status < 200 || xhr.status >= 300) return null;
+        return JSON.parse(xhr.responseText);
+      } catch (e) {
+        return null;
+      }
     }
-
     function createTask(input) {
       input = input || {};
       var payload = { title: (input.title || '').trim() || 'Untitled task' };
@@ -448,10 +555,9 @@
       if (input.body) payload.body = input.body;
       var d = kanbanRequest('POST', '/tasks', payload);
       if (!d || !d.task) {
-        // fallback: mirror the simulated adapter's local create
-        var f = { id: input.id != null ? input.id : Date.now(), title: payload.title, who: input.who || 'unassigned', col: input.col || 'todo', startedAt: input.startedAt || null };
+        var f = { id: input.id != null ? input.id : Date.now(), title: payload.title, who: input.who || 'unassigned', status: 'todo', col: 'todo', startedAt: input.startedAt || null };
         tasks.push(f);
-        bus.emit(envelope('task.created', { id: f.id, title: f.title, who: f.who, col: f.col }));
+        bus.emit(envelope('task.created', { id: f.id, title: f.title, who: f.who, col: 'todo' }));
         return f;
       }
       if (!findTaskById(d.task.id)) tasks.push(fromHermesTask(d.task));
@@ -470,27 +576,19 @@
       }
       var t = fromHermesTask(d.task);
       var cur = findTaskById(t.id);
-      if (cur) { cur.who = t.who; cur.col = t.col; cur.startedAt = t.startedAt; cur.real = t.real; t = cur; }
+      if (cur) { cur.who = t.who; cur.col = t.col; cur.status = t.status; cur.startedAt = t.startedAt; cur.real = t.real; t = cur; }
       else tasks.push(t);
       bus.emit(envelope('task.assigned', { id: t.id, who: t.who }));
       return t;
     }
     function talk(profile, text) {
       if (!profile || !text) return Promise.resolve(false);
-      // D4: send a real instruction to the profile's session. The exact
-      // profile-turn route is deployment-specific, so it is configurable:
-      //   window.HERMES_TALK_PATH   default '/api/chat'
-      // Body: { profile, message }. Falls back to a visible offline ack.
-      var path = (global && global.HERMES_TALK_PATH) || '/api/chat';
       bus.emit(envelope('thinking.delta', { name: profile, text: '⚡ ' + text }));
+      var path = (global && global.HERMES_TALK_PATH) || '/api/chat';
       try {
         if (typeof fetch === 'function' && sessionToken) {
           return fetch(statusOrigin + path, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer ' + sessionToken
-            },
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + sessionToken },
             body: JSON.stringify({ profile: profile, message: text })
           }).then(function (r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -509,80 +607,29 @@
       setTimeout(function () { bus.emit(envelope('message.delta', { from: profile, to: 'you', text: 'ack (offline adapter stub).' })); }, 600);
       return Promise.resolve(false);
     }
-    // ---- live event bridge (D5) --------------------------------------------
-    // Subscribe to the dashboard WebSocket so scene updates are event-driven.
-    // Falls back to polling when the socket is unavailable (offline, no token,
-    // or a drop), and reconnects with exponential backoff.
-    var ws = null;
-    var wsRetry = 0;
-    var pollTimer = null;
-    var reconnectTimer = null;
-    var OFFICE_EVENTS = {
-      'agent.state': 1, 'agent.context': 1, 'context.update': 1,
-      'task.created': 1, 'task.started': 1, 'task.completed': 1, 'task.assigned': 1,
-      'message.delta': 1, 'thinking.delta': 1, 'reasoning.delta': 1, 'tool.start': 1
-    };
-    function wsUrl() {
-      if (!sessionToken) return null;
-      var proto = (String(statusOrigin).indexOf('https') === 0) ? 'wss:' : 'ws:';
-      var host = String(statusOrigin).replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-      return proto + '//' + host + '/api/ws?token=' + encodeURIComponent(sessionToken);
-    }
-    // Tolerant mapper: accept {type,data}, {kind,payload} or a data.type shape.
-    function mapServerEvent(msg) {
-      if (!msg || typeof msg !== 'object') return null;
-      var t = msg.type || msg.kind || (msg.data && msg.data.type) || '';
-      if (!OFFICE_EVENTS[t]) return null;
-      return envelope(t, msg.data || msg.payload || {}, msg.ts || Date.now());
-    }
+
     function startPolling() {
-      if (pollTimer) return;
-      pollTimer = setInterval(function () { refreshRoster(); refreshTasks(); }, 15000);
-    }
-    function connectBridge() {
-      if (typeof WebSocket === 'undefined') { startPolling(); return; }
-      var url = wsUrl();
-      if (!url) { startPolling(); return; }
-      try { ws = new WebSocket(url); } catch (e) { startPolling(); return; }
-      ws.onopen = function () {
-        wsRetry = 0;
-        bus.setMode('real');
-        bus.emit(envelope('bridge.mode', { mode: 'real' }));
-        console.info('[source] hermes bridge: websocket connected');
-      };
-      ws.onmessage = function (ev) {
-        var msg = null;
-        try { msg = JSON.parse(ev.data); } catch (e) { return; }
-        var mapped = mapServerEvent(msg);
-        if (mapped) bus.emit(mapped);
-      };
-      ws.onclose = function () {
-        ws = null;
-        // The socket is only the live feed. Keep whatever the data layer
-        // reports (roster/tasks set 'real' when they reach the dashboard);
-        // polling keeps the board fresh while the socket is down.
-        startPolling();
-        var delay = Math.min(30000, 1000 * Math.pow(2, wsRetry++));
-        clearTimeout(reconnectTimer);
-        reconnectTimer = setTimeout(connectBridge, delay);
-      };
-      ws.onerror = function () { try { if (ws) ws.close(); } catch (e) { /* noop */ } };
+      if (started) return;
+      started = true;
+      // immediate first pass (sync where possible so the first render is real)
+      refreshProfiles();
+      refreshTasks();
+      refreshMessages();
+      // then poll: roster 15s, tasks 3s, messages 5s
+      timers.push(setInterval(refreshMessages, 5000));
+      timers.push(setInterval(refreshTasks, 3000));
+      timers.push(setInterval(refreshProfiles, 15000));
     }
 
     function start() {
-      if (!bus.getMode() || bus.getMode() === 'simulated') {
-        bus.setMode('simulated');
-      }
-      refreshRoster();
-      refreshTasks();
-      connectBridge();
+      if (!started) startPolling();
     }
 
     return {
       adapter: 'hermes',
-      roster: function () { if (!lastStatus) refreshRoster(); return roster; },
+      roster: function () { if (!roster.length) refreshProfiles(); return roster; },
       tasks: function () { refreshTasks(); return tasks; },
-      messages: function () { return messages; },
+      messages: function () { refreshMessages(); return feed; },
       createTask: createTask,
       assign: assign,
       talk: talk,
@@ -590,7 +637,7 @@
       start: start,
       getMode: function () { return bus.getMode(); },
       getState: function () {
-        return { adapter: 'hermes', base: base, mode: bus.getMode(), roster: roster, tasks: tasks, messages: messages };
+        return { adapter: 'hermes', base: base, mode: bus.getMode(), roster: roster, tasks: tasks, messages: feed, knownSessions: knownSessions };
       }
     };
   }
@@ -598,10 +645,7 @@
   // ---- factory + default instance ----
   // Resolve the session/source token from the frame chain: the plugin iframe's
   // own window, then the dashboard parent (same-origin), then the top frame.
-  // The dashboard SPA exposes the token at window.__HERMES_SESSION_TOKEN__; the
-  // standalone / harness path reads window.HERMES_DASHBOARD_SESSION_TOKEN.
   function discoverToken() {
-    // Desktop host passes ?token=... on the iframe URL.
     try {
       var q = String((global.location && global.location.search) || '');
       var m = /[?&]token=([^&]+)/.exec(q);
@@ -620,32 +664,38 @@
 
   function create(options) {
     options = options || {};
-    // When loaded inside the dashboard with a session token available on a
-    // parent frame, default to the live hermes adapter; otherwise stay
-    // simulated (fully offline) unless an explicit adapter was requested.
     var discovered = discoverToken();
-    var requested = options.adapter || global.HERMES_SOURCE_ADAPTER || '';
-    // Embedded in the dashboard? /api/status is public, so real data needs no
-    // token — default to the live adapter whenever we are served from a
-    // dashboard plugin path. Standalone / file:// stays simulated.
+    // ?source=simulated (or window.HERMES_SOURCE_ADAPTER) is the ONLY way to
+    // select the offline fixture/demo adapter explicitly. Absent that, live
+    // `hermes` wins whenever the page is served by the dashboard.
+    var sourceParam = '';
+    try {
+      var q = String((global.location && global.location.search) || '');
+      var qm = /[?&]source=([^&]+)/.exec(q);
+      if (qm) sourceParam = qm[1];
+    } catch (e) { /* ignore */ }
+    var requested = options.adapter || global.HERMES_SOURCE_ADAPTER || sourceParam || '';
+    // Live adapter is the default whenever the page is served by the dashboard
+    // (a /dashboard-plugins/... or /plugins/... path) or a session token is in
+    // scope. The simulated fixture is ONLY an explicit offline/demo choice.
     var embedded = false;
     try {
       var p = String((global.location && global.location.pathname) || '');
       embedded = p.indexOf('/dashboard-plugins/') === 0 || p.indexOf('/plugins/') === 0;
     } catch (e) { /* ignore */ }
     var adapterName = requested || ((embedded || discovered) ? 'hermes' : DEFAULT_ADAPTER);
-    var fixtureUrl = options.fixtureUrl || global.HERMES_SOURCE_FIXTURE || DEFAULT_FIXTURE;
-    var doc = loadFixture(fixtureUrl);
-    if (adapterName === 'hermes') {
-      return HermesAdapter({
-        doc: doc,
-        base: options.base || global.HERMES_API_BASE || DEFAULT_BASE,
-        statusOrigin: options.statusOrigin,
-        user: options.user, pass: options.pass,
-        sessionToken: options.sessionToken || discovered
-      });
+    // The fixture is fetched ONLY for the simulated adapter. Live mode never
+    // touches it, so nothing demo leaks into the real dashboard UI.
+    if (adapterName === 'simulated') {
+      var fixtureUrl = options.fixtureUrl || global.HERMES_SOURCE_FIXTURE || DEFAULT_FIXTURE;
+      return SimulatedAdapter(loadFixture(fixtureUrl));
     }
-    return SimulatedAdapter(doc);
+    return HermesAdapter({
+      base: options.base || global.HERMES_API_BASE || DEFAULT_BASE,
+      statusOrigin: options.statusOrigin,
+      user: options.user, pass: options.pass,
+      sessionToken: options.sessionToken || discovered
+    });
   }
 
   var current = global.source || create();
