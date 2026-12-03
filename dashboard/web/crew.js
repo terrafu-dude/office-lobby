@@ -179,7 +179,9 @@
   // content type/extension is irrelevant to parsing.
   function load(url) {
     if (!THREE_OK) return Promise.reject(new Error('THREE not loaded'));
-    return fetch(url, { cache: 'force-cache' })
+    // no-store: a cached 404 (art not built yet) must not stick after the
+    // importer has run and the files exist.
+    return fetch(url, { cache: 'no-store' })
       .then(function (r) { if (!r.ok) throw new Error(url + ' -> HTTP ' + r.status); return r.arrayBuffer(); })
       .then(function (buf) {
         var gl = parseGLB(buf);
