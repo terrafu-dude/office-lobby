@@ -1406,11 +1406,10 @@
   // the agent menu: working = on a task (walking/interacting/thinking); idle =
   // settled (idle/resting/seeking). Every agent falls into exactly one bucket
   // so the three numbers always sum to the profile count.
-  // Real work, not animation. An agent counts as "working" only when it owns a
-  // running/ready kanban task, or its profile produced live session output in
-  // the last 10 minutes. Previously any walking/interacting animation counted,
-  // so agents with no task showed as working.
-  const WORK_FRESH_MS = 5 * 60 * 1000;
+  // Working means WORK: an agent is "working" only when it owns a kanban task in
+  // running/ready. Nothing else counts — not the walk/interact animation, and
+  // not recent session chatter (a profile that answered a chat message has no
+  // task, so it is idle).
   function agentWork(a) {
     if (!a || !a.def) return null;
     const name = a.def.name;
@@ -1420,16 +1419,6 @@
           (t.who === name || t.assignee === name) &&
           (t.col === 'running' || t.col === 'ready' || t.status === 'running'));
         if (t) return { kind: 'task', label: t.title || 'a task' };
-      }
-      if (typeof messages !== 'undefined' && messages) {
-        const now = Date.now();
-        for (let i = 0; i < messages.length; i++) {
-          const m = messages[i];
-          if (m.from !== name) continue;
-          const ts = m.ts ? m.ts * 1000 : null;
-          if (ts && now - ts < WORK_FRESH_MS) return { kind: 'live', label: String(m.text || '').slice(0, 80) };
-          break;                                   // newest first: no need to scan on
-        }
       }
     } catch (e) { /* during boot the stores may not exist yet */ }
     return null;
