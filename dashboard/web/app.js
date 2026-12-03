@@ -1475,6 +1475,89 @@
   // border) with depthTest:false so it never hides behind furniture; it fades
   // out beyond ~28 world units. The ring is a soft role-coloured ring on the
   // floor (≈0.55 m, "2 px" livery) tinted from ROLE_COLORS.
+
+  // ---------- Voxel Office Crew: animated character models ----------
+  // "Art: Voxel Office Crew by Wild Ember Goods" (see CREDITS.md). GLBs carry a
+  // node rig plus idle/walk/run/sit/sit_type/wave/cheer/talk clips; crew.js reads
+  // them with the vendored three core build (no GLTFLoader dependency).
+  const CREW_DIR = 'assets/crew/';
+  const CREW_CAST = { default: 'Atlas', coder: 'Byte', researcher: 'Nova', sysop: 'Sentry', writer: 'Quill' };
+  const CREW_EXTRA = ['Echo', 'Forge', 'Pulse', 'Tally', 'Dock'];
+
+  function applyCrewModel(agent, model) {
+    if (!model || !model.scene) return false;
+    const g = agent.mesh;
+    // Drop the primitive body parts but keep the carried-paper group.
+    for (let i = g.children.length - 1; i >= 0; i--) {
+      const c = g.children[i];
+      if (c.isMesh) g.remove(c);
+    }
+    const inst = model.scene.clone(true);
+    // Model is authored at ~1.8 m with feet at the origin, facing +Z — the same
+    // convention the walk code uses (rotation.y = atan2(dx, dz)).
+    const h = model.height || 1.8;
+    inst.scale.setScalar(1.8 / h);
+    inst.position.y = 0;
+    g.add(inst);
+    g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; o.userData.agentRef = true; } });
+    agent.crew = true;
+    agent.crewModel = model;
+    agent.mixer = new THREE.AnimationMixer(inst);
+    agent.actions = {};
+    model.clips.forEach(clip => {
+      const act = agent.mixer.clipAction(clip);
+      act.loop = THREE.LoopRepeat;
+      act.clampWhenFinished = false;
+      agent.actions[clip.name] = act;
+    });
+    agent.crewAction = null;
+    return true;
+  }
+
+  function crewActionFor(agent) {
+    if (agent.state === 'walking') return 'walk';
+    // Only sit where there is something to sit ON: an assigned chair (seated)
+    // or the lounge sofa. An agent standing at a desk keeps the standing idle
+    // pose — playing a sit clip in open floor looked like sitting on air.
+    if (agent.state === 'seated') {
+      return doingFor(agent.def.name).length ? 'sit_type' : 'sit';
+    }
+    if (agent.state === 'interacting' && agent.intent && agent.intent.id === 'lobby') {
+      return 'sit';
+    }
+    return 'idle';
+  }
+
+  function updateCrewAnim(agent, dt) {
+    if (!agent.mixer) return;
+    agent.mixer.update(dt);
+    const want = crewActionFor(agent);
+    if (agent.crewAction === want) return;
+    const next = agent.actions[want] || agent.actions.idle;
+    if (!next) return;
+    const prev = agent.crewAction ? agent.actions[agent.crewAction] : null;
+    next.reset();
+    next.setEffectiveWeight(1);
+    next.setEffectiveTimeScale(1);
+    next.fadeIn(0.22).play();
+    if (prev && prev !== next) prev.fadeOut(0.22);
+    agent.crewAction = want;
+  }
+
+  function loadCrew() {
+    if (!window.Crew) return;
+    const want = {};
+    agents.forEach((a, i) => { want[CREW_CAST[a.def.name] || CREW_EXTRA[i % CREW_EXTRA.length]] = true; });
+    Object.keys(want).forEach(name => {
+      window.Crew.load(CREW_DIR + name + '.json').then(model => {
+        agents.forEach(a => {
+          const target = CREW_CAST[a.def.name] || null;
+          if (target === name && !a.crew) applyCrewModel(a, model);
+        });
+      }).catch(err => console.warn('[crew] ' + name + ' failed to load:', err && err.message));
+    });
+  }
+
   const _labelCache = {};
   function labelEntry(name) {
     if (_labelCache[name]) return _labelCache[name];
@@ -2066,6 +2149,7 @@
     }
     agent.bubbleTimer = anyActive ? Math.max(0, ...agent.bubbles.map(b => b.timer)) : 0;
     agent.bobPhase += dt * 8;
+    updateCrewAnim(agent, dt);
 
     switch (agent.state) {
       case 'idle':
@@ -2105,8 +2189,9 @@
           const targetRot = Math.atan2(dx, dz);
           agent.mesh.rotation.y = lerpAngle(agent.mesh.rotation.y, targetRot, Math.min(1, dt * 10));
         }
-        // bob while walking
-        agent.mesh.position.y = Math.abs(Math.sin(agent.bobPhase)) * 0.08;
+        // bob while walking (procedural stand-in only; the crew walk clip
+        // already animates the body)
+        if (!agent.crew) agent.mesh.position.y = Math.abs(Math.sin(agent.bobPhase)) * 0.08;
         break;
       }
       case 'interacting':
@@ -4515,6 +4600,8 @@
   // setTimeout-driven (not requestAnimationFrame) so the simulation keeps
   // running even when rAF is throttled (background tabs, headless Chromium).
   let last = performance.now();
+  loadCrew();   // agents exist by now; models attach asynchronously
+
   function loop() {
     const now = performance.now();
     const dt = Math.min(0.05, (now - last) / 1000);

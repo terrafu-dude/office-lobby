@@ -18,6 +18,29 @@
   Used for body text and lists. Vendored at `dashboard/web/assets/fonts/silkscreen-400.woff2` / `silkscreen-700.woff2`, license at `OFL-Silkscreen.txt`.
 - Both fonts are served from this plugin — the app makes **no request to Google Fonts or any CDN** at runtime.
 
+## Characters — Voxel Office Crew
+
+The animated agents in the office are from the **Voxel Office Crew** asset pack.
+
+- **Author:** Wild Ember Goods — <https://wild-ember-goods.itch.io>
+- **Pack:** *Voxel Office Crew* — 10 animated voxel office characters
+- **License:** see [`dashboard/web/assets/crew/LICENSE.txt`](dashboard/web/assets/crew/LICENSE.txt) (bundled verbatim with the assets). Summary:
+  - ✅ Use in unlimited personal and commercial projects (games, apps, videos, prototypes)
+  - ✅ Modify, recolor and combine with other art
+  - ✅ Credit appreciated but **not required** — we credit anyway, as above
+  - ❌ Do not resell, redistribute or share the assets (modified or not) as an asset pack, model pack, sprite sheet or standalone files
+  - ❌ Not for NFTs, and not for training AI models
+  - ❌ Do not claim the original artwork as your own
+- **Used in:** `dashboard/web/assets/crew/` — the five characters cast in the office
+  (`Atlas` → default, `Byte` → coder, `Nova` → researcher, `Sentry` → sysop, `Quill` → writer).
+  All ten GLBs ship so a fleet with more profiles can use the rest.
+- **Modifications:** none to the artwork. The app only imports the GLBs and drives their
+  bundled clips (`idle`, `walk`, `sit`, `sit_type`, plus `run`/`wave`/`cheer`/`talk` available).
+- **Format note:** the files keep their original GLB bytes but are stored with a `.json`
+  extension, because the Hermes dashboard only serves an allowlist of static suffixes
+  (`.json` yes, `.glb` no). `dashboard/web/crew.js` reads them as binary containers; nothing
+  is converted or re-encoded. The pack's own `README.txt` is bundled alongside the assets.
+
 ## Software
 
 - [three.js](https://threejs.org/) — MIT (vendored at `web/vendor/three.min.js`).

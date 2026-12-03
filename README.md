@@ -16,6 +16,7 @@ It is one three.js app, used by two hosts: the same document runs inside both th
 - **Voxel furniture catalogue** — 119 voxel models (chairs, couches, tables, cubicles, cabinets, plants, electronics) that you can place anywhere.
 - **Retro pixel UI** — blocky Press Start 2P / Silkscreen type, a 16-colour palette, hard-edged game panels, scanline CRT overlay, chiptune sound effects (all generated locally, no CDN), a boot screen and keyboard-driven menus.
 - **Design editor** — a grid for major furniture; free placement and stacking for props; rotation; wall-mounting; undo/redo; camera presets.
+- **Animated crew** — agents are voxel characters from the *Voxel Office Crew* pack, with idle, walk, sit and typing animations driven by what they are actually doing.
 - **Assign seats** — click any chair or cubicle and give it to an agent; they walk over, sit down, and stay there. Seats survive a reload.
 - **Pathfinding** — agents walk with A* around furniture, into cubicles through their open side, never cut corners, and repath automatically when the layout changes.
 - **Live data** — the roster comes from `/api/profiles`, the board from the real Hermes kanban (all eight columns), and messages and reasoning thoughts from your actual sessions. No demo data.
@@ -79,6 +80,9 @@ cd dashboard/web && python3 -m http.server 8080   # standalone demo, no Hermes r
 ```
 
 ## Credits
+
+- **Voxel Office Crew** (animated agents) by **Wild Ember Goods** — <https://wild-ember-goods.itch.io>. Credit appreciated, not required; see [CREDITS.md](CREDITS.md) and `dashboard/web/assets/crew/LICENSE.txt`.
+
 
 3D models: **MariaIsMe**, *3D Voxel Office Pack*, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The models are unmodified. Three.js is MIT licensed. Full attribution is in [CREDITS.md](CREDITS.md).
 
