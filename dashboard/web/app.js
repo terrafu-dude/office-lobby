@@ -1647,11 +1647,8 @@
     // just extends its lifetime — no second bubble, no stutter.
     const lastB = agent.bubbles[agent.bubbles.length - 1];
     if (lastB && lastB.timer > 0 && lastB.text === text && lastB.kind === kind) {
-      lastB.timer = Math.max(lastB.timer, seconds);
-      lastB.live = !!live;
-      agent.bubbleTimer = lastB.timer;
-      agent.bubbleText = text;
-      agent.bubbleKind = kind;
+      // Same text already on screen: ignore. Extending the timer here let a
+      // repeated poll/status emit hold a bubble open indefinitely.
       return;
     }
     // Cap at 2 bubbles per agent: drop the oldest live one before adding.
@@ -3699,6 +3696,13 @@
           if (!anc || op <= 0.01) { b.div.style.opacity = '0'; b._placed = false; return; }
           const w = Math.max(60, b.div.offsetWidth || 160);
           const h = Math.max(24, b.div.offsetHeight || 30);
+          // The tail must stay on the agent's head. If the box would have to be
+          // pushed sideways to fit, hide it instead of sliding it away from the
+          // agent it belongs to.
+          const rightLimit = (railOpen ? window.innerWidth - RAIL_W : window.innerWidth) - 8;
+          if (anc.x - w / 2 < 8 || anc.x + w / 2 > rightLimit) {
+            b.div.style.opacity = '0'; b._placed = false; return;
+          }
           _items.push({
             kind: 'bubble', b, a, prio: PRAGMA[kind] == null ? 1 : PRAGMA[kind],
             w, h, op, cx: anc.x, cy: anc.y - h / 2, placed: false, fade: false,
@@ -4112,15 +4116,20 @@
       }
       // Priority: thought + message (2 bubbles). A tool call fills the second
       // slot only when there's no real message yet.
-      const want = [thought, msg, tool].filter(Boolean).slice(0, 2);
-      const bubs = a.bubbles || (a.bubbles = []);
-      for (let j = bubs.length - 1; j >= 0; j--) {
-        if (bubs[j].live) { try { if (bubs[j].div && bubs[j].div.parentNode) bubs[j].div.parentNode.removeChild(bubs[j].div); } catch (e) {} bubs.splice(j, 1); }
-      }
-      want.forEach(m => {
-        const kind = m.kind === 'thought' ? 'thought' : (m.kind === 'tool' ? 'tool' : 'chat');
-        setBubble(a, m.text, kind, 6, true);
-      });
+      // ONE transient bubble per agent, and only for something that just
+      // arrived. This poll used to delete and re-create every live bubble on
+      // each tick with a fresh 6 s timer, so a single old message stayed on
+      // screen forever.
+      const pick = msg || thought || tool;
+      if (!pick) return;
+      const ageSec = pick.ts ? (Date.now() / 1000 - pick.ts) : 0;
+      if (ageSec > 900) return;                       // stale history: log it, don't bubble it
+      const liveKey = [pick.from, pick.at, pick.kind, String(pick.text || '').slice(0, 48)].join('|');
+      if (a._lastLiveKey === liveKey) return;         // already shown once; let the timer run out
+      a._lastLiveKey = liveKey;
+      const kind = pick.kind === 'thought' ? 'thought' : (pick.kind === 'tool' ? 'tool' : 'chat');
+      const ttl = kind === 'thought' ? 5 : (kind === 'tool' ? 3.5 : 6);
+      setBubble(a, pick.text, kind, ttl, true);
     });
   }
 
@@ -4187,11 +4196,9 @@
           a.state = 'interacting';
           a.stateTimer = 2 + Math.random() * 2;
           a.task = d.task || 'working…';
-          setBubble(a, a.task, 'thinking', 2.2);
         } else if (s === 'thinking') {
           a.state = 'thinking';
           a.stateTimer = 1.5 + Math.random() * 2;
-          if (d.task) setBubble(a, d.task, 'thinking', 2);
         } else {
           a.state = 'idle';
           a.stateTimer = 0.5 + Math.random();
