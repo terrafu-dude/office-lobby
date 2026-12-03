@@ -6,7 +6,7 @@
   'use strict';
 
   // ---------- Config ----------
-  const GRID_W = 16, GRID_H = 12;      // grid cells
+  const GRID_W = 26, GRID_H = 18;      // grid cells
   const CELL = 1.0;                      // world units per cell
   const FLOOR_Y = 0;
   const STORAGE_KEY = 'hermes-office-layout-v1';
@@ -258,15 +258,15 @@
   }
 
   // ---------- Lights ----------
-  const hemi = new THREE.HemisphereLight(0xcfd8ff, 0x3a2f28, 0.95);
+  const hemi = new THREE.HemisphereLight(0xcfd8ff, 0x3a2f28, 1.25);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff2d9, 1.6);
-  sun.position.set(8, 16, 6);
+  const sun = new THREE.DirectionalLight(0xfff2d9, 1.95);
+  sun.position.set(14, 24, 10);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -16; sun.shadow.camera.right = 16;
-  sun.shadow.camera.top = 16; sun.shadow.camera.bottom = -16;
-  sun.shadow.camera.far = 50;
+  sun.shadow.camera.left = -26; sun.shadow.camera.right = 26;
+  sun.shadow.camera.top = 26; sun.shadow.camera.bottom = -26;
+  sun.shadow.camera.far = 70;
   scene.add(sun);
 
   // ---------- Materials (voxel-ish, flat) ----------
@@ -804,75 +804,197 @@
   // Designed default office: cubicle pods (east), open desks (west), lounge,
   // coffee station and copy corner (south). `rot` orients a model (chairs face
   // their desk, couch faces the room); `y` lifts countertop items onto a surface.
+  // Designed default office on a 26x18 grid (bigger room): three private
+  // offices on the west wall (pods open east), two back-to-back cubicle
+  // blocks of four pods (north half opens north, south half opens south, so
+  // every seat is reached from an aisle), an open office of facing desk rows,
+  // a lounge with two couches facing a coffee table, and a copy corner where
+  // the printer sits on a table and the cabinets face the aisle.
   const MODEL_LAYOUT = [
-    // ---- cubicle pods: 3x3 cells, open side faces south (+Z) ----
-    // White / Light variants only (the room previously read as one brown mass;
-    // the open desks + pod tables stay brown so the pods read as separate zones).
-    { type: 'm:Cubicles/Office_Cubicle_White_01',   cx: 9,  cz: 1 },
-    { type: 'm:Cubicles/Office_Cubicle_White_02',   cx: 12, cz: 1 },
-    { type: 'm:Cubicles/Office_Cubicle_Light_01',   cx: 9,  cz: 5 },
-    { type: 'm:Cubicles/Office_Cubicle_Light_02',   cx: 12, cz: 5 },
-    // desks inside the pods (the cubicle models are hollow shells)
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 9,  cz: 1 },
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 12, cz: 1 },
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 9,  cz: 5 },
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 12, cz: 5 },
-    // monitors on those desks (screens toward the seat, i.e. south)
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 10, cz: 1, y: 1.1, rot: 0 },
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 13, cz: 1, y: 1.1, rot: 0 },
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 10, cz: 5, y: 1.1, rot: 0 },
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 13, cz: 5, y: 1.1, rot: 0 },
-    // chairs at the pod entrances, rotated so the back faces south -> facing north
-    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 10, cz: 2, rot: 180 },
-    { type: 'm:Chairs/Office_Chair_White_01', cx: 13, cz: 2, rot: 180 },
-    { type: 'm:Chairs/Office_Chair_Black_01', cx: 10, cz: 6, rot: 180 },
-    { type: 'm:Chairs/Office_Chair_Brown_02', cx: 13, cz: 6, rot: 180 },
-
-    // ---- open desks (west) ----
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 0, cz: 2 },
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 4, cz: 2 },
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 0, cz: 5 },
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 4, cz: 5 },
-    { type: 'm:Chairs/Office_Chair_Brown_03', cx: 1, cz: 3, rot: 180 },
-    { type: 'm:Chairs/Office_Chair_White_02', cx: 5, cz: 3, rot: 180 },
-    { type: 'm:Chairs/Office_Chair_Brown_04', cx: 1, cz: 6, rot: 180 },
-    { type: 'm:Chairs/Office_Chair_White_03', cx: 5, cz: 6, rot: 180 },
-    // writing stations: monitor + paper on two of the open desks
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 1, cz: 2, y: 1.1, rot: 0 },
-    { type: 'm:Misc/Office_Misc_Papers', cx: 2, cz: 2, y: 1.12 },
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 5, cz: 5, y: 1.1, rot: 0 },
-    { type: 'm:Misc/Office_Misc_Notebook', cx: 4, cz: 5, y: 1.12 },
-
-    // ---- lounge (south-west) ----
-    { type: 'm:Chairs/Office_Couch_Brown_01', cx: 0, cz: 9, rot: 180 },
-    { type: 'm:Tables/Office_Table_Coffee_01_Black', cx: 1, cz: 8 },
-    { type: 'm:Misc/Office_Misc_Plant_01', cx: 0, cz: 11 },
-    { type: 'm:Misc/Office_Misc_Plant_02', cx: 3, cz: 11 },
-
-    // ---- coffee station (counter-height appliances on the table) ----
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 6, cz: 9 },
-    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Machine_01', cx: 6, cz: 9, y: 1.1 },
-    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Mug', cx: 7, cz: 9, y: 1.1 },
-    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Pot_01', cx: 8, cz: 9, y: 1.1 },
-
-    // ---- meeting nook (south-east) ----
-    { type: 'm:Tables/Office_Table_Brown_3x1_02', cx: 9, cz: 10 },
-    { type: 'm:Chairs/Office_Chair_Black_02', cx: 9,  cz: 9,  rot: 0 },
-    { type: 'm:Chairs/Office_Chair_White_04', cx: 11, cz: 11, rot: 180 },
-
-    // ---- copy corner (south-east) ----
-    { type: 'm:Misc/Electronics/Office_Misc_Printer', cx: 14, cz: 10 },
-    { type: 'm:Misc/Office_Misc_Cabinet_01', cx: 15, cz: 9 },
-    { type: 'm:Misc/Office_Misc_Cabinet_02', cx: 15, cz: 7, rot: 270 },
-    { type: 'm:Misc/Trashcans/Office_Misc_Trashcan_Small_01', cx: 13, cz: 11 },
-
-    // ---- plants + wall decor (wall-mounts: flush back face on the wall plane,
-    // facing into the room; y is the visual-centre height, 0.9..2.3) ----
-    { type: 'm:Misc/Office_Misc_Plant_01', cx: 15, cz: 0 },
-    { type: 'm:Misc/Office_Misc_Plant_02', cx: 8, cz: 11 },
-    { type: 'm:Misc/Electronics/Office_Misc_TV_Wall_01', cx: 4, cz: 0, y: 1.6 },
-    { type: 'm:Misc/Office_Misc_Wall_Clock_01', cx: 7, cz: 0, y: 1.9 },
-    { type: 'm:Misc/Office_Misc_PictureFrame_01', cx: 1, cz: 0, y: 1.8 },
+    // poffice
+    { type: 'm:Cubicles/Office_Cubicle_White_01', cx: 0, cz: 1, rot: 90 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 0, cz: 1 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 1, cz: 1, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 1, cz: 2, rot: 180 },
+    // poffice
+    { type: 'm:Cubicles/Office_Cubicle_White_02', cx: 0, cz: 4, rot: 90 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 0, cz: 4 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 1, cz: 4, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_White_01', cx: 1, cz: 5, rot: 180 },
+    // poffice
+    { type: 'm:Cubicles/Office_Cubicle_White_03', cx: 0, cz: 7, rot: 90 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 0, cz: 7 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 1, cz: 7, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Black_01', cx: 1, cz: 8, rot: 180 },
+    // cabinet
+    { type: 'm:Misc/Office_Misc_Cabinet_01', cx: 2, cz: 3, rot: 270 },
+    // plant
+    { type: 'm:Misc/Office_Misc_Plant_02', cx: 2, cz: 6 },
+    // cabinet
+    { type: 'm:Misc/Office_Misc_Cabinet_02', cx: 2, cz: 9, rot: 270 },
+    // pod
+    { type: 'm:Cubicles/Office_Cubicle_White_01', cx: 6, cz: 2, rot: 180 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 6, cz: 4 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 7, cz: 4, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 7, cz: 3 },
+    // pod
+    { type: 'm:Cubicles/Office_Cubicle_Light_01', cx: 9, cz: 2, rot: 180 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 9, cz: 4 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 10, cz: 4, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_White_01', cx: 10, cz: 3 },
+    // pod
+    { type: 'm:Cubicles/Office_Cubicle_White_02', cx: 6, cz: 5 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 6, cz: 5 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 7, cz: 5, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Black_01', cx: 7, cz: 6, rot: 180 },
+    // pod
+    { type: 'm:Cubicles/Office_Cubicle_Light_02', cx: 9, cz: 5 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 9, cz: 5 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 10, cz: 5, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Brown_02', cx: 10, cz: 6, rot: 180 },
+    // pod
+    { type: 'm:Cubicles/Office_Cubicle_White_01', cx: 15, cz: 2, rot: 180 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 15, cz: 4 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 16, cz: 4, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_White_02', cx: 16, cz: 3 },
+    // pod
+    { type: 'm:Cubicles/Office_Cubicle_Light_01', cx: 18, cz: 2, rot: 180 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 18, cz: 4 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 19, cz: 4, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Black_02', cx: 19, cz: 3 },
+    // pod
+    { type: 'm:Cubicles/Office_Cubicle_White_02', cx: 15, cz: 5 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 15, cz: 5 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 16, cz: 5, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Brown_03', cx: 16, cz: 6, rot: 180 },
+    // pod
+    { type: 'm:Cubicles/Office_Cubicle_Light_02', cx: 18, cz: 5 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 18, cz: 5 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 19, cz: 5, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_White_03', cx: 19, cz: 6, rot: 180 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 6, cz: 10 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 7, cz: 10, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Black_01', cx: 7, cz: 11, rot: 180 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 6, cz: 14 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 7, cz: 14, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_White_02', cx: 7, cz: 13 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 9, cz: 10 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 10, cz: 10, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Brown_02', cx: 10, cz: 11, rot: 180 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 9, cz: 14 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 10, cz: 14, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Black_02', cx: 10, cz: 13 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 12, cz: 10 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 13, cz: 10, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_White_02', cx: 13, cz: 11, rot: 180 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 12, cz: 14 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 13, cz: 14, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Brown_03', cx: 13, cz: 13 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 15, cz: 10 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 16, cz: 10, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Black_02', cx: 16, cz: 11, rot: 180 },
+    // desk
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 15, cz: 14 },
+    // monitor
+    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 16, cz: 14, y: 1.1 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_White_03', cx: 16, cz: 13 },
+    // couch
+    { type: 'm:Chairs/Office_Couch_Brown_01', cx: 1, cz: 13 },
+    { type: 'm:Chairs/Office_Couch_Brown_02', cx: 1, cz: 16, rot: 180 },
+    // coffee-table
+    { type: 'm:Tables/Office_Table_Coffee_01_Black', cx: 2, cz: 14 },
+    // plant
+    { type: 'm:Misc/Office_Misc_Plant_01', cx: 0, cz: 12 },
+    { type: 'm:Misc/Office_Misc_Plant_02', cx: 5, cz: 12 },
+    { type: 'm:Misc/Office_Misc_Plant_01', cx: 5, cz: 17 },
+    // station
+    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 12, cz: 9 },
+    // appliance
+    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Machine_01', cx: 12, cz: 9, y: 1.1 },
+    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Mug', cx: 13, cz: 9, y: 1.1, ox: 0.3 },
+    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Pot_01', cx: 13, cz: 9, y: 1.1, ox: 0.72 },
+    // meeting
+    { type: 'm:Tables/Office_Table_Brown_3x1_02', cx: 21, cz: 8 },
+    // chair
+    { type: 'm:Chairs/Office_Chair_Black_02', cx: 21, cz: 7 },
+    { type: 'm:Chairs/Office_Chair_White_04', cx: 22, cz: 9, rot: 180 },
+    // copy-table
+    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 21, cz: 11 },
+    // printer
+    { type: 'm:Misc/Electronics/Office_Misc_Printer', cx: 21, cz: 11, y: 1.1 },
+    // prop
+    { type: 'm:Misc/Office_Misc_Papers', cx: 22, cz: 11, y: 1.12 },
+    // cabinet
+    { type: 'm:Misc/Office_Misc_Cabinet_01', cx: 24, cz: 12, rot: 270 },
+    { type: 'm:Misc/Office_Misc_Cabinet_02', cx: 24, cz: 13, rot: 270 },
+    // prop
+    { type: 'm:Misc/Trashcans/Office_Misc_Trashcan_Big_01', cx: 21, cz: 14 },
+    // wall
+    { type: 'm:Misc/Office_Misc_Wall_Clock_01', cx: 3, cz: 0, y: 1.9 },
+    { type: 'm:Misc/Office_Misc_Wall_Clock_01', cx: 12, cz: 0, y: 1.9 },
+    { type: 'm:Misc/Office_Misc_Wall_Clock_01', cx: 20, cz: 0, y: 1.9 },
+    { type: 'm:Misc/Office_Misc_Wall_Corkboard_01', cx: 8, cz: 0, y: 1.8 },
+    { type: 'm:Misc/Office_Misc_PictureFrame_01', cx: 16, cz: 0, y: 1.75 },
+    { type: 'm:Misc/Electronics/Office_Misc_TV_Wall_01', cx: 25, cz: 6, rot: 270, y: 1.7 },
+    { type: 'm:Misc/Office_Misc_Wall_Graph', cx: 25, cz: 3, rot: 270, y: 1.65 },
+    { type: 'm:Misc/Electronics/Office_Misc_TV_Wall_02', cx: 0, cz: 13, rot: 90, y: 1.6 },
+    { type: 'm:Misc/Office_Misc_PictureFrame_01', cx: 0, cz: 10, rot: 90, y: 1.7 },
+    { type: 'm:Misc/Office_Misc_Wall_Clock_02', cx: 10, cz: 17, rot: 180, y: 1.9 },
   ];
 
   let nextItemId = 1;
@@ -1465,7 +1587,7 @@
     const mesh = makeAgentMesh(def);
     // Agents must never spawn inside furniture: pick the nearest free cell to
     // the nominal start so an idle agent is never in a blocked cell.
-    const nominal = { cx: 2 + i * 3, cz: 6 };
+    const nominal = { cx: 6 + i * 3, cz: 8 };   // z=8 is the east-west aisle
     const startCell = nearestFree(nominal.cx, nominal.cz) || nominal;
     const { x, z } = cellToWorld(startCell.cx, startCell.cz);
     mesh.position.set(x, 0, z);

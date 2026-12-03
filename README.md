@@ -12,6 +12,7 @@ It is one three.js app, used by two hosts: the same document runs inside both th
 
 ## Features
 
+- **Bigger default office** — a 26x18 floor with three private offices on the west wall, two back-to-back cubicle blocks of four pods (every seat reached from an aisle), an open office of facing desk rows, a lounge with two couches around a coffee table, and a copy corner.
 - **Voxel furniture catalogue** — 119 voxel models (chairs, couches, tables, cubicles, cabinets, plants, electronics) that you can place anywhere.
 - **Retro pixel UI** — blocky Press Start 2P / Silkscreen type, a 16-colour palette, hard-edged game panels, scanline CRT overlay, chiptune sound effects (all generated locally, no CDN), a boot screen and keyboard-driven menus.
 - **Design editor** — a grid for major furniture; free placement and stacking for props; rotation; wall-mounting; undo/redo; camera presets.
