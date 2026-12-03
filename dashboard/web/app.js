@@ -684,6 +684,49 @@
     } catch (e) { console.warn('[catalog] unavailable: ' + e.message); }
     return null;
   })();
+  // Third-party furniture art is NOT distributed with this repo (see
+  // tools/import-catalog.py). Probe once at boot: when the art is missing every
+  // model renders as a blocky placeholder sized from its measured footprint.
+  let CATALOG_ART_OK = null;
+  (function probeCatalogArt() {
+    try {
+      if (!CATALOG || !CATALOG.models || !CATALOG.models.length) { CATALOG_ART_OK = false; return; }
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', CATALOG_BASE + CATALOG.models[0].obj, false);
+      xhr.send(null);
+      CATALOG_ART_OK = xhr.status >= 200 && xhr.status < 300;
+    } catch (e) { CATALOG_ART_OK = false; }
+    if (!CATALOG_ART_OK) console.info('[catalog] art not built — rendering placeholders (python3 tools/import-catalog.py)');
+  })();
+
+  // Role-tinted blocks: same silhouette as the model's measured size so the
+  // layout still reads (rooms, desks, pods) without the pack's art.
+  const PLACEHOLDER_COLORS = {
+    chair: 0x7c6a58, lobby: 0x6d5a7a, desk: 0x8a6a45, copy: 0x8f97a3,
+    study: 0x7a5f43, cooler: 0x5f7d8a, typewriter: 0x6a6f7d, plant: 0x4f8f63
+  };
+  const PLACEHOLDER_DEFAULT = 0x8b93a7;
+  function buildPlaceholder(entry) {
+    const s = (entry && entry.size) || [1, 1, 1];
+    const col = PLACEHOLDER_COLORS[(entry && entry.role)] || PLACEHOLDER_DEFAULT;
+    const g = new THREE.Group();
+    const h = Math.max(0.15, s[1]);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: col, roughness: .92, flatShading: true });
+    const capMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(col).lerp(new THREE.Color(0xffffff), 0.22), roughness: .9, flatShading: true
+    });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(s[0] * 0.9, h, s[2] * 0.9), bodyMat);
+    body.position.y = h / 2;
+    body.castShadow = true; body.receiveShadow = true;
+    g.add(body);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(s[0] * 0.94, 0.05, s[2] * 0.94), capMat);
+    cap.position.y = h + 0.025;
+    cap.castShadow = true;
+    g.add(cap);
+    g.userData.placeholder = true;
+    return g;
+  }
+
   const MODEL_BY_TYPE = {};   // 'm:<id>' -> catalog entry
   const MODEL_CACHE = {};     // obj path -> THREE.Mesh (shared geometry/material)
 
@@ -756,10 +799,14 @@
     const entry = MODEL_BY_TYPE[item.type];
     if (!entry) return g;
     if (MODEL_CACHE[entry.obj]) { g.add(MODEL_CACHE[entry.obj].clone(true)); return g; }
-    // placeholder until the OBJ arrives
-    const ph = box(Math.max(0.3, entry.size[0] * 0.8), 0.12, Math.max(0.3, entry.size[2] * 0.8), M.desk, 0, 0.06, 0, g);
+    // Placeholder until the real model arrives — and permanently when this build
+    // has no pack art (the repo ships none; see tools/import-catalog.py).
+    const ph = buildPlaceholder(entry);
+    g.add(ph);
+    if (CATALOG_ART_OK === false) return g;
     loadModel(entry).then((mesh) => {
-      if (!mesh || !ph.parent) return;
+      if (!mesh) { CATALOG_ART_OK = false; return; }
+      if (!ph.parent) return;
       ph.parent.remove(ph);
       const real = mesh.clone(true);
       real.traverse(o => { o.userData.itemId = item.id; });   // must re-tag: itemId was set on the placeholder only

@@ -23,10 +23,11 @@ It is one three.js app, used by two hosts: the same document runs inside both th
 
 ## Install in Hermes
 
-> **Crew characters are not in the repo.** The *Voxel Office Crew* licence forbids
-> redistributing the models, so they are a build input you supply from your own copy of
-> the pack (see [Build the crew characters](#build-the-crew-characters)). Without that
-> step the office still runs, with the built-in fallback figures.
+> **No third-party art is in this repo.** The furniture pack and the character pack are
+> build inputs you supply from your own copies (see
+> [Build the third-party art](#build-the-third-party-art)). Without them the office still
+> runs: furniture renders as blocky placeholders sized from the catalog, and agents use the
+> built-in fallback figures.
 
 
 Requirements: a Hermes install with the web dashboard enabled. No API keys, no external services, no build step — the 3D assets ship in the repo.
@@ -77,27 +78,39 @@ Without a restart, the Office tab shows "plugin not found" for its assets.
 
 Full architecture notes — data contract, event bridge, game design, milestones — live in [PROJECT.md](PROJECT.md).
 
-## Build the crew characters
+## Build the third-party art
 
-The character models come from the **Voxel Office Crew** pack by Wild Ember Goods and are
-deliberately **not committed**: its licence allows use in projects but forbids sharing the
-assets. Import them from your own copy of the original zip:
+Neither art pack is committed: both are third-party assets that this project is not
+redistributing. Supply your own copies of the original downloads and run the importers.
+Everything they write is git-ignored; the repo keeps only its own metadata
+(`catalog.json`) and code.
+
+### Furniture — 3D Voxel Office Pack by MariaIsMe (CC BY 4.0)
+
+```bash
+python3 tools/import-catalog.py --pack ~/"Downloads/3D Voxel Office Pack - Obj File"
+python3 tools/import-catalog.py --check      # verifies 119/119 models + textures
+```
+
+Writes `<Category>/<Name>.model.json` (the pack's `.obj` + `.mtl` text), the palette PNGs,
+the pack's `README.txt`, and `IMPORT.json` (sizes + sha256) into
+`dashboard/web/assets/catalog/`. Without this step every catalog model renders as a blocky
+placeholder tinted by role and sized from its measured footprint, so layouts still read.
+
+### Characters — Voxel Office Crew by Wild Ember Goods
 
 ```bash
 python3 tools/import-crew.py --zip ~/Downloads/Voxel_Office_Crew.zip
-python3 tools/import-crew.py --check        # verifies 10/10 characters + licence
+python3 tools/import-crew.py --check         # verifies 10/10 characters + licence
 ```
 
-The importer writes into `dashboard/web/assets/crew/` (git-ignored):
+Writes `<Name>.json` (the pack's `.glb` bytes unchanged — the dashboard only serves
+allowlisted suffixes, and `dashboard/web/crew.js` reads them as binary glTF containers),
+the pack's `LICENSE.txt`/`README.txt`, and `IMPORT.json`. It refuses to run without the
+licence file inside the zip. Without this step agents use the built-in fallback figures.
 
-- `<Name>.json` — the pack's `.glb` bytes, unchanged. The dashboard only serves an
-  allowlisted set of static suffixes, so the files carry a `.json` extension;
-  `dashboard/web/crew.js` reads them as binary glTF containers.
-- `LICENSE.txt` / `README.txt` — the pack's own files, verbatim.
-- `IMPORT.json` — sizes and sha256 per character.
-
-It refuses to run without the licence file in the zip, and `--check` exits non-zero when the
-build is missing, so CI or a fresh clone can't ship a half-built asset dir.
+Both `--check` modes exit non-zero when the art is missing, so CI or a fresh clone cannot
+silently ship a half-built asset directory.
 
 ## Development
 
