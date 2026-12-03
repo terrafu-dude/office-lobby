@@ -257,6 +257,13 @@
     if (!followAgent && !camAnim) orbit.radius = CAM_PRESETS[1].radius;
   }
 
+  // Distance fade for labels/bubbles scales with the room: a fixed 28 u
+  // threshold hid every label and bubble once the floor grew to 26x18
+  // (diagonal ~32 u) because the camera sits further back.
+  const ROOM_DIAG = Math.hypot(GRID_W, GRID_H);
+  const LABEL_FAR = Math.max(28, ROOM_DIAG * 1.25);
+  const LABEL_NEAR = LABEL_FAR * 0.55;
+
   // ---------- Lights ----------
   const hemi = new THREE.HemisphereLight(0xcfd8ff, 0x3a2f28, 1.25);
   scene.add(hemi);
@@ -1399,7 +1406,36 @@
   // the agent menu: working = on a task (walking/interacting/thinking); idle =
   // settled (idle/resting/seeking). Every agent falls into exactly one bucket
   // so the three numbers always sum to the profile count.
-  function stateBucket(state) {
+  // Real work, not animation. An agent counts as "working" only when it owns a
+  // running/ready kanban task, or its profile produced live session output in
+  // the last 10 minutes. Previously any walking/interacting animation counted,
+  // so agents with no task showed as working.
+  const WORK_FRESH_MS = 5 * 60 * 1000;
+  function agentWork(a) {
+    if (!a || !a.def) return null;
+    const name = a.def.name;
+    try {
+      if (typeof kanbanTasks !== 'undefined' && kanbanTasks) {
+        const t = kanbanTasks.find(t =>
+          (t.who === name || t.assignee === name) &&
+          (t.col === 'running' || t.col === 'ready' || t.status === 'running'));
+        if (t) return { kind: 'task', label: t.title || 'a task' };
+      }
+      if (typeof messages !== 'undefined' && messages) {
+        const now = Date.now();
+        for (let i = 0; i < messages.length; i++) {
+          const m = messages[i];
+          if (m.from !== name) continue;
+          const ts = m.ts ? m.ts * 1000 : null;
+          if (ts && now - ts < WORK_FRESH_MS) return { kind: 'live', label: String(m.text || '').slice(0, 80) };
+          break;                                   // newest first: no need to scan on
+        }
+      }
+    } catch (e) { /* during boot the stores may not exist yet */ }
+    return null;
+  }
+  function stateBucket(state, agent) {
+    if (agent) return agentWork(agent) ? 'working' : 'idle';
     if (state === 'walking' || state === 'interacting' || state === 'thinking') return 'working';
     return 'idle';   // idle, resting, seeking
   }
@@ -2004,6 +2040,26 @@
   const SEAT_WALK_MUL = 2.4;
 
   function updateAgent(agent, dt) {
+    // Show what an agent is actually working on as a normal transient bubble:
+    // emitted once per new work item and left to expire like any chat bubble.
+    agent._workT = (agent._workT || 0) + dt;
+    if (agent._workT > 1) {
+      agent._workT = 0;
+      const w = agentWork(agent);
+      const key = w ? (w.kind + '|' + w.label) : '';
+      const now = Date.now();
+      if (!key) {
+        agent._workKey = '';
+      } else if (w.kind === 'task' && (key !== agent._workKey || now - (agent._workAt || 0) > 45000)) {
+        // Only kanban tasks get the \u2699 bubble: live session output already
+        // shows up as its own chat bubble, and duplicating it read as noise.
+        // New work item, or the same one still running: re-announce it every
+        // ~45 s so it reads like a chat bubble rather than a permanent label.
+        agent._workKey = key;
+        agent._workAt = now;
+        setBubble(agent, (w.kind === 'task' ? '\u2699 ' : '\u26a1 ') + w.label, 'thinking', 5);
+      }
+    }
     agent.stateTimer -= dt;
     // update each stacked bubble's timer; fade the div when one expires
     let anyActive = false;
@@ -3574,7 +3630,7 @@
     agents.forEach(a => {
       const b = roster.querySelector('.r-item[data-name="' + a.def.name + '"]');
       if (!b) return;
-      b.querySelector('.st').textContent = stateBucket(a.state);
+      b.querySelector('.st').textContent = stateBucket(a.state, a);
       b.classList.toggle('selected', a === selectedAgent);
     });
   }
@@ -3785,7 +3841,7 @@
         const d = a._labelDist;
         // distance fade (28 u hard, 16–28 ramp)
         let op = 1;
-        if (d > 28) op = 0; else if (d > 16) op = 1 - (d - 16) / 12;
+        if (d > LABEL_FAR) op = 0; else if (d > LABEL_NEAR) op = 1 - (d - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR);
         if (!anc || op <= 0.01) { a.label.visible = false; a.label.material.opacity = 0; a._placed = false; return; }
         if (sel) op = 1;
         // label screen size: sprite is 0.58 world tall, aspect from texture
@@ -3810,7 +3866,7 @@
           const anc = visibleAnchor(_projV);
           const d = a._labelDist;
           let op = 1;
-          if (d > 28) op = 0; else if (d > 16) op = 1 - (d - 16) / 12;
+          if (d > LABEL_FAR) op = 0; else if (d > LABEL_NEAR) op = 1 - (d - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR);
           const kind = b.kind || 'chat';
           // thought bubbles dimmer + short are handled by CSS (italic) + clamp
           if (kind === 'thought') op *= 0.9;
@@ -4503,7 +4559,7 @@
     const N = agents.length;
     let working = 0, idle = 0;
     agents.forEach(a => {
-      if (stateBucket(a.state) === 'working') working++;
+      if (stateBucket(a.state, a) === 'working') working++;
       else idle++;
     });
     const mode = (window.source && window.source.getMode) ? window.source.getMode() : 'simulated';
