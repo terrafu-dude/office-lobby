@@ -1,1 +1,4 @@
-# Git LFS — 3D assets (3D Voxel Office Pack, CC BY 4.0). See CREDITS.md.
+# No Git LFS in this repository. Third-party art (the furniture and character
+# packs) is imported locally from your own downloads and is git-ignored — see
+# tools/import-catalog.py and tools/import-crew.py. Everything committed here is
+# source, metadata or generated screenshots.
