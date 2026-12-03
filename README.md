@@ -23,6 +23,12 @@ It is one three.js app, used by two hosts: the same document runs inside both th
 
 ## Install in Hermes
 
+> **Crew characters are not in the repo.** The *Voxel Office Crew* licence forbids
+> redistributing the models, so they are a build input you supply from your own copy of
+> the pack (see [Build the crew characters](#build-the-crew-characters)). Without that
+> step the office still runs, with the built-in fallback figures.
+
+
 Requirements: a Hermes install with the web dashboard enabled. No API keys, no external services, no build step — the 3D assets ship in the repo.
 
 ### Via the dashboard
@@ -70,6 +76,28 @@ Without a restart, the Office tab shows "plugin not found" for its assets.
 - `tests/check.mjs` runs the eight static checks against the codebase.
 
 Full architecture notes — data contract, event bridge, game design, milestones — live in [PROJECT.md](PROJECT.md).
+
+## Build the crew characters
+
+The character models come from the **Voxel Office Crew** pack by Wild Ember Goods and are
+deliberately **not committed**: its licence allows use in projects but forbids sharing the
+assets. Import them from your own copy of the original zip:
+
+```bash
+python3 tools/import-crew.py --zip ~/Downloads/Voxel_Office_Crew.zip
+python3 tools/import-crew.py --check        # verifies 10/10 characters + licence
+```
+
+The importer writes into `dashboard/web/assets/crew/` (git-ignored):
+
+- `<Name>.json` — the pack's `.glb` bytes, unchanged. The dashboard only serves an
+  allowlisted set of static suffixes, so the files carry a `.json` extension;
+  `dashboard/web/crew.js` reads them as binary glTF containers.
+- `LICENSE.txt` / `README.txt` — the pack's own files, verbatim.
+- `IMPORT.json` — sizes and sha256 per character.
+
+It refuses to run without the licence file in the zip, and `--check` exits non-zero when the
+build is missing, so CI or a fresh clone can't ship a half-built asset dir.
 
 ## Development
 

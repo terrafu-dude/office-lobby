@@ -33,7 +33,11 @@ The animated agents in the office are from the **Voxel Office Crew** asset pack.
   - ❌ Do not claim the original artwork as your own
 - **Used in:** `dashboard/web/assets/crew/` — the five characters cast in the office
   (`Atlas` → default, `Byte` → coder, `Nova` → researcher, `Sentry` → sysop, `Quill` → writer).
-  All ten GLBs ship so a fleet with more profiles can use the rest.
+  All ten are used when a fleet has more profiles.
+- **Not distributed with this repository.** Consistent with the licence, the character
+  files are a build input: run `python3 tools/import-crew.py --zip <your pack zip>` to
+  populate `dashboard/web/assets/crew/` (git-ignored). The pack's `LICENSE.txt` is copied
+  there verbatim by that script. Without it the scene falls back to the built-in figures.
 - **Modifications:** none to the artwork. The app only imports the GLBs and drives their
   bundled clips (`idle`, `walk`, `sit`, `sit_type`, plus `run`/`wave`/`cheer`/`talk` available).
 - **Format note:** the files keep their original GLB bytes but are stored with a `.json`
