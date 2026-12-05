@@ -1040,6 +1040,8 @@
     { type: 'm:Misc/Foundry_Misc_Clock_01', cx: 12, cz: 0, y: 1.9 },
     { type: 'm:Misc/Foundry_Misc_Clock_01', cx: 20, cz: 0, y: 1.9 },
     { type: 'm:Misc/Foundry_Misc_Whiteboard_01', cx: 8, cz: 0, y: 1.8 },
+    // door — Objects A pilot: hinged door_open/door_close via OfficeObjects
+    { type: 'm:Misc/Foundry_Misc_Door_01', cx: 5, cz: 0, rot: 0 },
     { type: 'm:Misc/Electronics/Foundry_Misc_TV_Wall_01', cx: 25, cz: 6, rot: 270, y: 1.7 },
     { type: 'm:Misc/Electronics/Foundry_Misc_TV_Wall_01', cx: 0, cz: 13, rot: 90, y: 1.6 },
     { type: 'm:Misc/Foundry_Misc_Clock_01', cx: 10, cz: 17, rot: 180, y: 1.9 },
@@ -1098,6 +1100,7 @@
     const rec = furnitureGroups.get(id);
     if (!rec) return;
     scene.remove(rec.group);
+    if (window.OfficeObjects) window.OfficeObjects.unregisterInstance(id);
     furnitureGroups.delete(id);
   }
 
@@ -1141,6 +1144,7 @@
     g.traverse(o => { o.userData.itemId = item.id; });
     scene.add(g);
     furnitureGroups.set(item.id, { item, group: g });
+    if (window.OfficeObjects) window.OfficeObjects.registerInstance(item, g);
   }
 
   function rebuildFurniture() {
@@ -1220,6 +1224,13 @@
       for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) cells.push([it.cx + dx, it.cz + dz]);
       const role = (FURNITURE_TYPES[it.type] || {}).role;
       if (it.type.indexOf('m:') === 0) {
+        // Objects A: config-matched items with no catalog role (door, PC,
+        // wall TV…) register as interactables under their object key, so tool
+        // routing (card D) and agents can target them.
+        if (!role && window.OfficeObjects && window.OfficeObjects.objectKeyForItem) {
+          const okey = window.OfficeObjects.objectKeyForItem(it);
+          if (okey) interactables.push({ id: okey, label: window.OfficeObjects.labelFor(okey) || okey, cells });
+        }
         // interactables register from role (a surface coffee machine on a
         // counter still acts as a cooler; a floor printer as copy machine)
         if (role === 'desk') interactables.push({ id: 'desk', label: 'desk', cells });
@@ -4664,6 +4675,7 @@
     updateAgentIdentity();   // reset label base pos + ring pulse (runs first)
     updateBubbles();         // shared 2D declutter applies lifts + fade
     updateSeatMarkers();
+    if (window.OfficeObjects) window.OfficeObjects.tick(dt);
     updateRosterStates();
     renderStatusSub();
     refreshMenu();
@@ -4822,6 +4834,8 @@
       seats: () => Object.assign({}, seats),
       seatOf: (itemId) => seatKeyOf(itemId),
       seatable: (itemId) => isSeatableItem(itemById(Number(itemId))),
+      // objects acceptance hook (Objects A): live interactables registry
+      interactables: () => interactables.map(i => ({ id: i.id, label: i.label, cells: i.cells })),
       openItemInspector,
       // camera acceptance hook: current live orbit pose
       cameraState: () => ({

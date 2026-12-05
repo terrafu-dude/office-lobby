@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "objects": {
+    "door": {
+      "label": "Door",
+      "match": { "catalogId": "Misc/Foundry_Misc_Door_01" },
+      "tools": ["door"],
+      "states": {
+        "idle": { "anim": "door_close", "duration": 1.2 },
+        "interacting": { "anim": "door_open", "duration": 1.2 },
+        "active": { "anim": "door_open", "duration": 1.2, "loop": false }
+      }
+    }
+  }
+}
