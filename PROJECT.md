@@ -23,7 +23,8 @@ office-lobby/                            ← this repo IS the plugin (root = pac
 │  └─ web/                               THE APP (single copy)
 │     ├─ index.html  app.js  source.js
 │     ├─ vendor/three.min.js
-│     ├─ assets/catalog/                 voxel models + catalog.json (Git LFS)
+│     ├─ assets/catalog/                 furniture models + catalog.json (CC0)
+│     ├─ assets/crew/                   crew character GLBs (CC0)
 │     └─ fixtures/hermes-sample.json
 └─ desktop/
    └─ plugin.js                          desktop host: iframe → web/ (same doc)
@@ -148,20 +149,26 @@ node tests/check.mjs
 `node --check` on the app, no CDN, no 6-digit hex colours, manifests name
 `office-lobby`, vendored three.js.
 
-## Furniture catalog (3D Voxel Office Pack)
+## Furniture & crew catalog (Voxel Foundry)
 
-119 voxel models (chairs, couches, tables, cubicles, cabinets, plants, electronics,
-coffee, decor) live in `dashboard/web/assets/catalog/`.
-`tools/build-catalog.py` imports them from the pack, measures each bounding box,
-derives a grid footprint + uniform fit scale, guesses a role, and writes
-`catalog.json`. In the app every model registers as a furniture type `m:<id>`, so
-the design editor places them like any other item (pick from the **Catalog**
-dropdown in Design mode).
+22 furniture models (chairs, couches, tables, cubicles, cabinets, plants,
+electronics, coffee, wall decor) live in `dashboard/web/assets/catalog/`, and
+five animated crew characters (GLB-in-.json) in `dashboard/web/assets/crew/`.
+All of it is **original procedural work** — voxel geometry synthesised from
+recipes by the Voxel Foundry pipeline, never copied from a third-party pack —
+and is dedicated to the public domain (CC0-1.0).
 
-- Models are stored as `*.model.json` (`{obj, mtl}` text) because the dashboard's
-  plugin-asset allowlist serves `.json`, not `.obj`/`.mtl`.
-- Assets are tracked with **Git LFS** (`.gitattributes`).
-- **Attribution: MariaIsMe, CC BY 4.0 — see [CREDITS.md](CREDITS.md).**
+`catalog.json` indexes every furniture model: measured bounding box, grid
+footprint (`cells`), uniform `fit` scale, mount (`floor`/`surface`/`wall`),
+support height and role. In the app every model registers as a furniture type
+`m:<id>`, so the design editor places them like any other item (pick from the
+**Catalog** dropdown in Design mode).
+
+- Models are stored as `*.model.json` (mesh + palette contract) because the
+  dashboard's plugin-asset allowlist serves `.json`, not `.obj`/`.mtl`.
+- Characters are GLB bytes under a `.json` extension for the same reason;
+  `dashboard/web/crew.js` reads them as binary glTF containers.
+- **Provenance: original CC0-1.0 works — see [CREDITS.md](CREDITS.md).**
 
 ## Design editor
 
@@ -187,7 +194,6 @@ dropdown in Design mode).
 ```
    the product (dashboard + desktop hosts, web app + catalog)
 tests/check.mjs         static checks
-tools/build-catalog.py  import/measure the voxel pack -> catalog.json
-CREDITS.md              3D asset attribution (CC BY 4.0)
+CREDITS.md              3D asset provenance (CC0 originals)
 package.json            dev-only (three.js dependency)
 ```

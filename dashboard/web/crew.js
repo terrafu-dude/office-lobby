@@ -1,4 +1,4 @@
-/* Voxel Office Crew loader — minimal glTF 2.0 (.glb) reader for three.js.
+/* Voxel Foundry crew loader — minimal glTF 2.0 (.glb) reader for three.js.
  *
  * The dashboard vendors a core three.js build with no GLTFLoader, and these
  * characters are a plain node rig (no skinning: Body > Torso/Head/ArmL/ArmR/

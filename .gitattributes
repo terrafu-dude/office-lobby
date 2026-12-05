@@ -1,4 +1,4 @@
-# No Git LFS in this repository. Third-party art (the furniture and character
-# packs) is imported locally from your own downloads and is git-ignored — see
-# tools/import-catalog.py and tools/import-crew.py. Everything committed here is
-# source, metadata or generated screenshots.
+# No Git LFS in this repository. All 3D art (furniture + crew characters) is
+# original CC0-1.0 Voxel Foundry output and is committed directly — see
+# CREDITS.md. Everything committed here is source, assets or generated
+# screenshots.

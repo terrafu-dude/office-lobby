@@ -668,10 +668,11 @@
     { type: 'cooler',cx: 7,  cz: 11 },
   ];
 
-  // ---------- Voxel model catalog (3D Voxel Office Pack — MariaIsMe, CC BY 4.0) ----------
-  // Models live under assets/catalog/ and are measured + footprinted by
-  // tools/build-catalog.py. Each one is registered as a furniture type 'm:<id>'
-  // so palette, placement, persistence and interactables all work unchanged.
+  // ---------- Voxel model catalog (Voxel Foundry — original CC0-1.0 models) ----------
+  // Models live under assets/catalog/ and are generated procedurally by the
+  // Voxel Foundry pipeline (original works — no copied voxel data). Each one is
+  // registered as a furniture type 'm:<id>' so palette, placement, persistence
+  // and interactables all work unchanged.
   const CATALOG_BASE = 'assets/catalog/';
   const CATALOG = (function () {
     try {
@@ -684,9 +685,9 @@
     } catch (e) { console.warn('[catalog] unavailable: ' + e.message); }
     return null;
   })();
-  // Third-party furniture art is NOT distributed with this repo (see
-  // tools/import-catalog.py). Probe once at boot: when the art is missing every
-  // model renders as a blocky placeholder sized from its measured footprint.
+  // The furniture art ships in this repo (CC0 Voxel Foundry originals). Probe
+  // once at boot: if the art files are ever missing, every model renders as a
+  // blocky placeholder sized from its measured footprint.
   let CATALOG_ART_OK = null;
   (function probeCatalogArt() {
     try {
@@ -696,11 +697,11 @@
       xhr.send(null);
       CATALOG_ART_OK = xhr.status >= 200 && xhr.status < 300;
     } catch (e) { CATALOG_ART_OK = false; }
-    if (!CATALOG_ART_OK) console.info('[catalog] art not built — rendering placeholders (python3 tools/import-catalog.py)');
+    if (!CATALOG_ART_OK) console.info('[catalog] art missing — rendering placeholders (check assets/catalog/)');
   })();
 
   // Role-tinted blocks: same silhouette as the model's measured size so the
-  // layout still reads (rooms, desks, pods) without the pack's art.
+  // layout still reads (rooms, desks, pods) without the catalog art.
   const PLACEHOLDER_COLORS = {
     chair: 0x7c6a58, lobby: 0x6d5a7a, desk: 0x8a6a45, copy: 0x8f97a3,
     study: 0x7a5f43, cooler: 0x5f7d8a, typewriter: 0x6a6f7d, plant: 0x4f8f63
@@ -799,8 +800,8 @@
     const entry = MODEL_BY_TYPE[item.type];
     if (!entry) return g;
     if (MODEL_CACHE[entry.obj]) { g.add(MODEL_CACHE[entry.obj].clone(true)); return g; }
-    // Placeholder until the real model arrives — and permanently when this build
-    // has no pack art (the repo ships none; see tools/import-catalog.py).
+    // Placeholder until the real model arrives — and permanently if the art
+    // files are missing from assets/catalog/.
     const ph = buildPlaceholder(entry);
     g.add(ph);
     if (CATALOG_ART_OK === false) return g;
@@ -820,7 +821,7 @@
   // emissive tint so they read as glowing surfaces instead of grey blocks.
   // Clones each mesh's material so the shared catalog cache is untouched.
   function tintScreens(root, type) {
-    if (!/Office_Misc_PC|Office_Misc_TV|Monitor|Screen/i.test(type)) return;
+    if (!/Misc_PC|Misc_TV|Monitor|Screen/i.test(type)) return;
     root.traverse((o) => {
       if (!o.isMesh || !o.material) return;
       const m = o.material;
@@ -866,189 +867,182 @@
   // the printer sits on a table and the cabinets face the aisle.
   const MODEL_LAYOUT = [
     // poffice
-    { type: 'm:Cubicles/Office_Cubicle_White_01', cx: 0, cz: 1, rot: 90 },
+    { type: 'm:Cubicles/Foundry_Cubicle_01', cx: 0, cz: 1, rot: 90 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 0, cz: 1 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 0, cz: 1 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 1, cz: 1, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 1, cz: 1, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 1, cz: 2, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_01', cx: 1, cz: 2, rot: 180 },
     // poffice
-    { type: 'm:Cubicles/Office_Cubicle_White_02', cx: 0, cz: 4, rot: 90 },
+    { type: 'm:Cubicles/Foundry_Cubicle_02', cx: 0, cz: 4, rot: 90 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 0, cz: 4 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 0, cz: 4 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 1, cz: 4, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 1, cz: 4, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_White_01', cx: 1, cz: 5, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_02', cx: 1, cz: 5, rot: 180 },
     // poffice
-    { type: 'm:Cubicles/Office_Cubicle_White_03', cx: 0, cz: 7, rot: 90 },
+    { type: 'm:Cubicles/Foundry_Cubicle_01', cx: 0, cz: 7, rot: 90 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 0, cz: 7 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 0, cz: 7 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 1, cz: 7, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 1, cz: 7, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Black_01', cx: 1, cz: 8, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_01', cx: 1, cz: 8, rot: 180 },
     // cabinet
-    { type: 'm:Misc/Office_Misc_Cabinet_01', cx: 2, cz: 3, rot: 270 },
+    { type: 'm:Misc/Foundry_Misc_Cabinet_01', cx: 2, cz: 3, rot: 270 },
     // plant
-    { type: 'm:Misc/Office_Misc_Plant_02', cx: 2, cz: 6 },
+    { type: 'm:Misc/Foundry_Misc_Plant_01', cx: 2, cz: 6 },
     // cabinet
-    { type: 'm:Misc/Office_Misc_Cabinet_02', cx: 2, cz: 9, rot: 270 },
+    { type: 'm:Misc/Foundry_Misc_Cabinet_01', cx: 2, cz: 9, rot: 270 },
     // pod
-    { type: 'm:Cubicles/Office_Cubicle_White_01', cx: 6, cz: 2, rot: 180 },
+    { type: 'm:Cubicles/Foundry_Cubicle_01', cx: 6, cz: 2, rot: 180 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 6, cz: 4 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 6, cz: 4 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 7, cz: 4, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 7, cz: 4, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Brown_01', cx: 7, cz: 3 },
+    { type: 'm:Chairs/Foundry_Chair_Task_01', cx: 7, cz: 3 },
     // pod
-    { type: 'm:Cubicles/Office_Cubicle_Light_01', cx: 9, cz: 2, rot: 180 },
+    { type: 'm:Cubicles/Foundry_Cubicle_01', cx: 9, cz: 2, rot: 180 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 9, cz: 4 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 9, cz: 4 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 10, cz: 4, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 10, cz: 4, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_White_01', cx: 10, cz: 3 },
+    { type: 'm:Chairs/Foundry_Chair_Task_02', cx: 10, cz: 3 },
     // pod
-    { type: 'm:Cubicles/Office_Cubicle_White_02', cx: 6, cz: 5 },
+    { type: 'm:Cubicles/Foundry_Cubicle_02', cx: 6, cz: 5 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 6, cz: 5 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 6, cz: 5 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 7, cz: 5, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 7, cz: 5, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Black_01', cx: 7, cz: 6, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_01', cx: 7, cz: 6, rot: 180 },
     // pod
-    { type: 'm:Cubicles/Office_Cubicle_Light_02', cx: 9, cz: 5 },
+    { type: 'm:Cubicles/Foundry_Cubicle_02', cx: 9, cz: 5 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 9, cz: 5 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 9, cz: 5 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 10, cz: 5, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 10, cz: 5, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Brown_02', cx: 10, cz: 6, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_02', cx: 10, cz: 6, rot: 180 },
     // pod
-    { type: 'm:Cubicles/Office_Cubicle_White_01', cx: 15, cz: 2, rot: 180 },
+    { type: 'm:Cubicles/Foundry_Cubicle_01', cx: 15, cz: 2, rot: 180 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 15, cz: 4 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 15, cz: 4 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 16, cz: 4, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 16, cz: 4, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_White_02', cx: 16, cz: 3 },
+    { type: 'm:Chairs/Foundry_Chair_Task_01', cx: 16, cz: 3 },
     // pod
-    { type: 'm:Cubicles/Office_Cubicle_Light_01', cx: 18, cz: 2, rot: 180 },
+    { type: 'm:Cubicles/Foundry_Cubicle_01', cx: 18, cz: 2, rot: 180 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 18, cz: 4 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 18, cz: 4 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 19, cz: 4, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 19, cz: 4, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Black_02', cx: 19, cz: 3 },
+    { type: 'm:Chairs/Foundry_Chair_Task_02', cx: 19, cz: 3 },
     // pod
-    { type: 'm:Cubicles/Office_Cubicle_White_02', cx: 15, cz: 5 },
+    { type: 'm:Cubicles/Foundry_Cubicle_02', cx: 15, cz: 5 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 15, cz: 5 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 15, cz: 5 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 16, cz: 5, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 16, cz: 5, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Brown_03', cx: 16, cz: 6, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_01', cx: 16, cz: 6, rot: 180 },
     // pod
-    { type: 'm:Cubicles/Office_Cubicle_Light_02', cx: 18, cz: 5 },
+    { type: 'm:Cubicles/Foundry_Cubicle_02', cx: 18, cz: 5 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 18, cz: 5 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 18, cz: 5 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 19, cz: 5, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 19, cz: 5, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_White_03', cx: 19, cz: 6, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_02', cx: 19, cz: 6, rot: 180 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 6, cz: 10 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 6, cz: 10 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 7, cz: 10, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 7, cz: 10, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Black_01', cx: 7, cz: 11, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_01', cx: 7, cz: 11, rot: 180 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 6, cz: 14 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 6, cz: 14 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 7, cz: 14, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 7, cz: 14, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_White_02', cx: 7, cz: 13 },
+    { type: 'm:Chairs/Foundry_Chair_Task_01', cx: 7, cz: 13 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 9, cz: 10 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 9, cz: 10 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 10, cz: 10, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 10, cz: 10, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Brown_02', cx: 10, cz: 11, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_02', cx: 10, cz: 11, rot: 180 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 9, cz: 14 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 9, cz: 14 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 10, cz: 14, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 10, cz: 14, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Black_02', cx: 10, cz: 13 },
+    { type: 'm:Chairs/Foundry_Chair_Task_02', cx: 10, cz: 13 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 12, cz: 10 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 12, cz: 10 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 13, cz: 10, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 13, cz: 10, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_White_02', cx: 13, cz: 11, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_01', cx: 13, cz: 11, rot: 180 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 12, cz: 14 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 12, cz: 14 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 13, cz: 14, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 13, cz: 14, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Brown_03', cx: 13, cz: 13 },
+    { type: 'm:Chairs/Foundry_Chair_Task_01', cx: 13, cz: 13 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 15, cz: 10 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 15, cz: 10 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_02', cx: 16, cz: 10, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 16, cz: 10, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Black_02', cx: 16, cz: 11, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_02', cx: 16, cz: 11, rot: 180 },
     // desk
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 15, cz: 14 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 15, cz: 14 },
     // monitor
-    { type: 'm:Misc/Electronics/Office_Misc_PC_01', cx: 16, cz: 14, y: 1.1 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_PC_01', cx: 16, cz: 14, y: 1.1 },
     // chair
-    { type: 'm:Chairs/Office_Chair_White_03', cx: 16, cz: 13 },
+    { type: 'm:Chairs/Foundry_Chair_Task_02', cx: 16, cz: 13 },
     // couch
-    { type: 'm:Chairs/Office_Couch_Brown_01', cx: 1, cz: 13 },
-    { type: 'm:Chairs/Office_Couch_Brown_02', cx: 1, cz: 16, rot: 180 },
+    { type: 'm:Lounge/Foundry_Couch_Lobby_01', cx: 1, cz: 13 },
+    { type: 'm:Lounge/Foundry_Couch_Lobby_01', cx: 1, cz: 16, rot: 180 },
     // coffee-table
-    { type: 'm:Tables/Office_Table_Coffee_01_Black', cx: 2, cz: 14 },
+    { type: 'm:Tables/Foundry_Table_Coffee_01', cx: 2, cz: 14 },
     // plant
-    { type: 'm:Misc/Office_Misc_Plant_01', cx: 0, cz: 12 },
-    { type: 'm:Misc/Office_Misc_Plant_02', cx: 5, cz: 12 },
-    { type: 'm:Misc/Office_Misc_Plant_01', cx: 5, cz: 17 },
+    { type: 'm:Misc/Foundry_Misc_Plant_01', cx: 0, cz: 12 },
+    { type: 'm:Misc/Foundry_Misc_Plant_01', cx: 5, cz: 12 },
+    { type: 'm:Misc/Foundry_Misc_Plant_01', cx: 5, cz: 17 },
     // station
-    { type: 'm:Tables/Office_Table_Brown_2x1_02', cx: 12, cz: 9 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 12, cz: 9 },
     // appliance
-    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Machine_01', cx: 12, cz: 9, y: 1.1 },
-    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Mug', cx: 13, cz: 9, y: 1.1, ox: 0.3 },
-    { type: 'm:Misc/Coffee/Office_Misc_Coffee_Pot_01', cx: 13, cz: 9, y: 1.1, ox: 0.72 },
+    { type: 'm:Misc/Coffee/Foundry_Misc_Coffee_01', cx: 12, cz: 9, y: 1.1 },
     // meeting
-    { type: 'm:Tables/Office_Table_Brown_3x1_02', cx: 21, cz: 8 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 21, cz: 8 },
     // chair
-    { type: 'm:Chairs/Office_Chair_Black_02', cx: 21, cz: 7 },
-    { type: 'm:Chairs/Office_Chair_White_04', cx: 22, cz: 9, rot: 180 },
+    { type: 'm:Chairs/Foundry_Chair_Task_02', cx: 21, cz: 7 },
+    { type: 'm:Chairs/Foundry_Chair_Task_01', cx: 22, cz: 9, rot: 180 },
     // copy-table
-    { type: 'm:Tables/Office_Table_Brown_2x1_01', cx: 21, cz: 11 },
+    { type: 'm:Tables/Foundry_Desk_2x1_01', cx: 21, cz: 11 },
     // printer
-    { type: 'm:Misc/Electronics/Office_Misc_Printer', cx: 21, cz: 11, y: 1.1 },
-    // prop
-    { type: 'm:Misc/Office_Misc_Papers', cx: 22, cz: 11, y: 1.12 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_Printer_01', cx: 21, cz: 11, y: 1.1 },
     // cabinet
-    { type: 'm:Misc/Office_Misc_Cabinet_01', cx: 24, cz: 12, rot: 270 },
-    { type: 'm:Misc/Office_Misc_Cabinet_02', cx: 24, cz: 13, rot: 270 },
+    { type: 'm:Misc/Foundry_Misc_Cabinet_01', cx: 24, cz: 12, rot: 270 },
+    { type: 'm:Misc/Foundry_Misc_Cabinet_01', cx: 24, cz: 13, rot: 270 },
     // prop
-    { type: 'm:Misc/Trashcans/Office_Misc_Trashcan_Big_01', cx: 21, cz: 14 },
+    { type: 'm:Misc/Trashcans/Foundry_Misc_Trashcan_01', cx: 21, cz: 14 },
     // wall
-    { type: 'm:Misc/Office_Misc_Wall_Clock_01', cx: 3, cz: 0, y: 1.9 },
-    { type: 'm:Misc/Office_Misc_Wall_Clock_01', cx: 12, cz: 0, y: 1.9 },
-    { type: 'm:Misc/Office_Misc_Wall_Clock_01', cx: 20, cz: 0, y: 1.9 },
-    { type: 'm:Misc/Office_Misc_Wall_Corkboard_01', cx: 8, cz: 0, y: 1.8 },
-    { type: 'm:Misc/Office_Misc_PictureFrame_01', cx: 16, cz: 0, y: 1.75 },
-    { type: 'm:Misc/Electronics/Office_Misc_TV_Wall_01', cx: 25, cz: 6, rot: 270, y: 1.7 },
-    { type: 'm:Misc/Office_Misc_Wall_Graph', cx: 25, cz: 3, rot: 270, y: 1.65 },
-    { type: 'm:Misc/Electronics/Office_Misc_TV_Wall_02', cx: 0, cz: 13, rot: 90, y: 1.6 },
-    { type: 'm:Misc/Office_Misc_PictureFrame_01', cx: 0, cz: 10, rot: 90, y: 1.7 },
-    { type: 'm:Misc/Office_Misc_Wall_Clock_02', cx: 10, cz: 17, rot: 180, y: 1.9 },
+    { type: 'm:Misc/Foundry_Misc_Clock_01', cx: 3, cz: 0, y: 1.9 },
+    { type: 'm:Misc/Foundry_Misc_Clock_01', cx: 12, cz: 0, y: 1.9 },
+    { type: 'm:Misc/Foundry_Misc_Clock_01', cx: 20, cz: 0, y: 1.9 },
+    { type: 'm:Misc/Foundry_Misc_Whiteboard_01', cx: 8, cz: 0, y: 1.8 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_TV_Wall_01', cx: 25, cz: 6, rot: 270, y: 1.7 },
+    { type: 'm:Misc/Electronics/Foundry_Misc_TV_Wall_01', cx: 0, cz: 13, rot: 90, y: 1.6 },
+    { type: 'm:Misc/Foundry_Misc_Clock_01', cx: 10, cz: 17, rot: 180, y: 1.9 },
   ];
 
   let nextItemId = 1;
@@ -1523,13 +1517,21 @@
   // out beyond ~28 world units. The ring is a soft role-coloured ring on the
   // floor (≈0.55 m, "2 px" livery) tinted from ROLE_COLORS.
 
-  // ---------- Voxel Office Crew: animated character models ----------
-  // "Art: Voxel Office Crew by Wild Ember Goods" (see CREDITS.md). GLBs carry a
-  // node rig plus idle/walk/run/sit/sit_type/wave/cheer/talk clips; crew.js reads
-  // them with the vendored three core build (no GLTFLoader dependency).
+  // ---------- Voxel Foundry cast: animated character models ----------
+  // Original CC0-1.0 characters generated by the Voxel Foundry pipeline (see
+  // CREDITS.md). GLBs carry a node rig plus idle/walk/run/sit/sit_type/wave/
+  // cheer/talk clips; crew.js reads them with the vendored three core build
+  // (no GLTFLoader dependency).
   const CREW_DIR = 'assets/crew/';
   const CREW_CAST = { default: 'Atlas', coder: 'Byte', researcher: 'Nova', sysop: 'Sentry', writer: 'Quill' };
-  const CREW_EXTRA = ['Echo', 'Forge', 'Pulse', 'Tally', 'Dock'];
+  const CREW_NAMES = ['Atlas', 'Byte', 'Nova', 'Sentry', 'Quill'];
+
+  // Pick each agent's character by ROLE, not profile name: roleKey() maps any
+  // roster role ("Coder", "Graphic Artist", …) onto a cast member, so every
+  // agent gets a foundry model by default.
+  function crewNameFor(a, i) {
+    return CREW_CAST[roleKey(a.def)] || CREW_NAMES[i % CREW_NAMES.length];
+  }
 
   function applyCrewModel(agent, model) {
     if (!model || !model.scene) return false;
@@ -1594,11 +1596,11 @@
   function loadCrew() {
     if (!window.Crew) return;
     const want = {};
-    agents.forEach((a, i) => { want[CREW_CAST[a.def.name] || CREW_EXTRA[i % CREW_EXTRA.length]] = true; });
+    agents.forEach((a, i) => { want[crewNameFor(a, i)] = true; });
     Object.keys(want).forEach(name => {
       window.Crew.load(CREW_DIR + name + '.json').then(model => {
-        agents.forEach(a => {
-          const target = CREW_CAST[a.def.name] || null;
+        agents.forEach((a, i) => {
+          const target = crewNameFor(a, i);
           if (target === name && !a.crew) applyCrewModel(a, model);
         });
       }).catch(err => console.warn('[crew] ' + name + ' failed to load:', err && err.message));

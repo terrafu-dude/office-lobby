@@ -1,18 +1,3 @@
 node_modules/
 .DS_Store
 *.log
-
-# Voxel Office Crew character art is NOT distributed with this repo: the pack
-# licence forbids sharing the assets. Build it locally from your own copy of the
-# original zip with `python3 tools/import-crew.py --zip <Voxel_Office_Crew.zip>`.
-# Everything under assets/crew/ is generated, except this repo's own README.
-dashboard/web/assets/crew/*
-!dashboard/web/assets/crew/README.md
-
-# 3D Voxel Office Pack art — third-party, not ours to redistribute.
-# catalog.json (our own metadata) stays committed; the art is built locally with
-# `python3 tools/import-catalog.py --pack '<3D Voxel Office Pack - Obj File>'`.
-dashboard/web/assets/catalog/**/*.model.json
-dashboard/web/assets/catalog/**/*.png
-dashboard/web/assets/catalog/README.txt
-dashboard/web/assets/catalog/IMPORT.json
