@@ -9,6 +9,7 @@
  * - index.html must not hardcode CSS hex colours
  * - plugin.yaml + dashboard/manifest.json name the plugin
  * - vendored three.js present
+ * - assets/object-config.json validates against schema v1 (card B, section 5)
  *
  * Usage: node tests/check.mjs
  */
@@ -84,6 +85,73 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
   const f = `${PKG}/dashboard/web/vendor/three.min.js`
   if (existsSync(P(f))) ok(`${f} vendored`)
   else bad(`missing vendored ${f}`)
+}
+
+// 5) object-config.json — schema v1 (epic D2, docs/OBJECTS.md). Appended by
+// card B (objects/config); later cards only append sections after this one.
+{
+  const f = `${PKG}/dashboard/web/assets/object-config.json`
+  const KNOWN_ANIMS = ['none', 'door_open', 'door_close', 'screen_busy', 'pulse']
+  const KNOWN_SCREENS = ['off', 'idle', 'typing', 'busy']
+  const STATES = ['idle', 'interacting', 'active']
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
+  if (!existsSync(P(f))) bad(`missing ${f}`)
+  else {
+    let cfg = null
+    try { cfg = JSON.parse(readFileSync(P(f), 'utf8')); ok(`${f} parses as JSON`) }
+    catch (e) { bad(`${f} invalid JSON: ${e.message}`) }
+    if (cfg != null) {
+      if (cfg.version === 1) ok(`${f} version is 1`)
+      else bad(`${f} version must be 1 (got ${JSON.stringify(cfg.version)})`)
+      if (!isObj(cfg.objects)) bad(`${f} objects missing or not an object`)
+      else {
+        const keys = Object.keys(cfg.objects)
+        if (!keys.length) bad(`${f} objects is empty`)
+        for (const key of keys) {
+          const where = `${f} objects.${key}`
+          const o = cfg.objects[key]
+          if (!isObj(o)) { bad(`${where} is not an object`); continue }
+          // label: non-empty string
+          if (typeof o.label === 'string' && o.label.length) ok(`${where} has label`)
+          else bad(`${where} missing/invalid label (non-empty string required)`)
+          // match: catalogId (preferred) or role fallback
+          if (isObj(o.match) &&
+              ((typeof o.match.catalogId === 'string' && o.match.catalogId.length) ||
+               (typeof o.match.role === 'string' && o.match.role.length))) {
+            ok(`${where} has match (catalogId${typeof o.match.catalogId === 'string' ? '' : '/role'})`)
+          } else bad(`${where} match missing (need catalogId or role)`)
+          // tools: array of non-empty strings (empty = ambient only)
+          if (Array.isArray(o.tools) && o.tools.every((t) => typeof t === 'string' && t.length)) {
+            ok(`${where} tools valid (${o.tools.length} entr${o.tools.length === 1 ? 'y' : 'ies'})`)
+          } else bad(`${where} tools must be an array of non-empty strings`)
+          // states: must cover idle/interacting/active
+          if (!isObj(o.states)) { bad(`${where} states missing or not an object`); continue }
+          const missing = STATES.filter((s) => !isObj(o.states[s]))
+          if (!missing.length) ok(`${where} states cover idle/interacting/active`)
+          else bad(`${where} states missing/invalid: ${missing.join(', ')}`)
+          // per-state values: anim/screen in known lists, duration positive number
+          let valsOk = true
+          for (const s of STATES) {
+            const v = o.states[s]
+            if (!isObj(v)) continue
+            if (v.anim !== undefined && !KNOWN_ANIMS.includes(v.anim)) {
+              bad(`${where}.states.${s} unknown anim "${v.anim}" (known: ${KNOWN_ANIMS.join(', ')})`)
+              valsOk = false
+            }
+            if (v.screen !== undefined && !KNOWN_SCREENS.includes(v.screen)) {
+              bad(`${where}.states.${s} unknown screen "${v.screen}" (known: ${KNOWN_SCREENS.join(', ')})`)
+              valsOk = false
+            }
+            if (v.duration !== undefined && !(typeof v.duration === 'number' && Number.isFinite(v.duration) && v.duration > 0)) {
+              bad(`${where}.states.${s} duration must be a positive number (seconds)`)
+              valsOk = false
+            }
+          }
+          if (valsOk) ok(`${where} anim/screen/duration values valid`)
+        }
+      }
+    }
+  }
 }
 
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }

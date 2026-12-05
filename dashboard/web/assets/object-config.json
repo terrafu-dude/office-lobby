@@ -1,14 +1,24 @@
 {
   "version": 1,
   "objects": {
-    "door": {
-      "label": "Door",
-      "match": { "catalogId": "Misc/Foundry_Misc_Door_01" },
-      "tools": ["door"],
+    "computer": {
+      "label": "computer",
+      "match": { "catalogId": "Misc/Electronics/Foundry_Misc_PC_01" },
+      "tools": ["terminal"],
       "states": {
-        "idle": { "anim": "door_close", "duration": 1.2 },
-        "interacting": { "anim": "door_open", "duration": 1.2 },
-        "active": { "anim": "door_open", "duration": 1.2, "loop": false }
+        "idle":        { "anim": "none",        "screen": "idle" },
+        "interacting": { "anim": "none",        "screen": "typing", "duration": 1.2 },
+        "active":      { "anim": "screen_busy", "screen": "busy" }
+      }
+    },
+    "door": {
+      "label": "door",
+      "match": { "catalogId": "Misc/Foundry_Misc_Door_01" },
+      "tools": [],
+      "states": {
+        "idle":        { "anim": "door_close", "duration": 0.6 },
+        "interacting": { "anim": "door_open",  "duration": 0.9 },
+        "active":      { "anim": "door_open" }
       }
     }
   }
