@@ -1897,6 +1897,12 @@
     span.className = 'bub-text';
     div.appendChild(span);
     div.style.opacity = '0';
+    // Park off-screen until relayout places it: setBubble flips opacity to 1
+    // immediately, and a fresh div without left/top would otherwise flash at
+    // its static flow position (top-left corner) for a frame — reading as a
+    // bubble "floating in space".
+    div.style.left = '-9999px';
+    div.style.top = '0px';
     document.body.appendChild(div);
     return div;
   }
@@ -4826,18 +4832,22 @@
       // ---- collect bubbles ----
       agents.forEach(a => {
         const list = (a.bubbles || []).filter(b => b.timer > 0);
+        // Project the label-top anchor ONCE per agent; stack each bubble's base
+        // directly above the previous one in px (measured box heights + gap) so
+        // stacked bubbles never fight each other for slots.
+        _projV.copy(a.label.position); _projV.y += 0.58;
+        const anc = visibleAnchor(_projV);
+        const d = a._labelDist;
+        let op = 1;
+        if (d > LABEL_FAR) op = 0; else if (d > LABEL_NEAR) op = 1 - (d - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR);
+        let stackUp = 0;   // px of label-top already consumed by stacked bubbles
         list.forEach((b, i) => {
-          const yoff = 1.62 + i * 0.55;
-          _projV.copy(a.mesh.position); _projV.y += yoff;
-          const anc = visibleAnchor(_projV);
-          const d = a._labelDist;
-          let op = 1;
-          if (d > LABEL_FAR) op = 0; else if (d > LABEL_NEAR) op = 1 - (d - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR);
+          let kop = op;
           const kind = b.kind || 'chat';
           // thought bubbles dimmer + short are handled by CSS (italic) + clamp
-          if (kind === 'thought') op *= 0.9;
-          if (b._placed && b.div.style.opacity === '0') op = 0;
-          if (!anc || op <= 0.01) { b.div.style.opacity = '0'; b._placed = false; return; }
+          if (kind === 'thought') kop *= 0.9;
+          if (b._placed && b.div.style.opacity === '0') kop = 0;
+          if (!anc || kop <= 0.01) { b.div.style.opacity = '0'; b._placed = false; return; }
           const w = Math.max(60, b.div.offsetWidth || 160);
           const h = Math.max(24, b.div.offsetHeight || 30);
           // The tail must stay on the agent's head. If the box would have to be
@@ -4847,29 +4857,42 @@
           if (anc.x - w / 2 < 8 || anc.x + w / 2 > rightLimit) {
             b.div.style.opacity = '0'; b._placed = false; return;
           }
+          // Base slot: bottom edge on the previous bubble's top (label top for
+          // the first bubble). Anchoring at the head (1.62) made every bubble's
+          // base slot collide with its own label (40 px margin) and get
+          // decluttered three slots (~210 px) up into empty space.
+          const ay = anc.y - stackUp;
+          stackUp += h + 4;
           _items.push({
             kind: 'bubble', b, a, prio: PRAGMA[kind] == null ? 1 : PRAGMA[kind],
-            w, h, op, cx: anc.x, cy: anc.y - h / 2, placed: false, fade: false,
+            w, h, op: kop, cx: anc.x, cy: ay - h / 2, placed: false, fade: false,
           });
         });
       });
       // ---- place, highest priority first ----
-      // Labels stack UPWARD (float above heads). Bubbles also try upward first,
-      // but fall back to DOWNWARD (below head) and horizontal shakeouts so a
-      // tight cluster of agents with big bubbles never forces every label out —
-      // each bubble gets at least a base slot; only genuine space exhaustion
-      // fades it (opacity 0.25) instead of overlapping.
+      // Labels stack UPWARD (float above heads) and declutter against each
+      // other. Bubbles are anchored straight onto their agent (see the early
+      // return below) — their tail must keep pointing DOWN at the head, so a
+      // declutter push away from the agent is exactly the bug we're fixing.
       _items.sort((p, q) => p.prio - q.prio || (q.sel ? 1 : 0) - (p.sel ? 1 : 0));
       _items.forEach(it => {
+        if (it.kind === 'bubble') {
+          // Bubbles are ANCHORED to their agent: the tail must point at the
+          // head, so a bubble never slides into a distant free slot — that
+          // declutter push is what made bubbles "float in space" away from
+          // their crew. Same-agent stacking is pre-spaced at collect time
+          // (stackUp); boxes that overflow the viewport are clamped in apply().
+          it.px = it.cx;
+          it.py = it.cy;
+          it.placed = true;
+          return;
+        }
         // candidate Offsets (cx,cy) delta in px, best-first. Vertical only: a
         // bubble tail must keep pointing at its agent's head, so horizontal
-        // shakeouts would detach it. Up slots first, then down slots.
+        // shakeouts would detach it.
         const step = it.h + LAYOUT_MARGIN;
         const cand = [{ dx: 0, dy: 0 }];
         for (let s = 1; s <= STACK_MAX; s++) { cand.push({ dx: 0, dy: -s * step }); }
-        if (it.kind === 'bubble') {
-          for (let s = 1; s <= STACK_MAX; s++) { cand.push({ dx: 0, dy: s * step }); }
-        }
         for (let k = 0; k < cand.length; k++) {
           const cx = it.cx + cand[k].dx;
           const cy = it.cy + cand[k].dy;
@@ -4905,7 +4928,11 @@
           const minCy = topY + h, maxCy = bottomY + h / 2;
           const y = it.py < minCy ? minCy : (it.py > maxCy ? maxCy : it.py);
           b.div.style.left = x + 'px';
-          b.div.style.top = y + 'px';
+          // translate(-50%,-100%) anchors the div by its BOTTOM edge, so `top`
+          // must be the tail point = box centre + half height. Setting top to
+          // the centre directly floated every bubble half a box-height above
+          // its anchor and left the tail pointing at empty space.
+          b.div.style.top = (y + h / 2) + 'px';
           const op = it.fade ? 0.25 : (it.op || 1);
           b.div.style.opacity = String(op);
           b._placed = true;
