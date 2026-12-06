@@ -45,6 +45,13 @@
     { "type": "thinking.delta", "ts": 8400, "data": { "name": "Dev", "text": "mapping profile → agent…" } },
     { "type": "tool.start", "ts": 9000,   "data": { "name": "Dev", "tool": "kanban", "label": "list /api/plugins/kanban" } },
     { "type": "message.delta", "ts": 9600, "data": { "from": "Cy", "to": "Dev", "text": "mockups ready — take a look?" } },
-    { "type": "bridge.mode", "ts": 10200, "data": { "mode": "simulated" } }
+    { "type": "bridge.mode", "ts": 10200, "data": { "mode": "simulated" } },
+    { "type": "tool.start", "ts": 10800, "data": { "name": "Bo", "tool": "terminal", "label": "run tests/check.mjs" } },
+    { "type": "agent.context", "ts": 11100, "data": { "name": "Bo", "ctx": 61 } },
+    { "type": "thinking.delta", "ts": 11400, "data": { "name": "Cy", "text": "hmm, the copy is almost dry…" } },
+    { "type": "agent.context", "ts": 11700, "data": { "name": "Cy", "ctx": 44 } },
+    { "type": "message.delta", "ts": 12000, "data": { "from": "Dev", "to": "Bo", "text": "tests green on my side" } },
+    { "type": "thinking.delta", "ts": 12300, "data": { "name": "Sam", "text": "syncing the copy deck…" } },
+    { "type": "tool.end", "ts": 12600, "data": { "name": "Bo", "tool": "terminal" } }
   ]
 }

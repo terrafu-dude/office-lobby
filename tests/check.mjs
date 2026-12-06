@@ -237,5 +237,53 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
   }
 }
 
+// 8) card D — tool-call → object-seeking routing wiring (static checks)
+{
+  const app = `${PKG}/dashboard/web/app.js`
+  if (!existsSync(P(app))) bad(`missing ${app}`)
+  else {
+    const src = readFileSync(P(app), 'utf8')
+    if (src.includes("case 'tool.end':")) ok('app.js handles tool.end events')
+    else bad('app.js missing tool.end case')
+    for (const [needle, label] of [
+      ['function routeToolStart', 'routeToolStart'],
+      ['function endToolCall', 'endToolCall'],
+      ['function releaseToolClaim', 'releaseToolClaim'],
+      ['const toolClaims', 'toolClaims'],
+    ]) {
+      if (src.includes(needle)) ok(`app.js defines ${label}`)
+      else bad(`app.js missing ${label}`)
+    }
+    if (src.includes('objectForTool(d.tool)')) ok('app.js resolves objects via objectForTool(d.tool)')
+    else bad('app.js tool routing must use OfficeObjects.objectForTool')
+    if (src.includes('nearestFreeInstance(objKey')) ok('app.js picks instances via nearestFreeInstance')
+    else bad('app.js must pick instances via OfficeObjects.nearestFreeInstance')
+    if (src.includes("goal.kind === 'tool'")) ok('app.js arriveAtGoal has a tool branch')
+    else bad('app.js arriveAtGoal missing tool branch')
+    if (/setState\(goal\.id, 'interacting'\)/.test(src)) ok('app.js drives instance state on arrival')
+    else bad("app.js must setState(id, 'interacting') when the agent arrives")
+    if (src.includes('toolClaims.has(id)')) ok('app.js enforces one agent per instance (claim guard)')
+    else bad('app.js must guard instance claims (first wins)')
+    if (src.includes('if (agent.toolInst) releaseToolClaim(agent, true);')) ok('app.js releases the claim on interacting expiry')
+    else bad('app.js must release tool claims when the interacting hold expires')
+  }
+  // the simulated fixture must exercise the same routed path
+  const fx = `${PKG}/dashboard/web/fixtures/hermes-sample.json`
+  if (!existsSync(P(fx))) bad(`missing ${fx}`)
+  else {
+    try {
+      const doc = JSON.parse(readFileSync(P(fx), 'utf8'))
+      const evs = Array.isArray(doc.events) ? doc.events : []
+      const starts = evs.filter((e) => e.type === 'tool.start' && e.data && e.data.tool === 'terminal')
+      const ends = evs.filter((e) => e.type === 'tool.end' && e.data && e.data.tool === 'terminal')
+      if (starts.length && ends.length) ok(`fixture has a terminal tool.start/tool.end pair (${starts.length}/${ends.length})`)
+      else bad('fixture must exercise a terminal tool.start/tool.end pair (card D)')
+      if (starts.length && ends.length && evs.indexOf(starts[0]) < evs.indexOf(ends[0])) {
+        ok('fixture tool.start precedes tool.end')
+      } else if (starts.length && ends.length) bad('fixture tool.end must follow tool.start')
+    } catch (e) { bad(`${fx} invalid JSON: ${e.message}`) }
+  }
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')

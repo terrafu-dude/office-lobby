@@ -1814,6 +1814,7 @@
       tasksToday: Math.floor(Math.random() * 6),
       task: '—',
       bobPhase: Math.random() * 10,
+      toolInst: null,       // Objects D: { id, tool, label, moved } office-object instance held by a tool call
     };
     mesh.userData.agentIndex = i;
     return agent;
@@ -1828,6 +1829,9 @@
     // remove DOM bubbles (the per-frame updater no longer sees this agent)
     (a.bubbles || []).forEach(b => { if (b.div && b.div.parentNode) b.div.parentNode.remove(); });
     a.bubbles = [];
+    // Objects D: free any office-object instance this agent holds (an agent
+    // that dies/respawns mid-route must not leave the instance claimed).
+    if (a.toolInst) releaseToolClaim(a, true);
     if (selectedAgent === a) selectedAgent = null;
     if (followAgent === a) followAgent = null;
     if (handoffAnim && (handoffAnim.fromAgent === a || handoffAnim.toAgent === a)) {
@@ -2189,6 +2193,19 @@
       setBubble(agent, '💺 seated', 'chat', 2.4);
       return;
     }
+    if (goal.kind === 'tool') {
+      // Objects D: arrived at a bound office object (computer, …). The claim
+      // was taken at tool.start; drive the instance state machine now
+      // (interacting → auto active after the config duration = tool running).
+      agent.state = 'interacting';
+      agent.stateTimer = 30 + Math.random() * 30;   // held until tool.end; expiry is the safety net
+      agent.task = goal.label || 'using tool';
+      if (window.OfficeObjects && goal.id != null && window.OfficeObjects.stateOf(goal.id) != null) {
+        window.OfficeObjects.setState(goal.id, 'interacting');
+      }
+      setBubble(agent, '▸ ' + (goal.label || 'tool'), 'tool', 3);
+      return;
+    }
     if (goal.kind === 'work') {
       agent.state = 'interacting';
       agent.stateTimer = 25 + Math.random() * 25;
@@ -2337,6 +2354,9 @@
       }
       case 'interacting':
         if (agent.stateTimer <= 0) {
+          // Objects D: safety net — if a tool call never got its tool.end,
+          // release the instance (claim + idle) when the hold expires.
+          if (agent.toolInst) releaseToolClaim(agent, true);
           agent.state = 'idle';
           agent.stateTimer = 0.8 + Math.random() * 1.5;
           agent.interactTarget = null;
@@ -4534,6 +4554,114 @@
   // only data routing.
   let nextBridgeTaskId = 100;
 
+  // ---------- Objects D: tool-call → object-seeking routing ----------
+  // tool.start for a tool bound to an office object (object-config.json
+  // `tools`, e.g. computer ← terminal) routes the calling agent to that
+  // object: walk to a free cell adjacent to the instance, then drive the
+  // instance state machine (interacting → auto active while the tool runs).
+  // ONE agent per instance — toolClaims is first-wins; a second caller with
+  // the same tool keeps the in-place message-rail behavior. tool.end releases
+  // the instance back to idle and returns the agent to normal goal selection.
+  // Tools with no bound object are untouched (in-place behavior only).
+  const toolClaims = new Map();   // instanceId -> agent name holding it
+
+  function releaseToolClaim(agent, toIdle) {
+    const t = agent && agent.toolInst;
+    if (!t) return;
+    agent.toolInst = null;
+    if (toolClaims.get(t.id) === agent.def.name) toolClaims.delete(t.id);
+    if (toIdle && window.OfficeObjects && window.OfficeObjects.stateOf(t.id) != null) {
+      window.OfficeObjects.setState(t.id, 'idle');
+    }
+  }
+
+  // Is the agent's cell orthogonally adjacent to any footprint cell of `item`?
+  // (Raw geometry — blocked cells included, so a chair counts even though
+  // chairs block pathing; the seated branch needs that.)
+  function cellTouchingItem(cx, cz, item) {
+    if (!item) return false;
+    const { w, h } = rotSize(item);
+    for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) {
+      if (Math.abs(item.cx + dx - cx) + Math.abs(item.cz + dz - cz) === 1) return true;
+    }
+    return false;
+  }
+
+  // Already seated at the desk bound to instance `id` (its chair is adjacent
+  // to the instance)? Then the agent stays seated and drives the object only.
+  function seatedAtInstance(agent, id) {
+    if (!agent || agent.state !== 'seated') return false;
+    return cellTouchingItem(agent.cx, agent.cz, itemById(Number(id)));
+  }
+
+  // Route one tool.start onto a bound object instance. Returns true when the
+  // agent was routed (walking, arriving, or staying seated); false = keep the
+  // in-place behavior (no free instance, already claimed, or unreachable).
+  function routeToolStart(a, d) {
+    if (!window.OfficeObjects || !window.OfficeObjects.objectForTool) return false;
+    const objKey = window.OfficeObjects.objectForTool(d.tool);
+    if (!objKey) return false;                       // no bound object → in place
+    if (a.toolInst) return false;                   // already en route / engaged
+    const id = window.OfficeObjects.nearestFreeInstance(objKey, { cx: a.cx, cz: a.cz });
+    if (id == null) return false;                   // none idle → in place
+    if (toolClaims.has(id)) return false;           // first wins → in place
+    const item = itemById(Number(id));
+    if (!item) return false;
+    const label = d.label || d.tool;
+    const olabel = window.OfficeObjects.labelFor(objKey) || objKey;
+
+    // Seated at the bound desk: stay seated, drive the object only.
+    if (seatedAtInstance(a, id)) {
+      toolClaims.set(id, a.def.name);
+      a.toolInst = { id, tool: d.tool, label, moved: false };
+      if (window.OfficeObjects.stateOf(id) != null) window.OfficeObjects.setState(id, 'interacting');
+      a.task = label;
+      return true;
+    }
+
+    // Walk to a free cell adjacent to the instance. findPathToTarget prefers
+    // the shortest path ending on an adjacent cell and falls back to the
+    // nearest reachable cell; null only when nothing approaches at all.
+    const p = findPathToTarget({ cx: a.cx, cz: a.cz }, item);
+    if (!p || p.length < 2) {
+      if (p && p.length === 1) {
+        // Already standing on an approach cell → arrive immediately.
+        toolClaims.set(id, a.def.name);
+        a.toolInst = { id, tool: d.tool, label, moved: true };
+        arriveAtGoal(a, { kind: 'tool', id, label, cx: a.cx, cz: a.cz });
+        return true;
+      }
+      return false;                                 // unreachable → in place
+    }
+    toolClaims.set(id, a.def.name);
+    a.toolInst = { id, tool: d.tool, label, moved: true };
+    a.path = p;
+    a.pathIndex = 1;
+    a.navVersion = navVersion;
+    a.walkGoal = { cx: p[p.length - 1].cx, cz: p[p.length - 1].cz, id, label: 'to the ' + olabel, kind: 'tool' };
+    a.intent = { kind: 'tool', id, label, cx: p[p.length - 1].cx, cz: p[p.length - 1].cz };
+    a.interactTarget = { id, label: olabel };
+    a.state = 'walking';
+    return true;
+  }
+
+  // tool.end for the agent's held instance: release the claim, idle the
+  // object, and return the agent to normal goal selection (previous goal or
+  // idle roaming). A seated agent simply stays seated.
+  function endToolCall(a, d) {
+    if (!a || !a.toolInst) return false;
+    if (d.tool && a.toolInst.tool !== d.tool) return false;   // only the matching tool
+    const t = a.toolInst;
+    releaseToolClaim(a, true);
+    if (t.moved && (a.state === 'walking' || a.state === 'interacting')) {
+      if (a.intent && a.intent.kind === 'tool') { a.intent = null; a.interactTarget = null; }
+      a.state = 'idle';
+      a.stateTimer = 0.4 + Math.random() * 0.8;
+      a.task = '—';
+    }
+    return true;
+  }
+
   // Apply a contract event to the scene. Task/state changes mutate the live
   // kanbanTasks array (shared with source.tasks()).
   function applyEvent(ev) {
@@ -4577,6 +4705,14 @@
         const a = agents.find(a => a.def.name === d.name);
         if (!a) break;
         const s = d.state;
+        // Objects D: an agent holding a tool instance is owned by the tool
+        // walk/hold until tool.end (or the hold expiry) — generic state
+        // telemetry must not yank it out mid-route (same spirit as the seated
+        // guard below). The task label still updates.
+        if (a.toolInst) {
+          if (d.task) a.task = d.task;
+          break;
+        }
         // A seated agent holds the chair: only a 'walking' event (task call,
         // talk, message) releases it; thinking/interacting telemetry doesn't
         // yank the agent out of its seat mid-poll.
@@ -4616,6 +4752,18 @@
         messages.push({ from: d.name, to: 'tools', text: '▸ ' + (d.label || d.tool || 'tool'), at: new Date().toLocaleTimeString() });
         if (messages.length > 60) messages.shift();
         if (railOn('messages')) renderMessages();
+        // Objects D: route to a bound office object when one exists (walk /
+        // seated / in-place fallback all live in routeToolStart).
+        const toolA = agents.find(x => x.def.name === d.name);
+        if (toolA && d.tool) routeToolStart(toolA, d);
+        break;
+      }
+      case 'tool.end': {
+        if (!d.name) break;
+        // Objects D: release the instance this agent holds and resume normal
+        // goal selection. No held instance / wrong tool → no-op.
+        const endA = agents.find(x => x.def.name === d.name);
+        if (endA) endToolCall(endA, d);
         break;
       }
       case 'message.delta': {
@@ -4630,8 +4778,10 @@
           setBubble(fromA, d.text, 'chat', 2.6);
           if (toA && toA !== fromA) {
             setBubble(toA, '💬 ' + d.text, 'chat', 2.6);
-            // A seated agent chats from its chair instead of walking over.
-            const seated = fromA.state === 'seated';
+            // A seated agent chats from its chair instead of walking over;
+            // an agent holding a tool instance stays on its tool route
+            // (bubble still shows).
+            const seated = fromA.state === 'seated' || fromA.toolInst;
             const adj = adjacentCells(toA.cx, toA.cz).filter(c => !isBlocked(c.cx, c.cz));
             if (!seated && adj.length) {
               const p = findPath({ cx: fromA.cx, cz: fromA.cz }, adj[0]);
@@ -4934,6 +5084,10 @@
       serializedLayout: () => JSON.stringify(layout.map(i => ({ type: i.type, cx: i.cx, cz: i.cz, ox: i.ox, oz: i.oz, facing: i.facing, rot: i.rot || 0, y: i.y || 0 }))),
       railOpen: () => railOpen,
       railTab: () => railTab,
+      // card D QA hooks: inject a contract event + inspect tool routing state
+      emitEvent: (type, data) => applyEvent({ type, ts: Date.now(), data: data || {} }),
+      toolClaims: () => Object.fromEntries(toolClaims),
+      toolInstOf: (name) => { const a = agents.find(x => x.def.name === name); return a && a.toolInst ? Object.assign({}, a.toolInst) : null; },
       // retro pass hooks (retro-pixel verification)
       sfxState: () => window.__sfxState,
       prefs: () => Object.assign({}, prefs),
@@ -4989,6 +5143,7 @@
           x: a.mesh.position.x, z: a.mesh.position.z,
           seatItemId: seat ? seat.id : null,
           seatLabel: seat ? itemTypeLabel(seat) : null,
+          toolInst: a.toolInst ? { id: a.toolInst.id, tool: a.toolInst.tool, moved: a.toolInst.moved } : null,
         };
       },
     };
