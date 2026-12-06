@@ -2149,12 +2149,68 @@
     agent.intent = { kind: 'seat', itemId: item.id, cx: last.cx, cz: last.cz, label: 'chair' };
     agent.interactTarget = { id: 'seat:' + item.id, label: 'chair' };
   }
+
+  // ---------- Objects E pilot: door visits ----------
+  // Idle agents occasionally break the seat/sofa loop and visit a door: walk
+  // to a cell adjacent to it, the door swings open (interacting), the agent
+  // pauses briefly, then leaves — the door closes ~2s after departure. One
+  // visitor per door (nearestFreeInstance only returns idle doors) and a
+  // per-agent cooldown keep visits occasional, not spammy. The door has NO
+  // tool binding (pilot scope): visits are purely goal-driven.
+  const DOOR_VISIT_CHANCE = 0.25;
+  const doorVisitOf = new Map();   // door instance id -> agent name holding it open
+  const doorClosers = [];          // [{id, t, visitor}] pending "close ~2s after departure"
+
+  function doorGoalFor(agent) {
+    if (!window.OfficeObjects || !window.OfficeObjects.nearestFreeInstance) return null;
+    const id = window.OfficeObjects.nearestFreeInstance('door', { cx: agent.cx, cz: agent.cz });
+    if (id == null) return null;
+    const item = itemById(Number(id));
+    if (!item) return null;
+    const path = findPathToTarget({ cx: agent.cx, cz: agent.cz }, item);
+    if (!path || !path.length) return null;
+    const last = path[path.length - 1];
+    // degenerate fallback ending on the start cell only counts if adjacent
+    if (path.length < 2 && !cellTouchingItem(last.cx, last.cz, item)) return null;
+    return { kind: 'door', id, cx: last.cx, cz: last.cz, label: 'door' };
+  }
+
+  // Schedule the post-visit close. One pending closer per door; the close is
+  // skipped unless the door is still open ('active') with no new visitor —
+  // a reopened door ('interacting') gets its own close on that visitor's exit.
+  function scheduleDoorClose(id, visitor) {
+    if (id == null) return;
+    for (let i = 0; i < doorClosers.length; i++) if (doorClosers[i].id === id) return;
+    doorClosers.push({ id, t: 2.0, visitor: visitor || null });
+  }
+
+  function updateDoorClosers(dt) {
+    for (let i = doorClosers.length - 1; i >= 0; i--) {
+      const c = doorClosers[i];
+      c.t -= dt;
+      if (c.t > 0) continue;
+      doorClosers.splice(i, 1);
+      if (!window.OfficeObjects) continue;
+      if (window.OfficeObjects.stateOf(c.id) !== 'active') continue;  // already closed/reopened
+      window.OfficeObjects.setState(c.id, 'idle');   // door_close anim
+      if (doorVisitOf.get(c.id) === c.visitor) doorVisitOf.delete(c.id);
+    }
+  }
+
   function intentFor(agent) {
     const tasks = doingFor(agent.def.name);
     if (!tasks.length) {
       // an assigned seat is the idle destination (takes priority over the sofa)
       const seatGoal = seatGoalFor(agent);
       if (seatGoal) return seatGoal;
+      // Objects E pilot: occasionally break the idle loop with a door visit
+      if (!(agent.doorCooldown > 0) && Math.random() < DOOR_VISIT_CHANCE) {
+        const doorGoal = doorGoalFor(agent);
+        if (doorGoal) {
+          agent.doorCooldown = 25 + Math.random() * 25;   // no instant re-visits
+          return doorGoal;
+        }
+      }
       const sofa = interactableById('lobby');
       const cell = seatCellFor(sofa, agent.seatIndex);
       return cell ? { kind: 'rest', cx: cell.cx, cz: cell.cz, id: 'lobby', label: 'lobby sofa' } : null;
@@ -2191,6 +2247,20 @@
       agent.mesh.rotation.y = rot;
       agent.mesh.position.y = 0;
       setBubble(agent, '💺 seated', 'chat', 2.4);
+      return;
+    }
+    if (goal.kind === 'door') {
+      // Objects E pilot: pause at the door while it swings open. The close is
+      // scheduled from updateAgent the moment the agent leaves this state.
+      agent.state = 'interacting';
+      agent.stateTimer = 1.6 + Math.random() * 1.8;
+      agent.task = 'at the door';
+      agent.doorInst = goal.id != null ? goal.id : null;
+      if (goal.id != null && window.OfficeObjects && window.OfficeObjects.stateOf(goal.id) != null) {
+        window.OfficeObjects.setState(goal.id, 'interacting');   // door_open
+        doorVisitOf.set(goal.id, agent.def.name);
+      }
+      setBubble(agent, '🚪 door', 'chat', 2.2);
       return;
     }
     if (goal.kind === 'tool') {
@@ -2291,6 +2361,14 @@
       }
     }
     agent.stateTimer -= dt;
+    // Objects E: door visit departure — whenever the agent leaves the door
+    // pause (hold expiry, tool route, task call…), the door it opened closes
+    // ~2s later. Also tick the per-agent door-visit cooldown.
+    if (agent.doorInst != null && agent.state !== 'interacting') {
+      scheduleDoorClose(agent.doorInst, agent.def.name);
+      agent.doorInst = null;
+    }
+    if (agent.doorCooldown > 0) agent.doorCooldown -= dt;
     // update each stacked bubble's timer; fade the div when one expires
     let anyActive = false;
     if (agent.bubbles && agent.bubbles.length) {
@@ -4779,11 +4857,13 @@
           if (toA && toA !== fromA) {
             setBubble(toA, '💬 ' + d.text, 'chat', 2.6);
             // A seated agent chats from its chair instead of walking over;
-            // an agent holding a tool instance stays on its tool route
-            // (bubble still shows).
-            const seated = fromA.state === 'seated' || fromA.toolInst;
+            // an agent holding a tool instance stays on its tool route, and an
+            // agent walking to / at the door stays on its door visit (Objects E
+            // pilot) — the bubble still shows either way.
+            const engaged = fromA.state === 'seated' || fromA.toolInst || fromA.doorInst != null
+                || (fromA.walkGoal && fromA.walkGoal.kind === 'door');
             const adj = adjacentCells(toA.cx, toA.cz).filter(c => !isBlocked(c.cx, c.cz));
-            if (!seated && adj.length) {
+            if (!engaged && adj.length) {
               const p = findPath({ cx: fromA.cx, cz: fromA.cz }, adj[0]);
               if (p && p.length > 1) {
                 fromA.path = p; fromA.pathIndex = 1;
@@ -4942,6 +5022,7 @@
     updateBubbles();         // shared 2D declutter applies lifts + fade
     updateSeatMarkers();
     if (window.OfficeObjects) window.OfficeObjects.tick(dt);
+    updateDoorClosers(dt);   // Objects E: doors close ~2s after a visit
     updateRosterStates();
     renderStatusSub();
     refreshMenu();
@@ -5144,7 +5225,21 @@
           seatItemId: seat ? seat.id : null,
           seatLabel: seat ? itemTypeLabel(seat) : null,
           toolInst: a.toolInst ? { id: a.toolInst.id, tool: a.toolInst.tool, moved: a.toolInst.moved } : null,
+          // Objects E QA: current goal kind + door instance held open
+          intentKind: a.intent ? a.intent.kind : null,
+          doorInst: a.doorInst != null ? a.doorInst : null,
         };
+      },
+      // Objects E QA hook: force one agent to seek a door immediately (debug
+      // pages only) — door visits are otherwise probabilistic (DOOR_VISIT_CHANCE).
+      forceDoorVisit: (name) => {
+        const a = agents.find(x => x.def.name === name) || agents.find(x => roleKey(x.def) === name);
+        if (!a) return null;
+        const g = doorGoalFor(a);
+        if (!g) return null;
+        a.pendingGoal = g;
+        startWalk(a);
+        return g;
       },
     };
   }

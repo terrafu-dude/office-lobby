@@ -285,5 +285,64 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
   }
 }
 
+// 9) card E — pilot wiring: door visits + live tool-event derivation (static)
+{
+  const app = `${PKG}/dashboard/web/app.js`
+  const src = `${PKG}/dashboard/web/source.js`
+  if (!existsSync(P(app))) bad(`missing ${app}`)
+  else {
+    const asrc = readFileSync(P(app), 'utf8')
+    for (const [needle, label] of [
+      ['function doorGoalFor', 'doorGoalFor'],
+      ['function scheduleDoorClose', 'scheduleDoorClose'],
+      ['function updateDoorClosers', 'updateDoorClosers'],
+      ["goal.kind === 'door'", 'arriveAtGoal door branch'],
+    ]) {
+      if (asrc.includes(needle)) ok(`app.js defines ${label}`)
+      else bad(`app.js missing ${label}`)
+    }
+    if (asrc.includes("nearestFreeInstance('door'")) ok("app.js door visits pick idle doors via nearestFreeInstance('door')")
+    else bad("app.js doorGoalFor must use nearestFreeInstance('door')")
+    if (/doorCooldown/.test(asrc)) ok('app.js spaces door visits (per-agent cooldown)')
+    else bad('app.js must cooldown door visits')
+    if (/updateDoorClosers\(dt\)/.test(asrc)) ok('app.js main loop drives door closers')
+    else bad('app.js loop() must call updateDoorClosers(dt)')
+    if (/scheduleDoorClose\(agent\.doorInst/.test(asrc)) ok('app.js closes the door when the visitor leaves')
+    else bad('app.js must schedule the door close on visitor departure')
+    if (asrc.includes('fromA.doorInst != null') && asrc.includes("fromA.walkGoal.kind === 'door'")) {
+      ok('app.js protects door visitors from chat retarget (card E)')
+    } else bad('app.js message.delta must not retarget agents walking to/at the door')
+  }
+  if (!existsSync(P(src))) bad(`missing ${src}`)
+  else {
+    const ssrc = readFileSync(P(src), 'utf8')
+    if (ssrc.includes('function deriveToolEvents')) ok('source.js derives live tool events from session messages')
+    else bad('source.js missing deriveToolEvents (live tool.start/tool.end)')
+    if (ssrc.includes("bus.emit(envelope('tool.start'")) ok('source.js emits tool.start envelopes')
+    else bad('source.js must emit tool.start on live tool calls')
+    if (ssrc.includes("bus.emit(envelope('tool.end'") || ssrc.includes('deferredToolEnds.push(endEnv)')) {
+      ok('source.js emits/defers tool.end envelopes')
+    } else bad('source.js must emit tool.end on live tool results')
+    if (ssrc.includes('baselinedSessions')) ok('source.js baselines session history (no event replay on load)')
+    else bad('source.js must baseline the first poll per session')
+    if (ssrc.includes('deriveToolEvents(s.profile, s._pid, s._messages, pass)')) {
+      ok('source.js wires derivation into the messages poll')
+    } else bad('source.js refreshMessages must call deriveToolEvents')
+  }
+  // the door must stay tool-less in the pilot (umbrella decision: no tool binding)
+  {
+    const f = `${PKG}/dashboard/web/assets/object-config.json`
+    if (!existsSync(P(f))) bad(`missing ${f}`)
+    else {
+      try {
+        const cfg = JSON.parse(readFileSync(P(f), 'utf8'))
+        const door = cfg.objects && cfg.objects.door
+        if (door && Array.isArray(door.tools) && door.tools.length === 0) ok('config door has no tool binding (pilot scope)')
+        else bad('config door must have tools: [] in the pilot')
+      } catch (e) { bad(`${f} unreadable: ${e.message}`) }
+    }
+  }
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')

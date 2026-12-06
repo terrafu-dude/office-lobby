@@ -568,12 +568,78 @@
       if (st != null) return Number(st);
       return 0;
     }
+    // ---- live tool-call derivation (Objects E pilot) ----
+    // The live feed shows tool calls as rail rows, but the object system needs
+    // contract tool.start/tool.end envelopes. Derive them from NEWLY ARRIVED
+    // messages only: an assistant message carrying tool_calls emits one
+    // tool.start per call; the matching role:'tool' result (matched by
+    // tool_call_id) emits tool.end. The first poll per session is a baseline —
+    // history is marked seen, never replayed as events. If a call's start and
+    // its result land in the SAME poll batch, the end is deferred one batch
+    // (~5s) so the object state machine gets at least one visible cycle of
+    // typing/busy. Events are never invented or dropped — only paced to the
+    // poll grid; the agent-side hold expiry stays the ultimate safety net.
+    var seenMsgIds = {};          // session id -> { message id: true }
+    var baselinedSessions = {};   // session id -> true
+    var openToolCalls = {};       // profile -> { call_id: tool name }
+    var deferredToolEnds = [];    // ends whose start landed in the same batch
+    var liveToolEmitted = 0;      // whole-page runaway cap
+    var LIVE_TOOL_EMIT_CAP = 200;
+    function deriveToolEvents(profile, sessId, msgs, pass) {
+      if (!sessId || !Array.isArray(msgs) || !msgs.length) return;
+      var seen = seenMsgIds[sessId] || (seenMsgIds[sessId] = {});
+      if (!baselinedSessions[sessId]) {
+        baselinedSessions[sessId] = true;
+        for (var b = 0; b < msgs.length; b++) {
+          if (msgs[b] && msgs[b].id != null) seen[msgs[b].id] = true;
+        }
+        return;
+      }
+      var opens = openToolCalls[profile] || (openToolCalls[profile] = {});
+      for (var i = 0; i < msgs.length; i++) {
+        var m = msgs[i];
+        if (!m || m.id == null || seen[m.id]) continue;
+        seen[m.id] = true;
+        if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+          for (var k = 0; k < m.tool_calls.length; k++) {
+            var tc = m.tool_calls[k];
+            var callId = (tc && (tc.call_id || tc.id)) || null;
+            var tn = toolNameOf(tc);
+            if (callId) { opens[callId] = tn; if (pass) pass.started[callId] = true; }
+            if (liveToolEmitted >= LIVE_TOOL_EMIT_CAP) continue;
+            liveToolEmitted++;
+            bus.emit(envelope('tool.start',
+              { name: profile, tool: tn, label: tn, call_id: callId },
+              isoMs(m.timestamp)));
+          }
+        } else if (m.role === 'tool' && m.tool_call_id && opens[m.tool_call_id]) {
+          var ended = opens[m.tool_call_id];
+          delete opens[m.tool_call_id];
+          var endEnv = envelope('tool.end',
+            { name: profile, tool: ended, call_id: m.tool_call_id },
+            isoMs(m.timestamp));
+          if (pass && pass.started[m.tool_call_id]) deferredToolEnds.push(endEnv);
+          else bus.emit(endEnv);
+        }
+      }
+      // keep the seen-map bounded (numeric ids sort ascending = oldest first)
+      var keys = Object.keys(seen);
+      if (keys.length > 400) {
+        keys.sort(function (x, y) { return Number(x) - Number(y); });
+        for (var s = 0; s < keys.length - 200; s++) delete seen[keys[s]];
+      }
+    }
     // Poll every profile's recent sessions, fetch their latest messages, build
     // the feed (most recent active first, capped), newest feed first.
     var refreshing = false;
     function refreshMessages() {
       if (refreshing) return;
       refreshing = true;
+      // flush tool.ends deferred by the previous batch (their start landed in
+      // the same batch there; this batch is ~5s later = one display cycle)
+      var dueEnds = deferredToolEnds;
+      deferredToolEnds = [];
+      dueEnds.forEach(function (env) { bus.emit(env); });
       var profileNames = roster.map(function (a) { return a.name; });
       if (!profileNames.length) { refreshing = false; return; }
       var jobs = profileNames.map(function (name) {
@@ -601,11 +667,13 @@
         // most recently active sessions first, cap ~6 for detail fetches
         all.sort(function (a, b) { return activeTs(b) - activeTs(a); });
         var picked = all.slice(0, 6);
+        var pass = { started: {} };
         var detailJobs = picked.map(function (s) {
           return getJSON(base + '/' + SESSIONS_PATH + '/' + encodeURIComponent(s._pid) +
             '/messages?profile=' + encodeURIComponent(s.profile))
             .then(function (d) {
               s._messages = (d && d.messages) || [];
+              deriveToolEvents(s.profile, s._pid, s._messages, pass);
               return s;
             });
         });
