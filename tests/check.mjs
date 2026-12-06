@@ -403,12 +403,87 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
     if (/function loadCrew\(\)[\s\S]{0,300}crewReady\.then/.test(src))
       ok('loadCrew gates on crewReady — persisted assignments apply before first crew paint')
     else bad('loadCrew must wait for crewReady before applying crew models')
+    // shipped role defaults must resolve — CREW_CAST is the built-in fallback
+    // layer of the resolution chain; a dangling entry would leave that role
+    // with no default model (no assets/crew/<name>.json backing it).
+    const mCast = src.match(/const CREW_CAST\s*=\s*\{([^}]*)\}/)
+    if (!mCast) bad('app.js missing the CREW_CAST role-defaults map')
+    else {
+      const cast = [...mCast[1].matchAll(/(\w+)\s*:\s*'([^']+)'/g)]
+      if (!cast.length) bad('CREW_CAST role-defaults map is empty')
+      for (const [, role, name] of cast) {
+        if (fileNames.includes(name)) ok(`CREW_CAST.${role} -> ${name} resolves in assets/crew/`)
+        else bad(`CREW_CAST.${role} = "${name}" dangles — no assets/crew/${name}.json backing the role default`)
+      }
+    }
   } else bad(`missing ${appF}`)
   // the picker itself lives in the roster/settings panel markup
   const htmlF = P('dashboard/web/index.html')
   const html = existsSync(htmlF) ? readFileSync(htmlF, 'utf8') : ''
   if (/id="menu-crew"/.test(html)) ok('index.html carries the #menu-crew picker in the agent panel')
   else bad('index.html missing the #menu-crew picker (roster/settings panel)')
+}
+
+// 10) crew asset provenance guard — ONLY foundry-original crew JSONs may
+//     ship (docs/CREW.md licensing constraint + CREDITS.md: the crew are
+//     CC0-1.0 procedural works of the Voxel Foundry pipeline; third-party
+//     crew GLBs — Wild Ember Goods / MariaIsMe packs — must NEVER enter this
+//     public repo). Three layers: expected file set on disk, voxel-foundry
+//     GLB provenance inside each file, and nothing third-party tracked by git.
+{
+  const EXPECTED_CREW = ['Atlas', 'Byte', 'Nova', 'Sentry', 'Quill']
+  const crewDir = P('dashboard/web/assets/crew')
+  const crewRel = 'dashboard/web/assets/crew/'
+  const allowedFiles = new Set([...EXPECTED_CREW.map((n) => `${n}.json`), 'catalog.json'])
+  // (a) on-disk contents: exactly the expected foundry originals + catalog
+  if (!existsSync(crewDir)) bad(`missing ${crewDir} directory`)
+  else {
+    const onDisk = readdirSync(crewDir)
+    const unexpected = onDisk.filter((f) => !allowedFiles.has(f))
+    const missing = [...allowedFiles].filter((f) => !onDisk.includes(f))
+    if (unexpected.length) bad(`unexpected files in assets/crew/ — only foundry originals are allowed: ${unexpected.join(', ')}`)
+    if (missing.length) bad(`expected foundry-original crew files missing from assets/crew/: ${missing.join(', ')}`)
+    if (!unexpected.length && !missing.length) ok(`assets/crew/ holds only the ${EXPECTED_CREW.length} foundry originals + catalog.json`)
+    // (b) content provenance: crew files are GLB containers whose glTF asset
+    //     declares generator "voxel-foundry" (CREDITS.md format note). A
+    //     renamed third-party pack fails here even with a foundry filename.
+    for (const name of EXPECTED_CREW) {
+      const f = join(crewDir, `${name}.json`)
+      if (!existsSync(f)) continue // already reported by (a)
+      let gen = null
+      try {
+        const buf = readFileSync(f)
+        const head = buf.subarray(0, Math.min(buf.length, 4096)).toString('latin1')
+        if (head.startsWith('glTF')) {
+          const m = head.match(/"generator"\s*:\s*"([^"]*)"/)
+          gen = m ? m[1] : '(missing)'
+        } else gen = '(not a GLB container)'
+      } catch (e) { bad(`provenance: cannot read assets/crew/${name}.json: ${e.message}`) }
+      if (gen === 'voxel-foundry') ok(`assets/crew/${name}.json is a voxel-foundry GLB container`)
+      else if (gen !== null) bad(`assets/crew/${name}.json provenance violation — generator "${gen}", expected "voxel-foundry" (foundry originals only)`)
+    }
+  }
+  // (c) git-tracked contents: no .glb crew assets, no third-party-named
+  //     files, nothing unexpected under assets/crew/ — anywhere in the repo.
+  let tracked = null
+  try {
+    tracked = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean)
+  } catch (e) {
+    bad(`provenance guard: git ls-files failed — cannot verify tracked crew assets: ${(e.stderr || e.message).toString().trim()}`)
+  }
+  if (tracked) {
+    const THIRD_PARTY = /wild[_\s-]?ember|maria[_\s-]?is[_\s-]?me/i
+    const crewGlbs = tracked.filter((f) => /\.(glb|gltf|fbx|blend)$/i.test(f) && /crew/i.test(f))
+    const thirdParty = tracked.filter((f) => THIRD_PARTY.test(f))
+    const unexpectedCrewAssets = tracked
+      .filter((f) => f.startsWith(crewRel))
+      .map((f) => f.slice(crewRel.length))
+      .filter((rel) => !allowedFiles.has(rel))
+    if (crewGlbs.length) bad(`provenance: .glb crew assets tracked by git — only foundry originals are allowed: ${crewGlbs.join(', ')}`)
+    if (thirdParty.length) bad(`provenance: third-party crew assets tracked by git (Wild Ember Goods / MariaIsMe): ${thirdParty.join(', ')}`)
+    if (unexpectedCrewAssets.length) bad(`provenance: unexpected files tracked under assets/crew/: ${unexpectedCrewAssets.join(', ')}`)
+    if (!crewGlbs.length && !thirdParty.length && !unexpectedCrewAssets.length) ok('git tracks no third-party crew assets (foundry originals only)')
+  }
 }
 
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
