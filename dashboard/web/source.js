@@ -17,9 +17,19 @@
  *   talk(profile, text)    -> Promise     (emits thinking.delta + message.delta)
  *   subscribe(fn)          -> unsubscribe (replays current bridge.mode)
  *   start()   getMode()    getState()
+ *   getApiStatus()         -> {reachable, reason, at} | null
+ *                             (hermes adapter only; null on simulated)
  *
  * Events use the envelope { type, ts, data } (ts = epoch ms) defined in
- * docs/CONTRACT.md. Configuration is read from globals so a future
+ * docs/CONTRACT.md. Live adapters additionally emit:
+ *   bridge.roster  { roster, count }        — roster changed (late-arriving or
+ *                                            profile add/remove); the scene syncs
+ *                                            agents without a reload.
+ *   bridge.status  { online, reason, ... } — API reachability TRANSITION
+ *                                            (reason: timeout|network|http:<code>|
+ *                                            bad-json|no-fetch); drives the visible
+ *                                            offline state instead of a silent
+ *                                            empty office. Configuration is read from globals so a future
  * dashboard build can switch adapters without editing this file:
  *   window.HERMES_SOURCE_ADAPTER   'simulated' | 'hermes'
  *   window.HERMES_SOURCE_FIXTURE   fixture URL       (default fixtures/hermes-sample.json)
@@ -39,6 +49,10 @@
   var DEFAULT_ADAPTER = 'hermes';
   var DEFAULT_BASE = '/api';
   var REPLAY_GAP_MS = 1500; // pace between fixture events on replay
+  // AbortController timeout for EVERY dashboard fetch (profiles, kanban board,
+  // sessions, mutations, fixture). A hung /api/* endpoint can never leave a
+  // request pending forever, and nothing in this file blocks the main thread.
+  var FETCH_TIMEOUT_MS = 4000;
 
   // Fallback snapshot so the simulated page still renders if the fixture
   // cannot be fetched (e.g. file:// or an offline/instrumented environment).
@@ -105,20 +119,26 @@
     };
   }
 
-  // Synchronously load the fixture so it is in memory before app.js builds
-  // the scene. Same-origin static file served alongside the page.
-  function loadFixture(url) {
-    if (typeof XMLHttpRequest === 'undefined') return null; // e.g. node --check / non-browser
-    try {
-      var xhr = new XMLHttpRequest();
-      xhr.open('GET', url, false);
-      xhr.send(null);
-      if (xhr.status >= 200 && xhr.status < 300) return JSON.parse(xhr.responseText);
-      console.warn('[source] fixture ' + url + ' -> HTTP ' + xhr.status + '; using inline fallback');
-    } catch (e) {
-      console.warn('[source] failed to load fixture ' + url + ': ' + e.message);
-    }
-    return null;
+  // Load the fixture ASYNCHRONOUSLY so even the simulated adapter never blocks
+  // the main thread on I/O (the old synchronous XHR froze the page whenever the
+  // server was slow). The scene builds immediately from the inline FALLBACK
+  // snapshot and adopts the fixture via SimulatedAdapter.adoptFixture() when it
+  // lands — same roster, no reload, no black screen.
+  function loadFixtureAsync(url) {
+    if (typeof fetch !== 'function') return Promise.resolve(null); // node --check / non-browser
+    var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) { /* ignore */ } }, FETCH_TIMEOUT_MS) : null;
+    function done(res) { if (timer) clearTimeout(timer); return res; }
+    return fetch(url, { method: 'GET' }).then(function (r) {
+      if (!r.ok) {
+        console.warn('[source] fixture ' + url + ' -> HTTP ' + r.status + '; using inline fallback');
+        return done(null);
+      }
+      return r.json().then(function (d) { return done(d); }, function () { return done(null); });
+    }, function (e) {
+      console.warn('[source] failed to load fixture ' + url + ': ' + (e && e.message));
+      return done(null);
+    });
   }
 
   // ---- simulated adapter: replays fixtures/hermes-sample.json ----
@@ -182,12 +202,8 @@
       return Promise.resolve(true);
     }
 
-    function start() {
-      if (started) return;
-      started = true;
-      bus.setMode('simulated');
-      bus.emit(envelope('bridge.mode', { mode: 'simulated' }));
-      if (!events.length) return;
+    function startEventReplay() {
+      if (timer) { clearTimeout(timer); timer = null; }
       var idx = 0;
       (function step() {
         var ev = events[idx++];
@@ -198,7 +214,38 @@
       })();
     }
 
+    function start() {
+      if (started) return;
+      started = true;
+      bus.setMode('simulated');
+      bus.emit(envelope('bridge.mode', { mode: 'simulated' }));
+      if (events.length) startEventReplay();
+    }
+
     function stop() { if (timer) { clearTimeout(timer); timer = null; } }
+
+    // Adopt a late-arriving fixture (loaded async): swap the bootstrap snapshot
+    // in place and let the scene sync via bridge.roster — no reload, no
+    // blocking I/O. FALLBACK content is identical to the fixture, so the office
+    // looks the same either way; adoptFixture only matters when the fixture
+    // carries a richer roster than the inline fallback.
+    function adoptFixture(doc) {
+      if (!doc) return false;
+      var nextRoster = cloneArray(doc.roster || FALLBACK.roster);
+      var nextTasks = cloneArray(doc.tasks || FALLBACK.tasks).map(rebaseStartedAt);
+      var nextMessages = cloneArray(doc.messages || FALLBACK.messages);
+      roster.splice(0, roster.length);
+      nextRoster.forEach(function (a) { roster.push(a); });
+      tasks.splice(0, tasks.length);
+      nextTasks.forEach(function (t) { tasks.push(t); });
+      messages.length = 0;
+      nextMessages.forEach(function (m) { messages.push(m); });
+      events.length = 0;
+      cloneArray(doc.events || []).forEach(function (e) { events.push(e); });
+      bus.emit(envelope('bridge.roster', { roster: cloneArray(roster), count: roster.length }));
+      if (started && events.length) startEventReplay();
+      return true;
+    }
 
     // auto-start on construction so the office comes alive immediately
     start();
@@ -214,7 +261,9 @@
       subscribe: function (fn) { return bus.subscribe(fn); },
       start: start,
       stop: stop,
+      adoptFixture: adoptFixture,
       getMode: function () { return bus.getMode(); },
+      getApiStatus: function () { return null; },
       getState: stashState
     };
   }
@@ -288,43 +337,59 @@
       return h;
     }
 
-    // Synchronous GET (same seam as loadFixture) so the scene's FIRST call to
-    // roster()/tasks() can serve real data immediately. Returns parsed JSON or
-    // null on any failure.
-    function syncGet(url) {
-      try {
-        if (typeof XMLHttpRequest === 'undefined') return null;
-        var xhr = new XMLHttpRequest();
-        xhr.open('GET', statusOrigin + url, false);
-        xhr.withCredentials = true;
-        var h = buildHeaders();
-        for (var k in h) xhr.setRequestHeader(k, h[k]);
-        xhr.send(null);
-        if (xhr.status < 200 || xhr.status >= 300) return null;
-        return JSON.parse(xhr.responseText);
-      } catch (e) {
-        if (typeof XMLHttpRequest !== 'undefined' && e && e.message) {
-          console.warn('[source] GET ' + url + ' failed: ' + e.message);
-        }
-        return null;
-      }
+    // Every dashboard GET goes through here: async, credentials, auth headers,
+    // and an AbortController timeout so a hung /api/* endpoint can never leave a
+    // request pending forever. There is NO synchronous XHR anywhere in this
+    // file — a slow backend must never freeze the scene (black-screen bug).
+    // Resolves { ok, data, error } — error ∈ 'timeout' | 'network' |
+    // 'http:<code>' | 'bad-json' | 'no-fetch'.
+    function fetchJSON(url, timeoutMs) {
+      var t = (timeoutMs == null) ? FETCH_TIMEOUT_MS : timeoutMs;
+      if (typeof fetch !== 'function') return Promise.resolve({ ok: false, error: 'no-fetch', data: null });
+      var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) { /* ignore */ } }, t) : null;
+      function done(res) { if (timer) clearTimeout(timer); return res; }
+      return fetch(statusOrigin + url, {
+        method: 'GET', credentials: 'include', headers: buildHeaders(),
+        signal: ctrl ? ctrl.signal : undefined
+      }).then(function (r) {
+        if (!r.ok) return done({ ok: false, error: 'http:' + r.status, data: null });
+        return r.json().then(
+          function (d) { return done({ ok: true, error: null, data: d }); },
+          function () { return done({ ok: false, error: 'bad-json', data: null }); }
+        );
+      }, function (e) {
+        var aborted = e && (e.name === 'AbortError' || /abort/i.test(String((e && e.message) || '')));
+        return done({ ok: false, error: aborted ? 'timeout' : 'network', data: null });
+      });
     }
 
     // Async GET for the polling paths. Returns Promise<parsed|null>.
     function getJSON(url) {
-      if (typeof fetch !== 'function') return Promise.resolve(syncGet(url));
-      return fetch(statusOrigin + url, {
-        method: 'GET', credentials: 'include', headers: buildHeaders()
-      }).then(function (r) {
-        if (!r.ok) return null;
-        return r.json().catch(function () { return null; });
-      }).catch(function () { return null; });
+      return fetchJSON(url).then(function (res) { return res.ok ? res.data : null; });
     }
 
     function goReal() {
       if (bus.getMode() === 'real') return;
       bus.setMode('real');
       bus.emit(envelope('bridge.mode', { mode: 'real' }));
+    }
+
+    // ---- API reachability (visible failure state) ----
+    // reachable: null = not yet resolved, true = last fetch got a 2xx,
+    // false = timeout/network/HTTP error. bridge.status is emitted on every
+    // TRANSITION only (no toast spam while the API stays down), so the scene
+    // can show a toast + honest offline label instead of a silent empty office.
+    var apiStatus = { reachable: null, reason: null, at: 0 };
+    function setApiStatus(reachable, reason) {
+      reason = reason || null;
+      if (apiStatus.reachable === reachable && apiStatus.reason === reason) return;
+      apiStatus.reachable = reachable;
+      apiStatus.reason = reason;
+      apiStatus.at = Date.now();
+      bus.emit(envelope('bridge.status', {
+        online: !!reachable, reason: apiStatus.reason, adapter: 'hermes'
+      }));
     }
 
     // ---- roster from /api/profiles (keeps colours stable by name) ----
@@ -347,14 +412,34 @@
         return agent;
       });
     }
-    function refreshProfiles() {
-      var d = syncGet(base + '/' + PROFILES_PATH);
-      if (d && Array.isArray(d.profiles) && d.profiles.length) {
-        roster = agentsFromProfiles(d);
+    var profilesInFlight = false;
+    var lastRosterSig = '';
+    function rosterSignature(list) {
+      return (list || []).map(function (a) { return a.name; }).join('|');
+    }
+    // Async refresh: fetch with timeout, cache, and emit bridge.roster when the
+    // roster actually CHANGES (late-arriving profiles, add/remove). Never blocks
+    // the caller; on failure the cached roster stands and bridge.status carries
+    // the visible failure state.
+    function refreshProfilesAsync() {
+      if (profilesInFlight) return Promise.resolve(false);
+      profilesInFlight = true;
+      return fetchJSON(base + '/' + PROFILES_PATH).then(function (res) {
+        profilesInFlight = false;
+        if (!res.ok) { setApiStatus(false, res.error); return false; }
+        setApiStatus(true, null);
+        var next = (res.data && Array.isArray(res.data.profiles) && res.data.profiles.length)
+          ? agentsFromProfiles(res.data) : null;
+        if (!next) return false; // honest empty state: keep whatever roster we have
+        roster = next;
         if (roster.length) goReal();
+        var sig = rosterSignature(roster);
+        if (sig !== lastRosterSig) {
+          lastRosterSig = sig;
+          bus.emit(envelope('bridge.roster', { roster: cloneArray(roster), count: roster.length }));
+        }
         return true;
-      }
-      return false;
+      });
     }
 
     // ---- kanban board from /api/plugins/kanban/board (8 columns) ----
@@ -379,10 +464,19 @@
         }
       };
     }
-    function refreshTasks() {
-      var d = syncGet(base + '/' + KANBAN_BASE + '/board');
-      var live = [];
-      if (d && Array.isArray(d.columns)) {
+    var tasksInFlight = false;
+    // Async board poll with timeout. Mutates `tasks` IN PLACE — app.js holds
+    // this exact array (source.tasks()), so live updates need no reload.
+    function refreshTasksAsync() {
+      if (tasksInFlight) return Promise.resolve(false);
+      tasksInFlight = true;
+      return fetchJSON(base + '/' + KANBAN_BASE + '/board').then(function (res) {
+        tasksInFlight = false;
+        if (!res.ok) { setApiStatus(false, res.error); return false; }
+        setApiStatus(true, null);
+        var d = res.data;
+        if (!d || !Array.isArray(d.columns)) return false;
+        var live = [];
         d.columns.forEach(function (col) {
           (col.tasks || []).forEach(function (t) { live.push(fromHermesTask(t)); });
         });
@@ -390,8 +484,7 @@
         for (var i = 0; i < live.length; i++) tasks.push(live[i]);
         if (d.columns.length) goReal();
         return true;
-      }
-      return false;
+      });
     }
 
     // ---- session feed (thoughts + messages + agent-to-agent) ----
@@ -531,54 +624,63 @@
       for (var i = 0; i < tasks.length; i++) if (String(tasks[i].id) === String(id)) return tasks[i];
       return null;
     }
-    function kanbanRequest(method, suffix, body) {
-      try {
-        if (typeof XMLHttpRequest === 'undefined') return null;
-        var xhr = new XMLHttpRequest();
-        xhr.open(method, base + '/' + KANBAN_BASE + suffix, false);
-        xhr.withCredentials = true;
-        var h = buildHeaders({ 'Content-Type': 'application/json' });
-        var t = sessionToken;
-        if (t) h['Authorization'] = 'Bearer ' + t;
-        for (var k in h) xhr.setRequestHeader(k, h[k]);
-        xhr.send(body !== undefined ? JSON.stringify(body) : null);
-        if (xhr.status < 200 || xhr.status >= 300) return null;
-        return JSON.parse(xhr.responseText);
-      } catch (e) {
-        return null;
-      }
+    // Async kanban mutation with timeout (no synchronous XHR: a hung board
+    // endpoint must never freeze a click handler or the main thread).
+    function kanbanRequestAsync(method, suffix, body) {
+      if (typeof fetch !== 'function') return Promise.resolve(null);
+      var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) { /* ignore */ } }, FETCH_TIMEOUT_MS) : null;
+      var h = buildHeaders({ 'Content-Type': 'application/json' });
+      if (sessionToken) h['Authorization'] = 'Bearer ' + sessionToken;
+      function done(res) { if (timer) clearTimeout(timer); return res; }
+      return fetch(base + '/' + KANBAN_BASE + suffix, {
+        method: method, credentials: 'include', headers: h,
+        body: body !== undefined ? JSON.stringify(body) : null,
+        signal: ctrl ? ctrl.signal : undefined
+      }).then(function (r) {
+        if (!r.ok) return done(null);
+        return r.json().then(function (d) { return done(d); }, function () { return done(null); });
+      }, function () { return done(null); });
     }
     function createTask(input) {
       input = input || {};
       var payload = { title: (input.title || '').trim() || 'Untitled task' };
       if (input.who && input.who !== 'unassigned') payload.assignee = input.who;
       if (input.body) payload.body = input.body;
-      var d = kanbanRequest('POST', '/tasks', payload);
-      if (!d || !d.task) {
-        var f = { id: input.id != null ? input.id : Date.now(), title: payload.title, who: input.who || 'unassigned', status: 'todo', col: 'todo', startedAt: input.startedAt || null };
-        tasks.push(f);
-        bus.emit(envelope('task.created', { id: f.id, title: f.title, who: f.who, col: 'todo' }));
-        return f;
-      }
-      if (!findTaskById(d.task.id)) tasks.push(fromHermesTask(d.task));
-      var t = fromHermesTask(d.task);
-      bus.emit(envelope('task.created', { id: t.id, title: t.title, who: t.who, col: t.col }));
-      return t;
+      // Optimistic local task: the contract returns the task SYNCHRONOUSLY and
+      // emits task.created. The POST is fire-and-forget (timeout-guarded); the
+      // 3s board poll reconciles with server truth, and if the POST fails the
+      // local task simply stays (the offline fallback the contract already
+      // defined — behaviour unchanged, just no longer blocking).
+      var f = {
+        id: input.id != null ? input.id : Date.now(),
+        title: payload.title, who: input.who || 'unassigned',
+        status: 'todo', col: 'todo', startedAt: input.startedAt || null
+      };
+      if (!findTaskById(f.id)) tasks.push(f);
+      bus.emit(envelope('task.created', { id: f.id, title: f.title, who: f.who, col: 'todo' }));
+      kanbanRequestAsync('POST', '/tasks', payload).then(function (d) {
+        if (!d || !d.task) return;
+        var t = fromHermesTask(d.task);
+        var cur = findTaskById(f.id);
+        if (cur) {
+          cur.id = t.id; cur.title = t.title; cur.who = t.who;
+          cur.col = t.col; cur.status = t.status; cur.startedAt = t.startedAt; cur.real = t.real;
+        } else if (!findTaskById(t.id)) {
+          tasks.push(t);
+        }
+      }).catch(function () { /* offline ack: keep the optimistic task */ });
+      return f;
     }
     function assign(id, who) {
-      var d = kanbanRequest('PATCH', '/tasks/' + encodeURIComponent(String(id)), { assignee: who || null });
-      if (!d || !d.task) {
-        var t = findTaskById(id);
-        if (!t) return null;
-        t.who = who;
-        bus.emit(envelope('task.assigned', { id: t.id, who: who }));
-        return t;
-      }
-      var t = fromHermesTask(d.task);
-      var cur = findTaskById(t.id);
-      if (cur) { cur.who = t.who; cur.col = t.col; cur.status = t.status; cur.startedAt = t.startedAt; cur.real = t.real; t = cur; }
-      else tasks.push(t);
-      bus.emit(envelope('task.assigned', { id: t.id, who: t.who }));
+      var t = findTaskById(id);
+      if (!t) return null;
+      // Optimistic local assignment + event (contract: synchronous return +
+      // task.assigned); PATCH is fire-and-forget, the board poll reconciles.
+      t.who = who || 'unassigned';
+      bus.emit(envelope('task.assigned', { id: t.id, who: who }));
+      kanbanRequestAsync('PATCH', '/tasks/' + encodeURIComponent(String(id)), { assignee: who || null })
+        .catch(function () { /* offline ack */ });
       return t;
     }
     function talk(profile, text) {
@@ -587,10 +689,14 @@
       var path = (global && global.HERMES_TALK_PATH) || '/api/chat';
       try {
         if (typeof fetch === 'function' && sessionToken) {
+          var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+          var talkTimer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) { /* ignore */ } }, FETCH_TIMEOUT_MS) : null;
           return fetch(statusOrigin + path, {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + sessionToken },
-            body: JSON.stringify({ profile: profile, message: text })
+            body: JSON.stringify({ profile: profile, message: text }),
+            signal: ctrl ? ctrl.signal : undefined
           }).then(function (r) {
+            if (talkTimer) clearTimeout(talkTimer);
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.json().catch(function () { return {}; });
           }).then(function (d) {
@@ -598,6 +704,7 @@
             bus.emit(envelope('message.delta', { from: profile, to: 'you', text: String(reply).slice(0, 400) }));
             return true;
           }).catch(function (e) {
+            if (talkTimer) clearTimeout(talkTimer);
             console.warn('[source] talk ' + path + ' failed: ' + e.message + '; offline ack');
             bus.emit(envelope('message.delta', { from: profile, to: 'you', text: 'ack (offline — talk endpoint not wired)' }));
             return false;
@@ -611,14 +718,15 @@
     function startPolling() {
       if (started) return;
       started = true;
-      // immediate first pass (sync where possible so the first render is real)
-      refreshProfiles();
-      refreshTasks();
+      // First pass is fully async — nothing here blocks the main thread. The
+      // scene renders immediately from cached state and fills in as polls land.
+      refreshProfilesAsync();
+      refreshTasksAsync();
       refreshMessages();
-      // then poll: roster 15s, tasks 3s, messages 5s
+      // then poll: roster 15s, tasks 3s, messages 5s (each fetch timeout-guarded)
       timers.push(setInterval(refreshMessages, 5000));
-      timers.push(setInterval(refreshTasks, 3000));
-      timers.push(setInterval(refreshProfiles, 15000));
+      timers.push(setInterval(refreshTasksAsync, 3000));
+      timers.push(setInterval(refreshProfilesAsync, 15000));
     }
 
     function start() {
@@ -627,17 +735,33 @@
 
     return {
       adapter: 'hermes',
-      roster: function () { if (!roster.length) refreshProfiles(); return roster; },
-      tasks: function () { refreshTasks(); return tasks; },
-      messages: function () { refreshMessages(); return feed; },
+      // Cached-array contract: synchronous returns, non-blocking refreshes.
+      roster: function () {
+        if (!roster.length && !profilesInFlight) refreshProfilesAsync();
+        return roster;
+      },
+      tasks: function () {
+        if (!tasksInFlight) refreshTasksAsync();
+        return tasks;
+      },
+      messages: function () {
+        if (!refreshing) refreshMessages();
+        return feed;
+      },
       createTask: createTask,
       assign: assign,
       talk: talk,
       subscribe: function (fn) { return bus.subscribe(fn); },
       start: start,
       getMode: function () { return bus.getMode(); },
+      getApiStatus: function () {
+        return { reachable: apiStatus.reachable, reason: apiStatus.reason, at: apiStatus.at };
+      },
       getState: function () {
-        return { adapter: 'hermes', base: base, mode: bus.getMode(), roster: roster, tasks: tasks, messages: feed, knownSessions: knownSessions };
+        return {
+          adapter: 'hermes', base: base, mode: bus.getMode(), api: apiStatus,
+          roster: roster, tasks: tasks, messages: feed, knownSessions: knownSessions
+        };
       }
     };
   }
@@ -685,10 +809,14 @@
     } catch (e) { /* ignore */ }
     var adapterName = requested || ((embedded || discovered) ? 'hermes' : DEFAULT_ADAPTER);
     // The fixture is fetched ONLY for the simulated adapter. Live mode never
-    // touches it, so nothing demo leaks into the real dashboard UI.
+    // touches it, so nothing demo leaks into the real dashboard UI. The fetch
+    // is ASYNC: the adapter builds instantly from the inline FALLBACK (identical
+    // content) and adopts the fixture via bridge.roster when it lands.
     if (adapterName === 'simulated') {
       var fixtureUrl = options.fixtureUrl || global.HERMES_SOURCE_FIXTURE || DEFAULT_FIXTURE;
-      return SimulatedAdapter(loadFixture(fixtureUrl));
+      var sim = SimulatedAdapter(null);
+      loadFixtureAsync(fixtureUrl).then(function (doc) { if (doc) sim.adoptFixture(doc); });
+      return sim;
     }
     return HermesAdapter({
       base: options.base || global.HERMES_API_BASE || DEFAULT_BASE,

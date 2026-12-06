@@ -1422,14 +1422,20 @@
   // Data comes from the single source adapter (source.js, docs/CONTRACT.md).
   // The simulated adapter reads fixtures/hermes-sample.json; the inline list
   // below is only a fallback if source.js is absent.
-  const agentDefs = (window.source && window.source.roster()) || [
+  // The roster may arrive LATE (the live adapter prefetches asynchronously —
+  // no synchronous XHR in any init path): syncAgentsToRoster() diffs
+  // bridge.roster events against this list and spawns/despawns agents live.
+  let agentDefs = (window.source && window.source.roster()) || [
     { name: 'Ada',  role: 'Coder',          color: 0x4f8fd0, skin: 0xf2c9a0 },
     { name: 'Bo',   role: 'Tool Caller',    color: 0x4fa06a, skin: 0xe0b08a },
     { name: 'Cy',   role: 'Graphic Artist', color: 0xd06a9c, skin: 0xf2d2b0 },
     { name: 'Dev',  role: 'Writer',         color: 0xd0a04f, skin: 0xdba67e },
     { name: 'Sam',  role: 'Sysop',          color: 0x9a6ad0, skin: 0xe8c49a },
   ].filter(a => a && a.name);
-  const SYSOP_NAME = ((agentDefs.find(a => a.sysop) || agentDefs[agentDefs.length - 1]) || {}).name || 'Sam';
+  function sysopNameFor(defs) {
+    return ((defs.find(a => a.sysop) || defs[defs.length - 1]) || {}).name || 'Sam';
+  }
+  let SYSOP_NAME = sysopNameFor(agentDefs);
 
   // ---------- Role accent palette (aesthetics pass A) ----------
   // One fixed map, keyed by role family, shared by the agent role rings and
@@ -1751,7 +1757,10 @@
 
 
   const agents = [];
-  agentDefs.forEach((def, i) => {
+  // Build ONE agent (mesh + name label + role ring + task paper) at the nearest
+  // free cell to its nominal start. Used at init AND by syncAgentsToRoster()
+  // for live roster updates — spawning lives here, nowhere in the init block.
+  function spawnAgent(def, i) {
     const mesh = makeAgentMesh(def);
     // Agents must never spawn inside furniture: pick the nearest free cell to
     // the nominal start so an idle agent is never in a blocked cell.
@@ -1798,9 +1807,73 @@
       task: '—',
       bobPhase: Math.random() * 10,
     };
-    agents.push(agent);
     mesh.userData.agentIndex = i;
-  });
+    return agent;
+  }
+  agentDefs.forEach((def, i) => agents.push(spawnAgent(def, i)));
+
+  // ---------- Live roster sync (bridge.roster) ----------
+  // Agents are built once from the initial roster; when the source adapter
+  // delivers a CHANGED roster (late-arriving /api/profiles data, profile
+  // add/remove), this diffs and spawns/despawns agents without a reload.
+  function despawnAgent(a) {
+    // remove DOM bubbles (the per-frame updater no longer sees this agent)
+    (a.bubbles || []).forEach(b => { if (b.div && b.div.parentNode) b.div.parentNode.remove(); });
+    a.bubbles = [];
+    if (selectedAgent === a) selectedAgent = null;
+    if (followAgent === a) followAgent = null;
+    if (handoffAnim && (handoffAnim.fromAgent === a || handoffAnim.toAgent === a)) {
+      handoffAnim = null;
+      handoffPaper.visible = false;
+    }
+    if (a.mesh.parent) a.mesh.parent.remove(a.mesh);
+    if (a.label.parent) a.label.parent.remove(a.label);
+    if (a.ring.parent) a.ring.parent.remove(a.ring);
+    // remove shadow clones keyed by name (they copy userData.agentIndex)
+    const list = shadows[a.def.name];
+    if (list) {
+      list.forEach(s => { if (s.mesh && s.mesh.parent) s.mesh.parent.remove(s.mesh); });
+      delete shadows[a.def.name];
+    }
+  }
+  // Safety net: no agent may stand inside furniture after a (re)spawn.
+  function popBlockedAgents() {
+    agents.forEach(a => {
+      if (!isBlocked(a.cx, a.cz)) return;
+      const nf = nearestFree(a.cx, a.cz);
+      if (!nf) return;
+      const w = cellToWorld(nf.cx, nf.cz);
+      a.cx = nf.cx; a.cz = nf.cz;
+      a.mesh.position.set(w.x, a.mesh.position.y, w.z);
+    });
+  }
+  function syncAgentsToRoster(defs) {
+    const next = (defs || []).filter(d => d && d.name);
+    if (!next.length) return; // empty roster = honest empty state, never a wipe
+    const have = new Set(agents.map(a => a.def.name));
+    let changed = false;
+    for (let i = agents.length - 1; i >= 0; i--) {
+      if (!next.some(d => d.name === agents[i].def.name)) {
+        despawnAgent(agents[i]);
+        agents.splice(i, 1);
+        changed = true;
+      }
+    }
+    next.forEach(d => {
+      if (have.has(d.name)) return;
+      agents.push(spawnAgent(d, agents.length));
+      changed = true;
+    });
+    if (!changed) return;
+    // re-index picking (userData.agentIndex) + seat indices after the diff
+    agents.forEach((a, i) => { a.mesh.userData.agentIndex = i; a.seatIndex = i; });
+    agentDefs = agents.map(a => a.def);
+    SYSOP_NAME = sysopNameFor(agentDefs);
+    popBlockedAgents();
+    buildRoster();            // rebuild the DOM roster strip
+    buildAgentEmptyRoster();  // keep the empty-state roster helper in sync
+    updateTaskPapers();       // re-bind task papers to the new agent set
+  }
 
   // ---------- Seats (assign a chair/workstation to an agent) ----------
   // Independent store, separate from the layout JSON:
@@ -4573,30 +4646,65 @@
   // ---------- Plugin status indicator (topbar) ----------
   const statusEl = document.getElementById('plugin-status');
   const statusLabel = document.getElementById('plugin-status-label');
+  // API reachability (bridge.status from the hermes adapter). Tracked so the
+  // chip/label can say WHY agents are missing instead of silently showing an
+  // empty office — the honest-empty-state requirement (t_b1dab1b7).
+  let apiUnreachable = false;
+  function apiOfflineToastText(reason) {
+    if (reason === 'timeout') return 'HERMES API TIMEOUT — OFFICE OFFLINE';
+    if (reason && String(reason).indexOf('http:') === 0) return 'HERMES API ' + String(reason).slice(5).toUpperCase() + ' — OFFICE OFFLINE';
+    return 'HERMES API UNREACHABLE — OFFICE OFFLINE';
+  }
+  function handleApiStatus(d) {
+    const online = !!(d && d.online);
+    const was = apiUnreachable;
+    apiUnreachable = !online;
+    // refresh the chip with the CURRENT mode (mode may still be 'real' with a
+    // cached roster while the API is down — the chip must then say Offline).
+    renderPluginStatus((window.source && window.source.getMode) ? window.source.getMode() : 'simulated');
+    if (!online && !was) {
+      toast(apiOfflineToastText(d && d.reason));
+      const note = document.getElementById('kanban-note');
+      if (note) note.textContent = 'Hermes API unreachable — offline office (no agents).';
+    } else if (online && was) {
+      toast('HERMES API RECONNECTED');
+    }
+  }
   function renderPluginStatus(mode) {
     if (!statusEl) return;
-    const real = mode === 'real';
+    const hermes = !!(window.source && window.source.adapter === 'hermes');
+    // 'real' only while the API is actually reachable; a cached roster behind a
+    // dead API is still an offline office.
+    const real = mode === 'real' && !apiUnreachable;
+    const offline = !real && apiUnreachable && hermes;
     statusEl.classList.toggle('real', real);
-    statusEl.classList.toggle('simulated', !real);
-    if (statusLabel) statusLabel.textContent = real ? 'Plugin: Connected' : 'Plugin: Simulated';
-    statusEl.title = real ? 'Plugin status: connected to Hermes' : 'Plugin status: simulation mode';
+    statusEl.classList.toggle('simulated', !real && !offline);
+    if (statusLabel) statusLabel.textContent = real ? 'Plugin: Connected' : (offline ? 'Plugin: Offline' : 'Plugin: Simulated');
+    statusEl.title = real ? 'Plugin status: connected to Hermes'
+      : offline ? 'Plugin status: Hermes API unreachable — offline office'
+      : 'Plugin status: simulation mode';
     // In live mode renderKanban owns the note (task count / empty). Offline we
     // say so explicitly rather than pretending.
     if (!real) {
       const note = document.getElementById('kanban-note');
-      if (note) note.textContent = 'Simulated board — Hermes kanban not reachable.';
+      if (note) note.textContent = offline
+        ? 'Hermes API unreachable — offline office (no agents).'
+        : 'Simulated board — Hermes kanban not reachable.';
     }
   }
 
   // Subscribe the scene to the source's event stream: bridge.mode drives the
-  // topbar status indicator, everything else animates the office. Registered
-  // after renderPluginStatus so the synchronous bridge.mode replay on
-  // subscribe() sees statusEl/statusLabel already initialized.
+  // topbar status indicator, bridge.roster syncs agents live (no reload),
+  // bridge.status drives the visible offline state, everything else animates
+  // the office. Registered after renderPluginStatus so the synchronous
+  // bridge.mode replay on subscribe() sees statusEl/statusLabel initialized.
   if (window.source) {
     const sourceAPI = window.source;
     sourceAPI.subscribe(ev => {
       try {
         if (ev && ev.type === 'bridge.mode') renderPluginStatus(ev.data && ev.data.mode);
+        if (ev && ev.type === 'bridge.roster') syncAgentsToRoster(ev.data && ev.data.roster);
+        if (ev && ev.type === 'bridge.status') handleApiStatus(ev.data || {});
         applyEvent(ev);
       } catch (err) { console.error('[source] apply error:', err); }
     });
@@ -4700,9 +4808,20 @@
       else idle++;
     });
     const mode = (window.source && window.source.getMode) ? window.source.getMode() : 'simulated';
-    const connected = mode === 'real';
+    // API-aware honesty: a cached roster behind a dead API is still offline,
+    // and the suffix says WHY (timeout/unreachable/connecting/no profiles).
+    const api = (window.source && window.source.getApiStatus) ? window.source.getApiStatus() : null;
+    const hermes = !!(window.source && window.source.adapter === 'hermes');
+    const unreachable = hermes && api && api.reachable === false;
+    const connecting = hermes && (!api || api.reachable == null);
+    const connected = mode === 'real' && !unreachable;
     let s = N + ' profiles · ' + working + ' working · ' + idle + ' idle · ' + (connected ? 'connected' : 'offline');
-    if (!connected) s += ' · simulated';
+    if (!connected) {
+      if (unreachable) s += ' · API unreachable';
+      else if (connecting) s += ' · connecting…';
+      else if (hermes) s += ' · no profiles';
+      else s += ' · simulated';
+    }
     sub.textContent = s;
     // Top-bar pixel status chips
     const cN = document.getElementById('chip-count');
@@ -4718,14 +4837,8 @@
   }
   // Safety net: if agents were created before the nav grid was populated, or a
   // saved layout puts furniture where an agent stands, pop them to a free cell.
-  agents.forEach(a => {
-    if (!isBlocked(a.cx, a.cz)) return;
-    const nf = nearestFree(a.cx, a.cz);
-    if (!nf) return;
-    const w = cellToWorld(nf.cx, nf.cz);
-    a.cx = nf.cx; a.cz = nf.cz;
-    a.mesh.position.set(w.x, a.mesh.position.y, w.z);
-  });
+  // (popBlockedAgents is also reused after live roster syncs.)
+  popBlockedAgents();
 
   // Debug hook for automated verification: open the page with ?debug=1
   if (/[?&]debug=1/.test(location.search)) {

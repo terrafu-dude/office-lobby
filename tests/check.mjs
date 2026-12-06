@@ -154,5 +154,30 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
   }
 }
 
+// 6) No synchronous XHR in the data layer — black-screen regression guard
+// (t_b1dab1b7): a sync XMLHttpRequest to a hanging/throwing /api/* endpoint
+// during boot froze or aborted init → black area until the user hit Stop.
+// Invariant: source.js (the data adapter) must never use XMLHttpRequest at
+// all — every remote fetch goes through fetch() with an AbortController
+// timeout. app.js keeps exactly one documented exception: the bundled static
+// catalog loader (assets/catalog/*), which is same-origin plugin content,
+// not a remote API call — any NEW sync XHR there is flagged.
+{
+  const srcSrc = existsSync(P('dashboard/web/source.js')) ? readFileSync(P('dashboard/web/source.js'), 'utf8') : ''
+  if (srcSrc.includes('XMLHttpRequest') || /\.open\s*\([^)]*,\s*false\s*\)/.test(srcSrc)) {
+    bad('source.js contains synchronous XHR — remote data path must be fully async (fetch + timeout)')
+  } else ok('source.js has no synchronous XHR (async fetch + timeout only)')
+
+  const appSrc = existsSync(P('dashboard/web/app.js')) ? readFileSync(P('dashboard/web/app.js'), 'utf8') : ''
+  const syncOpens = appSrc.match(/\.open\s*\([^)]*,\s*false\s*\)/g) || []
+  const outsideCatalog = syncOpens.filter((s) => !/CATALOG_BASE/.test(s))
+  if (outsideCatalog.length) bad(`app.js has synchronous XHR outside the catalog loader: ${outsideCatalog.join('; ')}`)
+  else ok(`app.js sync XHR limited to the ${syncOpens.length} documented catalog load(s)`)
+
+  const crewSrc = existsSync(P('dashboard/web/crew.js')) ? readFileSync(P('dashboard/web/crew.js'), 'utf8') : ''
+  if (/\.open\s*\([^)]*,\s*false\s*\)/.test(crewSrc)) bad('crew.js contains a synchronous XMLHttpRequest')
+  else ok('crew.js has no synchronous XHR')
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')
