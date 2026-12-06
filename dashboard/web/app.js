@@ -1551,22 +1551,179 @@
   const CREW_CAST = { default: 'Atlas', coder: 'Byte', researcher: 'Nova', sysop: 'Sentry', writer: 'Quill' };
   const CREW_NAMES = ['Atlas', 'Byte', 'Nova', 'Sentry', 'Quill'];
 
-  // Pick each agent's character by ROLE, not profile name: roleKey() maps any
-  // roster role ("Coder", "Graphic Artist", …) onto a cast member, so every
-  // agent gets a foundry model by default.
+  // ---------- Crew selection (user picks the crew model per agent) ----------
+  // Two config layers on top of the role defaults, resolved in this order
+  // (docs/CREW.md):
+  //   1. localStorage['hermes-office-crew-v1'] — user picks from the agent panel
+  //   2. assets/crew-mapping.json              — repo-shipped seed assignments
+  //   3. CREW_CAST[roleKey(def)]               — role default (original behaviour)
+  //   4. CREW_NAMES[i % len]                   — index fallback
+  // agentKey = def.name — the per-agent identifier the roster UI (data-name),
+  // kanban matching (t.who) and source.talk() all use. The dashboard is a
+  // static bundle with no disk-write channel, so user picks persist via
+  // localStorage — the same mechanism the seat assignments use (SEATS_KEY).
+  const CREW_MAP_URL = 'assets/crew-mapping.json';
+  const CREW_CATALOG_URL = 'assets/crew/catalog.json';
+  const CREW_LS_KEY = 'hermes-office-crew-v1';
+  let crewFileAssignments = {};
+  let crewUserAssignments = {};
+  let crewCatalogNames = null;   // null = catalog unresolved → fall back to CREW_NAMES
+
+  // Fail-soft logging (card t_43e5be3f): ONE non-fatal console.warn per
+  // config layer per boot — never console.error, never a throw. Corrupt,
+  // missing or version-drifted config must degrade to the role defaults
+  // without blocking dashboard startup.
+  let crewFileWarned = false;
+  let crewOverlayWarned = false;
+  function crewWarnLayer(layer, msg) {
+    if (layer === 'overlay') { if (crewOverlayWarned) return; crewOverlayWarned = true; }
+    else { if (crewFileWarned) return; crewFileWarned = true; }
+    console.warn('[crew] ' + msg + ' — falling back to role defaults');
+  }
+
+  // Validate one {version, assignments} document from either config layer
+  // (the localStorage overlay or the bundled crew-mapping.json file).
+  // Returns the assignments object, or null when the document is missing,
+  // malformed, or version-drifted — the caller then falls through to the
+  // next layer. Version guard: only version 1 is understood; anything else
+  // is ignored (with one warning) so a future schema can never be misread
+  // by this build.
+  function crewAssignmentsFrom(doc, layer, label) {
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+      crewWarnLayer(layer, label + ': config missing or malformed');
+      return null;
+    }
+    if (doc.version !== 1) {
+      crewWarnLayer(layer, label + ': unsupported version ' + JSON.stringify(doc.version) + ' (expected 1)');
+      return null;
+    }
+    if (!doc.assignments || typeof doc.assignments !== 'object' || Array.isArray(doc.assignments)) {
+      crewWarnLayer(layer, label + ': assignments missing or not an object');
+      return null;
+    }
+    return doc.assignments;
+  }
+
+  function loadCrewUserAssignments() {
+    let raw = null;
+    try { raw = localStorage.getItem(CREW_LS_KEY); } catch (e) { return; }  // storage unavailable — non-fatal (same as seats)
+    if (!raw) return;                          // no overlay yet — normal first run, nothing to warn about
+    let doc = null;
+    try { doc = JSON.parse(raw); } catch (e) { doc = null; }
+    const a = crewAssignmentsFrom(doc, 'overlay', CREW_LS_KEY);
+    if (a) crewUserAssignments = a;           // invalid overlay ignored → file seed → role defaults
+  }
+  // Write path (card t_43e5be3f): the channel identified by the config-write
+  // investigation (t_882adbf8) is the Card F pattern — the dashboard is
+  // static gateway content with NO disk-write channel (objects.js:63-66), so
+  // user picks persist in this localStorage overlay, mirroring the
+  // object-config OVERRIDE_KEY and the seats panel SEATS_KEY. The bundled
+  // crew-mapping.json stays the repo-shipped seed; editing it in the repo is
+  // the documented paste-back path. localStorage.setItem is a single atomic
+  // key write; rapid changes are coalesced by queueCrewSave() and a pending
+  // write is flushed on pagehide, so nothing is lost on a quick reload.
+  function saveCrewUserAssignments() {
+    try {
+      localStorage.setItem(CREW_LS_KEY, JSON.stringify({ version: 1, assignments: crewUserAssignments }));
+    } catch (e) { /* storage unavailable — non-fatal (same as seats) */ }
+  }
+  const CREW_SAVE_DEBOUNCE_MS = 250;
+  let crewSaveTimer = null;
+  function queueCrewSave() {
+    if (crewSaveTimer) clearTimeout(crewSaveTimer);
+    crewSaveTimer = setTimeout(() => { crewSaveTimer = null; saveCrewUserAssignments(); }, CREW_SAVE_DEBOUNCE_MS);
+  }
+  function flushCrewSave() {
+    if (!crewSaveTimer) return;
+    clearTimeout(crewSaveTimer);
+    crewSaveTimer = null;
+    saveCrewUserAssignments();
+  }
+  window.addEventListener('pagehide', flushCrewSave);
+  // Fetch the shipped seed config + the model catalog once at boot. Both are
+  // non-blocking and resolve before the first crew model is applied (crewReady)
+  // and before the roster dropdown lists options. Failure of either is
+  // non-fatal: assignments fall back to role defaults, the catalog falls back
+  // to CREW_NAMES. The catalog manifest is generated by scanning assets/crew/
+  // (tools/update_crew_catalog.mjs), so future cast additions appear here
+  // automatically — no hardcoded option list in the UI.
+  const crewReady = (function () {
+    loadCrewUserAssignments();
+    // Boot re-read (card t_43e5be3f): this fetch resolves BEFORE loadCrew()
+    // applies any model (loadCrew gates on crewReady), so the first crew
+    // paint already honours the persisted assignments. Missing / malformed /
+    // version-drifted file → empty assignments + one non-fatal warning.
+    const pMap = fetch(CREW_MAP_URL, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json().catch(() => null) : null))
+      .then(obj => {
+        const a = crewAssignmentsFrom(obj, 'file', CREW_MAP_URL);
+        if (a) crewFileAssignments = a;
+      })
+      .catch(() => { crewAssignmentsFrom(null, 'file', CREW_MAP_URL); });
+    const pCat = fetch(CREW_CATALOG_URL, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(obj => {
+        const list = obj && Array.isArray(obj.models)
+          ? obj.models.map(m => (typeof m === 'string' ? m : (m && m.name)))
+              .filter(n => typeof n === 'string' && n)
+          : null;
+        if (list && list.length) crewCatalogNames = list;
+      })
+      .catch(() => { crewCatalogNames = null; });
+    return Promise.all([pMap, pCat]);
+  })();
+  crewReady.then(() => { if (selectedAgent) refreshMenu(); });  // refresh open menu when the catalog lands
+  function crewKnownNames() { return crewCatalogNames || CREW_NAMES; }
+  // agentKeyFor — the SINGLE source of truth for the key crew assignments are
+  // stored under (crew-mapping.json "assignments", localStorage overlay, and
+  // the roster dropdown). Chosen key: def.name — the most stable per-agent
+  // identifier in the roster: the UI tags rows with data-name (renderRoster),
+  // kanban task matching (t.who / doingFor) and source.talk() all key on it,
+  // and it survives roster churn. Role keys (roleKey(def)) are NOT unique per
+  // agent (multiple agents can share a role), so they are only used for the
+  // CREW_CAST default layer, never as assignment keys. (Not to be confused
+  // with the seat layer's resolveAgentKey(), which intentionally uses role
+  // keys because seats are per-role, not per-agent.) Decision documented in
+  // ticket t_611d1b0e.
+  function agentKeyFor(a) {
+    return a && a.def && a.def.name ? a.def.name : null;
+  }
+  // The assignment for an agent (user layer first, then the shipped file), or
+  // null. Non-string junk values in either layer are ignored.
+  function crewAssignmentFor(a) {
+    const key = agentKeyFor(a);
+    if (!key) return null;
+    const v = crewUserAssignments[key] || crewFileAssignments[key];
+    return typeof v === 'string' && v ? v : null;
+  }
+
+  // Pick each agent's character: user assignment → role default → index
+  // fallback. An assignment naming a model that is not in the (resolved)
+  // catalog falls through to the role default — never a console error,
+  // never a broken agent.
   function crewNameFor(a, i) {
+    const assigned = crewAssignmentFor(a);
+    if (assigned && (!crewCatalogNames || crewCatalogNames.indexOf(assigned) >= 0)) return assigned;
     return CREW_CAST[roleKey(a.def)] || CREW_NAMES[i % CREW_NAMES.length];
   }
 
-  function applyCrewModel(agent, model) {
+  function applyCrewModel(agent, model, name) {
     if (!model || !model.scene) return false;
     const g = agent.mesh;
+    // Crew swap: drop a previously applied crew instance first. It is a Group
+    // (cloned scene), so the isMesh sweep below would NOT catch it — without
+    // this, swapping models would stack two characters.
+    if (agent.crewInst) {
+      if (agent.crewInst.parentNode === g) g.remove(agent.crewInst);
+      agent.crewInst = null;
+    }
     // Drop the primitive body parts but keep the carried-paper group.
     for (let i = g.children.length - 1; i >= 0; i--) {
       const c = g.children[i];
       if (c.isMesh) g.remove(c);
     }
     const inst = model.scene.clone(true);
+    agent.crewInst = inst;
     // Model is authored at ~1.8 m with feet at the origin, facing +Z — the same
     // convention the walk code uses (rotation.y = atan2(dx, dz)).
     const h = model.height || 1.8;
@@ -1576,6 +1733,7 @@
     g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; o.userData.agentRef = true; } });
     agent.crew = true;
     agent.crewModel = model;
+    agent.crewModelName = name || null;
     agent.mixer = new THREE.AnimationMixer(inst);
     agent.actions = {};
     model.clips.forEach(clip => {
@@ -1620,16 +1778,33 @@
 
   function loadCrew() {
     if (!window.Crew) return;
-    const want = {};
-    agents.forEach((a, i) => { want[crewNameFor(a, i)] = true; });
-    Object.keys(want).forEach(name => {
-      window.Crew.load(CREW_DIR + name + '.json').then(model => {
-        agents.forEach((a, i) => {
-          const target = crewNameFor(a, i);
-          if (target === name && !a.crew) applyCrewModel(a, model);
-        });
-      }).catch(err => console.warn('[crew] ' + name + ' failed to load:', err && err.message));
+    // Wait for the crew config (file assignments + catalog) so a seeded
+    // assignment is honoured on the FIRST pass, not just after a reload.
+    crewReady.then(() => {
+      const want = {};
+      agents.forEach((a, i) => { want[crewNameFor(a, i)] = true; });
+      Object.keys(want).forEach(name => {
+        window.Crew.load(CREW_DIR + name + '.json').then(model => {
+          agents.forEach((a, i) => {
+            const target = crewNameFor(a, i);
+            if (target === name && !a.crew) applyCrewModel(a, model, name);
+          });
+        }).catch(err => console.warn('[crew] ' + name + ' failed to load:', err && err.message));
+      });
     });
+  }
+
+  // Live swap after a dropdown change (crew-selection card): re-resolve the
+  // agent's model from the (already saved) assignment and re-apply it. No-op
+  // when the agent already shows the resolved model.
+  function applyAgentCrew(agent) {
+    if (!agent || !window.Crew) return;
+    const i = agents.indexOf(agent);
+    const name = crewNameFor(agent, i < 0 ? 0 : i);
+    if (agent.crew && agent.crewModelName === name) return;
+    window.Crew.load(CREW_DIR + name + '.json').then(model => {
+      applyCrewModel(agent, model, name);
+    }).catch(err => console.warn('[crew] ' + name + ' failed to load:', err && err.message));
   }
 
   const _labelCache = {};
@@ -4456,6 +4631,38 @@
       if (seatEl) seatEl.textContent = '—';
       if (releaseBtn) { releaseBtn.style.display = 'none'; releaseBtn.dataset.itemId = ''; }
     }
+    // Crew model dropdown (crew-selection card): catalog-driven options —
+    // every model in assets/crew/catalog.json (scan-generated, so future cast
+    // additions appear automatically) plus a "Default (role)" entry that
+    // clears the user assignment and falls back to CREW_CAST[roleKey].
+    const crewSel = document.getElementById('menu-crew');
+    if (crewSel) {
+      const cur = crewAssignmentFor(a);
+      const known = crewKnownNames();
+      crewSel.replaceChildren();
+      const defOpt = document.createElement('option');
+      defOpt.value = '';
+      const roleDef = CREW_CAST[roleKey(a.def)];
+      defOpt.textContent = 'Default (role' + (roleDef ? ': ' + roleDef : '') + ')';
+      crewSel.appendChild(defOpt);
+      known.slice().sort((x, y) => x.localeCompare(y)).forEach(n => {
+        const o = document.createElement('option');
+        o.value = n;
+        o.textContent = n;
+        crewSel.appendChild(o);
+      });
+      crewSel.value = cur && known.indexOf(cur) >= 0 ? cur : '';
+      crewSel.onchange = () => {
+        const key = agentKeyFor(a);
+        if (!key) return;
+        const v = crewSel.value;
+        if (v) crewUserAssignments[key] = v;
+        else delete crewUserAssignments[key];
+        queueCrewSave();         // debounced persistence write (coalesces rapid changes)
+        applyAgentCrew(a);          // live swap — the agent's crew changes now
+        refreshMenu();
+      };
+    }
     el('menu-ctx').textContent = a.ctx + '%';
     el('menu-ctx-bar').style.width = a.ctx + '%';
     el('menu-tasks').textContent = String(a.tasksToday);
@@ -5542,6 +5749,16 @@
   if (/[?&]debug=1/.test(location.search)) {
     window.__officeDebug = {
       agents,
+      // Crew-selection QA hook: per agent, the resolved model name and the
+      // role default it would render with an empty assignments map (the
+      // "renders exactly as before" acceptance check).
+      crewDefaults: () => agents.map((a, i) => ({
+        name: a.def.name,
+        role: (a.def && a.def.role) || null,
+        defaultName: CREW_CAST[roleKey(a.def)] || CREW_NAMES[i % CREW_NAMES.length],
+        crewModelName: a.crewModelName || null,
+        crew: !!a.crew,
+      })),
       blocked,
       navVersion: () => navVersion,
       findPath,
