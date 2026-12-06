@@ -5148,6 +5148,16 @@
   if (/[?&]debug=1/.test(location.search)) {
     window.__officeDebug = {
       agents,
+      // Crew-selection QA hook: per agent, the resolved model name and the
+      // role default it would render with an empty assignments map (the
+      // "renders exactly as before" acceptance check).
+      crewDefaults: () => agents.map((a, i) => ({
+        name: a.def.name,
+        role: (a.def && a.def.role) || null,
+        defaultName: CREW_CAST[roleKey(a.def)] || CREW_NAMES[i % CREW_NAMES.length],
+        crewModelName: a.crewModelName || null,
+        crew: !!a.crew,
+      })),
       blocked,
       navVersion: () => navVersion,
       findPath,
