@@ -799,7 +799,14 @@
     const g = new THREE.Group();
     const entry = MODEL_BY_TYPE[item.type];
     if (!entry) return g;
-    if (MODEL_CACHE[entry.obj]) { g.add(MODEL_CACHE[entry.obj].clone(true)); return g; }
+    // objects.js hook (card C): the real mesh is in the group — screen
+    // overlays (PC/TV) can size/attach from its fit scale. Sync (cached) path:
+    // this fires before registerInstance(), so objects.js stashes the mesh on
+    // the group and attaches at registration.
+    const notifyModelReady = (mesh) => {
+      if (window.OfficeObjects && window.OfficeObjects.modelReady) window.OfficeObjects.modelReady(item, g, mesh);
+    };
+    if (MODEL_CACHE[entry.obj]) { const m = MODEL_CACHE[entry.obj].clone(true); g.add(m); notifyModelReady(m); return g; }
     // Placeholder until the real model arrives — and permanently if the art
     // files are missing from assets/catalog/.
     const ph = buildPlaceholder(entry);
@@ -813,6 +820,7 @@
       real.traverse(o => { o.userData.itemId = item.id; });   // must re-tag: itemId was set on the placeholder only
       tintScreens(real, item.type);                            // subtle emissive so screens read as screens
       g.add(real);
+      notifyModelReady(real);
     });
     return g;
   }
@@ -4844,6 +4852,18 @@
         radius: orbit.radius,
         target: [orbit.target.x, orbit.target.y, orbit.target.z],
       }),
+      // card C QA hook: snap the orbit to a close-up pose (debug pages only) —
+      // kills damping/follow/anim state so the pose sticks for screenshots.
+      setCamera: (theta, phi, radius, target) => {
+        camAnim = null;
+        followAgent = null;
+        damp.theta = 0; damp.phi = 0; damp.tx = 0; damp.tz = 0;
+        orbit.theta = theta;
+        orbit.phi = phi;
+        orbit.radius = radius;
+        if (Array.isArray(target) && target.length >= 3) orbit.target.set(target[0], target[1], target[2]);
+        updateCamera();
+      },
       agentState: (name) => {
         const a = agents.find(x => x.def.name === name) || agents.find(x => roleKey(x.def) === name);
         if (!a) return null;
