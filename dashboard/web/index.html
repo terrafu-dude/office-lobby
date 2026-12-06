@@ -248,6 +248,14 @@
   #menu #talk-send:hover, #kanban-new-add:hover { background: var(--panel); }
   #menu #talk-send:active, #kanban-new-add:active { transform: translate(2px, 2px); background: var(--ink); }
   #menu .talk-note, #menu .seat-note, #item-inspector .ae-hint { font-size: 10px; color: var(--muted); margin-top: 5px; }
+  #menu .crew-row { display: flex; gap: 6px; margin-top: 6px; }
+  #menu #menu-crew {
+    flex: 1; min-width: 0; background: var(--black); color: var(--text);
+    border: 2px solid var(--line); padding: 6px 8px; font-size: 12px; outline: none;
+    font-family: 'Silkscreen', monospace; cursor: var(--cur-hand);
+  }
+  #menu #menu-crew:focus { border-color: var(--accent-2); }
+  #menu .crew-note { font-size: 10px; color: var(--muted); margin-top: 5px; }
   #menu #menu-seat { color: var(--text); }
 
   /* item inspector seat rows (keyboard-navigable) */
@@ -615,6 +623,11 @@
       <div class="stat-row"><span>Location</span><span class="v" id="menu-loc">—</span></div>
       <div class="stat-row"><span>Seat</span><span class="v" id="menu-seat">—</span></div>
       <button id="release-seat-btn" class="release-btn" style="display:none">Release seat</button>
+      <div class="sec">Crew model</div>
+      <div class="crew-row">
+        <select id="menu-crew" title="Which foundry crew character represents this agent"></select>
+      </div>
+      <div class="crew-note">Pick the 3D character for this agent — “Default (role)” uses the role-based cast. Changes apply live and persist in this browser.</div>
       <div class="stat-row"><span>Context</span><span class="v" id="menu-ctx">—</span></div>
       <div class="bar"><div id="menu-ctx-bar" style="width:0%"></div></div>
       <div class="stat-row"><span>Tasks today</span><span class="v" id="menu-tasks">—</span></div>
