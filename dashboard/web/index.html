@@ -451,6 +451,42 @@
   #design-bar .actions button:disabled { opacity: .35; }
   #design-bar .mod-empty { font-size: 10px; color: var(--muted); text-align: center; padding: 3px 0; }
 
+  /* ================= objects bindings editor (card F) ================= */
+  #design-bar #objects-row { display: none; max-width: min(920px, 94vw); }
+  #design-bar #objects-row.open { display: flex; }
+  .objects-panel { display: flex; flex-direction: column; gap: 6px; width: 100%; max-height: 46vh; overflow-y: auto; padding: 2px; }
+  .objects-panel .obj-head { display: flex; gap: 6px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .objects-panel .obj-status { font-family: 'Press Start 2P'; font-size: 8px; color: var(--muted); letter-spacing: .5px; }
+  .objects-panel .obj-status.edited { color: var(--warn); }
+  .objects-panel .obj-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+  .objects-panel button {
+    background: var(--panel-2); color: var(--text); border: 2px solid var(--line);
+    padding: 4px 8px; font-size: 11px; font-family: 'Silkscreen', monospace;
+    cursor: var(--cur-pointer); text-transform: uppercase; letter-spacing: .5px;
+  }
+  .objects-panel button:hover { border-color: var(--accent-2); color: var(--accent-2); }
+  .objects-panel button.primary { border-color: var(--accent); color: var(--accent); }
+  .objects-panel .obj-err { color: var(--danger); font-size: 10px; }
+  .objects-panel .obj-card { border: 2px solid var(--line); background: var(--panel-2); padding: 6px 8px; display: flex; flex-direction: column; gap: 5px; }
+  .objects-panel .obj-title { font-family: 'Press Start 2P'; font-size: 9px; color: var(--accent); text-transform: uppercase; letter-spacing: .5px; }
+  .objects-panel .obj-meta { font-size: 10px; color: var(--muted); }
+  .objects-panel .obj-tools { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .objects-panel .chip { display: inline-flex; gap: 5px; align-items: center; background: var(--ink); border: 2px solid var(--line); color: var(--text); padding: 2px 7px; font-size: 11px; }
+  .objects-panel .chip button { border: none; background: none; color: var(--danger); padding: 0 2px; font-size: 11px; text-transform: none; }
+  .objects-panel .chip button:hover { border: none; color: var(--text); }
+  .objects-panel .obj-add { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .objects-panel select, .objects-panel input[type="text"], .objects-panel input[type="number"] {
+    background: var(--black); color: var(--text); border: 2px solid var(--line);
+    padding: 3px 6px; font-size: 11px; outline: none; font-family: 'Silkscreen', monospace;
+  }
+  .objects-panel select:focus, .objects-panel input:focus { border-color: var(--accent-2); }
+  .objects-panel .obj-states { display: flex; flex-direction: column; gap: 3px; }
+  .objects-panel .obj-state { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+  .objects-panel .obj-state .st-name { font-family: 'Press Start 2P'; font-size: 8px; color: var(--tint-3); text-transform: uppercase; min-width: 86px; }
+  .objects-panel .obj-foot { display: flex; gap: 4px; }
+  .objects-panel .obj-export { background: var(--black); color: var(--text); border: 2px solid var(--line); font-size: 10px; padding: 6px; max-height: 150px; overflow: auto; white-space: pre; margin: 0; user-select: all; }
+  .objects-panel .obj-empty { font-size: 10px; color: var(--muted); text-align: center; padding: 4px 0; }
+
   /* ================= Shortcut sheet ================= */
   #shortcuts {
     position: fixed; z-index: 60; left: 50%; top: 46%; transform: translate(-50%, -50%);
@@ -579,10 +615,14 @@
 <div class="hud" id="design-bar">
   <div class="bar-row">
     <div class="cat-tabs" id="cat-tabs"></div>
+    <button id="objects-btn" class="cat-tab" type="button" title="Object bindings editor — tools + state recipes">Objects</button>
     <input id="cat-search" type="search" placeholder="Search models…" autocomplete="off" spellcheck="false">
   </div>
-  <div class="bar-row">
+  <div class="bar-row" id="model-row">
     <div class="model-list" id="model-list"></div>
+  </div>
+  <div class="bar-row" id="objects-row">
+    <div class="objects-panel" id="objects-panel"></div>
   </div>
   <div class="hint-actions">
     <span id="design-hint-text" class="hint-text">Design mode — pick a model: click the floor to place · click furniture to select · drag to move · Delete removes</span>

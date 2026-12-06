@@ -3068,6 +3068,11 @@
   }
 
   function updateHint() {
+    if (objectsView) { // card F: the Objects editor owns the hint while it is open
+      const el0 = document.getElementById('design-hint-text');
+      if (el0) el0.textContent = 'Objects config — bind tools + toggle state recipes · Apply stores the edit locally (same as layout) · Export JSON is the write-back channel';
+      return;
+    }
     const t = FURNITURE_TYPES[pendingType];
     const ang = pendingRot % 360 || 0;
     const mount = typeMount(pendingType);
@@ -3206,6 +3211,447 @@
       catalogSearch = search.value;
       renderModelList();
     });
+  })();
+
+  // ---------- Objects bindings editor (card F) ----------
+  // "Objects" view of the design-catalog panel: lists every object-config.json
+  // entry (key, label, match, placed instances, bound tools, state recipes)
+  // with bind/unbind + recipe editing. Edits are validated client-side against
+  // the check.mjs section 5 rules (+ section 7 screen coverage), applied live
+  // through OfficeObjects.configure(), and persisted via the SAME mechanism
+  // the catalog layout uses — localStorage (the key lives in objects.js as
+  // OVERRIDE_KEY; loadConfig() prefers it over the bundled file). The
+  // dashboard is static gateway content with no disk-write channel, so there
+  // is NO write-back to assets/object-config.json from the browser: the
+  // Export JSON view + Copy button produce the exact file contents to paste
+  // back into the repo.
+  const OBJ_CFG_KEY=(function () {
+    const OO = window.OfficeObjects;
+    if (OO && typeof OO.configOverrideKey === 'function') return OO.configOverrideKey();
+    return null;
+  })();
+  const OBJ_STATES = ['idle', 'interacting', 'active'];
+  const OBJ_KNOWN_ANIMS = ['none', 'door_open', 'door_close', 'screen_busy', 'pulse'];
+  const OBJ_KNOWN_SCREENS = ['off', 'idle', 'typing', 'busy'];
+  let objectsView = false;
+  let objectsDraft = null;         // deep-cloned working config (raw schema v1)
+  let objectsExportOpen = false;
+  let objectsErrMsg = '';
+
+  function objectsDeepClone(c) { return JSON.parse(JSON.stringify(c)); }
+
+  // The config as currently loaded (file or override), in raw schema form —
+  // the editor's revert/reset baseline.
+  function objectsBaseConfig() {
+    if (window.OfficeObjects && window.OfficeObjects.rawConfig) {
+      return objectsDeepClone(window.OfficeObjects.rawConfig());
+    }
+    return { version: 1, objects: {} };
+  }
+
+  function objectsOverrideActive() {
+    if (!OBJ_CFG_KEY) return false;
+    try { return localStorage.getItem(OBJ_CFG_KEY) !== null; } catch (e) { return false; }
+  }
+
+  // Mirrors tests/check.mjs section 5 (+ the section 7 screen-coverage rule).
+  // Returns { ok, errors } — Apply is blocked while errors is non-empty.
+  function validateObjectConfig(cfg) {
+    const errors = [];
+    const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    if (!isObj(cfg)) return { ok: false, errors: ['config is not an object'] };
+    if (cfg.version !== 1) errors.push('version must be 1');
+    if (!isObj(cfg.objects)) return { ok: false, errors: errors.concat(['objects missing or not an object']) };
+    const keys = Object.keys(cfg.objects);
+    if (!keys.length) errors.push('objects is empty');
+    keys.forEach((key) => {
+      const where = 'objects.' + key;
+      const o = cfg.objects[key];
+      if (!isObj(o)) { errors.push(where + ' is not an object'); return; }
+      if (!(typeof o.label === 'string' && o.label.length)) errors.push(where + ': label must be a non-empty string');
+      const m = o.match;
+      if (!(isObj(m) && ((typeof m.catalogId === 'string' && m.catalogId.length) || (typeof m.role === 'string' && m.role.length)))) {
+        errors.push(where + ': match needs a catalogId or a role');
+      }
+      if (!(Array.isArray(o.tools) && o.tools.every((t) => typeof t === 'string' && t.length))) {
+        errors.push(where + ': tools must be an array of non-empty strings');
+      }
+      if (!isObj(o.states)) { errors.push(where + ': states missing or not an object'); return; }
+      const badStates = OBJ_STATES.filter((s) => !isObj(o.states[s]));
+      if (badStates.length) errors.push(where + ': states missing/invalid: ' + badStates.join(', '));
+      OBJ_STATES.forEach((s) => {
+        const v = o.states[s];
+        if (!isObj(v)) return;
+        if (v.anim !== undefined && OBJ_KNOWN_ANIMS.indexOf(v.anim) === -1) errors.push(where + '.' + s + ': unknown anim "' + v.anim + '"');
+        if (v.screen !== undefined && OBJ_KNOWN_SCREENS.indexOf(v.screen) === -1) errors.push(where + '.' + s + ': unknown screen "' + v.screen + '"');
+        if (v.duration !== undefined && !(typeof v.duration === 'number' && isFinite(v.duration) && v.duration > 0)) {
+          errors.push(where + '.' + s + ': duration must be a positive number');
+        }
+      });
+      // section 7 rule: a screen declared on ANY state must be declared (and
+      // known) on ALL of them — the screen material is per-object, shared.
+      if (OBJ_STATES.some((s) => isObj(o.states[s]) && o.states[s].screen)) {
+        const miss = OBJ_STATES.filter((s) => !(isObj(o.states[s]) && OBJ_KNOWN_SCREENS.indexOf(o.states[s].screen) !== -1));
+        if (miss.length) errors.push(where + ': screen coverage incomplete — declares a screen but not on ' + miss.join(', '));
+      }
+    });
+    return { ok: errors.length === 0, errors };
+  }
+
+  function objectsInstanceCount(key) {
+    if (!window.OfficeObjects || !window.OfficeObjects.list) return 0;
+    return window.OfficeObjects.list().filter((i) => i.key === key).length;
+  }
+
+  // Union of tools observed via tool.start this session and tools bound
+  // anywhere in the draft — the dropdown source (card F scope item 2).
+  function observedToolOptions() {
+    const set = new Set(seenToolNames);
+    const objs = (objectsDraft && objectsDraft.objects) || {};
+    Object.keys(objs).forEach((k) => {
+      const tools = objs[k] && objs[k].tools;
+      if (Array.isArray(tools)) tools.forEach((t) => set.add(t));
+    });
+    return Array.from(set).sort();
+  }
+
+  function showObjError(msg) { objectsErrMsg = msg; }
+
+  function addToolBinding(key, name) {
+    name = String(name || '').trim();
+    if (!name) { showObjError('enter a tool name (or pick an observed tool)'); renderObjectsPanel(); return; }
+    if (name.length > 64) { showObjError('tool name too long'); renderObjectsPanel(); return; }
+    const o = objectsDraft.objects[key];
+    if (!Array.isArray(o.tools)) o.tools = [];
+    if (o.tools.indexOf(name) !== -1) { showObjError('"' + name + '" is already bound to ' + key); renderObjectsPanel(); return; }
+    o.tools.push(name);
+    objectsErrMsg = '';
+    renderObjectsPanel();
+  }
+
+  function applyObjectsDraft() {
+    if (!objectsDraft) return false;
+    if (!OBJ_CFG_KEY || !window.OfficeObjects || !window.OfficeObjects.configure) {
+      showObjError('editor unavailable: OfficeObjects missing');
+      renderObjectsPanel();
+      return false;
+    }
+    const v = validateObjectConfig(objectsDraft);
+    if (!v.ok) {
+      showObjError(v.errors.join(' · '));
+      renderObjectsPanel();
+      toast('CONFIG INVALID');
+      sfx('error');
+      return false;
+    }
+    if (!window.OfficeObjects.configure(JSON.parse(JSON.stringify(objectsDraft)))) {
+      showObjError('configure() rejected the draft');
+      renderObjectsPanel();
+      toast('CONFIG REJECTED');
+      sfx('error');
+      return false;
+    }
+    try {
+      localStorage.setItem(OBJ_CFG_KEY, JSON.stringify(objectsDraft));
+    } catch (e) {
+      toast('STORAGE UNAVAILABLE — NOT PERSISTED');
+    }
+    // object keys resolve at registration: re-match instances (also resets
+    // instance states to idle; active tool claims expire on their own).
+    rebuildFurniture();
+    objectsErrMsg = '';
+    toast('OBJECTS APPLIED');
+    sfx('select');
+    renderObjectsPanel();
+    return true;
+  }
+
+  function discardObjectsEdits() {
+    objectsDraft = objectsBaseConfig();
+    objectsErrMsg = '';
+    renderObjectsPanel();
+  }
+
+  function resetObjectsToFile() {
+    if (OBJ_CFG_KEY) {
+      try { localStorage.removeItem(OBJ_CFG_KEY); } catch (e) { /* nothing to clear */ }
+    }
+    if (window.OfficeObjects && window.OfficeObjects.reloadConfig) window.OfficeObjects.reloadConfig();
+    rebuildFurniture();
+    objectsDraft = objectsBaseConfig();
+    objectsErrMsg = '';
+    toast('CONFIG RESET TO FILE');
+    sfx('select');
+    renderObjectsPanel();
+  }
+
+  function copyObjectsJson() {
+    const text = JSON.stringify(objectsDraft || objectsBaseConfig(), null, 2);
+    const done = (msg) => { toast(msg); sfx('select'); };
+    const fallback = () => {
+      // clipboard API unavailable (headless / insecure context): open the
+      // export view with the JSON selected so Ctrl+C works.
+      objectsExportOpen = true;
+      renderObjectsPanel();
+      const pre = document.getElementById('obj-export-pre');
+      if (pre && window.getSelection) {
+        const r = document.createRange();
+        r.selectNodeContents(pre);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+      done('SELECTED — PRESS CTRL+C');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => done('CONFIG JSON COPIED'), fallback);
+    } else fallback();
+  }
+
+  function buildObjToolChip(key, tool, idx) {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    const label = document.createElement('span');
+    label.textContent = tool;
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.textContent = '\u2715';
+    rm.title = 'Unbind ' + tool;
+    rm.addEventListener('click', () => {
+      objectsDraft.objects[key].tools.splice(idx, 1);
+      sfx('delete');
+      renderObjectsPanel();
+    });
+    chip.appendChild(label);
+    chip.appendChild(rm);
+    return chip;
+  }
+
+  function buildObjStateRow(key, stateName) {
+    const row = document.createElement('div');
+    row.className = 'obj-state';
+    const name = document.createElement('span');
+    name.className = 'st-name';
+    name.textContent = stateName;
+    row.appendChild(name);
+    const o = objectsDraft.objects[key];
+    if (!o.states || typeof o.states[stateName] !== 'object' || o.states[stateName] === null) {
+      if (!o.states || typeof o.states !== 'object') o.states = {};
+      o.states[stateName] = {};
+    }
+    const st = o.states[stateName];
+
+    const anim = document.createElement('select');
+    anim.title = 'anim recipe (procedural)';
+    OBJ_KNOWN_ANIMS.forEach((a) => {
+      const opt = document.createElement('option');
+      opt.value = a; opt.textContent = a;
+      anim.appendChild(opt);
+    });
+    anim.value = (typeof st.anim === 'string' && OBJ_KNOWN_ANIMS.indexOf(st.anim) !== -1) ? st.anim : 'none';
+    anim.addEventListener('change', () => { st.anim = anim.value; });
+    row.appendChild(anim);
+
+    const scr = document.createElement('select');
+    scr.title = 'screen mode (\u2014 = no screen)';
+    const noneOpt = document.createElement('option');
+    noneOpt.value = ''; noneOpt.textContent = '\u2014';
+    scr.appendChild(noneOpt);
+    OBJ_KNOWN_SCREENS.forEach((m) => {
+      const opt = document.createElement('option');
+      opt.value = m; opt.textContent = m;
+      scr.appendChild(opt);
+    });
+    scr.value = (typeof st.screen === 'string' && OBJ_KNOWN_SCREENS.indexOf(st.screen) !== -1) ? st.screen : '';
+    scr.addEventListener('change', () => {
+      if (scr.value) st.screen = scr.value; else delete st.screen;
+    });
+    row.appendChild(scr);
+
+    const dur = document.createElement('input');
+    dur.type = 'number'; dur.step = '0.1'; dur.min = '0.1'; dur.placeholder = 'dur';
+    dur.title = 'duration seconds (empty = recipe default)';
+    if (typeof st.duration === 'number') dur.value = String(st.duration);
+    dur.addEventListener('change', () => {
+      if (dur.value === '') { delete st.duration; return; }
+      const v = parseFloat(dur.value);
+      if (isFinite(v) && v > 0) { st.duration = v; }
+      else { delete st.duration; dur.value = ''; showObjError('duration must be a positive number — cleared'); }
+    });
+    row.appendChild(dur);
+    return row;
+  }
+
+  function buildObjCard(key) {
+    const card = document.createElement('div');
+    card.className = 'obj-card';
+    const o = objectsDraft.objects[key];
+
+    const title = document.createElement('div');
+    title.className = 'obj-title';
+    title.textContent = key;
+    card.appendChild(title);
+
+    const meta = document.createElement('div');
+    meta.className = 'obj-meta';
+    const m = o.match || {};
+    const matchTxt = m.catalogId ? m.catalogId : (m.role ? 'role:' + m.role : 'no match');
+    const toolCount = Array.isArray(o.tools) ? o.tools.length : 0;
+    meta.textContent = (typeof o.label === 'string' && o.label ? o.label + ' · ' : '') + 'match ' + matchTxt +
+      ' · ' + objectsInstanceCount(key) + ' placed · ' + toolCount + ' tool(s)';
+    card.appendChild(meta);
+
+    // tools: chips + add row
+    const tools = document.createElement('div');
+    tools.className = 'obj-tools';
+    const toolsLabel = document.createElement('span');
+    toolsLabel.className = 'st-name';
+    toolsLabel.textContent = 'tools';
+    tools.appendChild(toolsLabel);
+    if (Array.isArray(o.tools) && o.tools.length) {
+      o.tools.forEach((t, idx) => tools.appendChild(buildObjToolChip(key, t, idx)));
+    } else {
+      const none = document.createElement('span');
+      none.className = 'obj-meta';
+      none.textContent = 'none';
+      tools.appendChild(none);
+    }
+    card.appendChild(tools);
+
+    const addRow = document.createElement('div');
+    addRow.className = 'obj-add';
+    const sel = document.createElement('select');
+    sel.title = 'observed tool (from recent tool.start events)';
+    const ph = document.createElement('option');
+    ph.value = ''; ph.textContent = 'observed tool\u2026';
+    sel.appendChild(ph);
+    observedToolOptions().forEach((t) => {
+      const opt = document.createElement('option');
+      opt.value = t; opt.textContent = t;
+      sel.appendChild(opt);
+    });
+    const free = document.createElement('input');
+    free.type = 'text';
+    free.placeholder = 'or type a tool name';
+    free.maxLength = 64;
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.textContent = '+ Bind';
+    const doAdd = () => addToolBinding(key, sel.value || free.value);
+    addBtn.addEventListener('click', doAdd);
+    free.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
+    addRow.appendChild(sel);
+    addRow.appendChild(free);
+    addRow.appendChild(addBtn);
+    card.appendChild(addRow);
+
+    // state recipes
+    const states = document.createElement('div');
+    states.className = 'obj-states';
+    OBJ_STATES.forEach((s) => states.appendChild(buildObjStateRow(key, s)));
+    card.appendChild(states);
+
+    // per-object revert
+    const foot = document.createElement('div');
+    foot.className = 'obj-foot';
+    const rv = document.createElement('button');
+    rv.type = 'button';
+    rv.textContent = 'Revert ' + key;
+    rv.title = 'Restore this object from the loaded config';
+    rv.addEventListener('click', () => {
+      const base = objectsBaseConfig();
+      if (base.objects[key]) objectsDraft.objects[key] = objectsDeepClone(base.objects[key]);
+      else delete objectsDraft.objects[key];
+      sfx('select');
+      renderObjectsPanel();
+    });
+    foot.appendChild(rv);
+    card.appendChild(foot);
+    return card;
+  }
+
+  function renderObjectsPanel() {
+    const root = document.getElementById('objects-panel');
+    if (!root) return;
+    root.innerHTML = '';
+    if (!objectsDraft) objectsDraft = objectsBaseConfig();
+    if (!objectsDraft.objects || typeof objectsDraft.objects !== 'object') objectsDraft.objects = {};
+
+    // header: source status + actions
+    const head = document.createElement('div');
+    head.className = 'obj-head';
+    const status = document.createElement('span');
+    const edited = objectsOverrideActive();
+    status.className = 'obj-status' + (edited ? ' edited' : '');
+    status.textContent = edited ? 'EDITED \u2014 local override active' : 'FILE \u2014 assets/object-config.json';
+    head.appendChild(status);
+    const actions = document.createElement('div');
+    actions.className = 'obj-actions';
+    const mkBtn = (label, title, fn, primary) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      if (title) b.title = title;
+      if (primary) b.className = 'primary';
+      b.addEventListener('click', fn);
+      actions.appendChild(b);
+      return b;
+    };
+    mkBtn('Apply', 'validate + apply live + persist locally', applyObjectsDraft, true);
+    mkBtn('Discard edits', 'revert the draft to the loaded config', discardObjectsEdits);
+    mkBtn(objectsExportOpen ? 'Hide JSON' : 'Export JSON', 'show the exact file contents for write-back', () => { objectsExportOpen = !objectsExportOpen; renderObjectsPanel(); });
+    mkBtn('Copy JSON', 'copy the draft config JSON to the clipboard', copyObjectsJson);
+    mkBtn('Reset to file', 'clear the local override and reload the bundled file', resetObjectsToFile);
+    head.appendChild(actions);
+    root.appendChild(head);
+
+    if (objectsErrMsg) {
+      const err = document.createElement('div');
+      err.className = 'obj-err';
+      err.textContent = objectsErrMsg;
+      root.appendChild(err);
+    }
+
+    const keys = Object.keys(objectsDraft.objects);
+    if (!keys.length) {
+      const empty = document.createElement('div');
+      empty.className = 'obj-empty';
+      empty.textContent = 'No objects configured.';
+      root.appendChild(empty);
+    }
+    keys.forEach((k) => root.appendChild(buildObjCard(k)));
+
+    if (objectsExportOpen) {
+      const pre = document.createElement('pre');
+      pre.className = 'obj-export';
+      pre.id = 'obj-export-pre';
+      pre.textContent = JSON.stringify(objectsDraft, null, 2);
+      root.appendChild(pre);
+    }
+  }
+
+  function setObjectsView(on) {
+    objectsView = !!on;
+    const btn = document.getElementById('objects-btn');
+    const modelRow = document.getElementById('model-row');
+    const objRow = document.getElementById('objects-row');
+    const search = document.getElementById('cat-search');
+    if (btn) btn.classList.toggle('active', objectsView);
+    if (modelRow) modelRow.style.display = objectsView ? 'none' : '';
+    if (search) search.style.display = objectsView ? 'none' : '';
+    if (objRow) objRow.classList.toggle('open', objectsView);
+    if (objectsView) {
+      objectsDraft = objectsBaseConfig();
+      objectsExportOpen = false;
+      objectsErrMsg = '';
+      renderObjectsPanel();
+    }
+    updateHint();
+  }
+
+  (function initObjectsEditor() {
+    const btn = document.getElementById('objects-btn');
+    if (btn) btn.addEventListener('click', () => { sfx('select'); setObjectsView(!objectsView); });
   })();
 
   document.getElementById('design-delete').addEventListener('click', () => {
@@ -3625,7 +4071,7 @@
   // Works in and out of design mode. Text fields swallow most keys so typing
   // keeps working (Esc blurring an input is the only global action in them).
   function inTextField(t) {
-    return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
   }
   window.addEventListener('keydown', e => {
     if (inTextField(e.target)) {
@@ -4643,6 +5089,18 @@
   // Tools with no bound object are untouched (in-place behavior only).
   const toolClaims = new Map();   // instanceId -> agent name holding it
 
+  // card F: tool names seen via tool.start this session — the dropdown source
+  // for the design-bar Objects editor (observed tools + currently bound tools).
+  const seenToolNames = new Set();
+  function noteToolName(t) {
+    if (typeof t !== 'string' || !t) return;
+    seenToolNames.add(t);
+    if (seenToolNames.size > 64) { // bounded; Set iterates in insertion order
+      const oldest = seenToolNames.values().next().value;
+      seenToolNames.delete(oldest);
+    }
+  }
+
   function releaseToolClaim(agent, toIdle) {
     const t = agent && agent.toolInst;
     if (!t) return;
@@ -4827,6 +5285,7 @@
       }
       case 'tool.start': {
         if (!d.name) break;
+        noteToolName(d.tool); // card F: feed the Objects editor's observed-tool dropdown
         messages.push({ from: d.name, to: 'tools', text: '▸ ' + (d.label || d.tool || 'tool'), at: new Date().toLocaleTimeString() });
         if (messages.length > 60) messages.shift();
         if (railOn('messages')) renderMessages();
@@ -5241,6 +5700,13 @@
         startWalk(a);
         return g;
       },
+      // card F QA hooks: objects bindings editor
+      setObjectsView,
+      objectsView: () => objectsView,
+      objectsDraft: () => (objectsDraft ? JSON.parse(JSON.stringify(objectsDraft)) : null),
+      validateObjectConfig,
+      applyObjectsDraft,
+      seenTools: () => Array.from(seenToolNames),
     };
   }
 

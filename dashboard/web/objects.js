@@ -46,12 +46,25 @@
  * rebuildInteractables() so config-matched role-null items (door, PC, TV)
  * become interactables. NO tool routing (card D).
  *
+ * Card F — config editor support: loadConfig() prefers the localStorage
+ * override (OVERRIDE_KEY) over the bundled file; reloadConfig() /
+ * rawConfig() / configOverrideKey() back the design-bar Objects editor
+ * (app.js renderObjectsPanel).
+ *
  * Loaded before app.js (see index.html). Plain IIFE, no build step, CC0-1.0.
  */
 (function () {
   'use strict';
 
   const CONFIG_URL = 'assets/object-config.json';
+  // Card F: editor override — same persistence mechanism the catalog layout
+  // uses (localStorage). When present AND valid it wins over the bundled
+  // file; the design-bar Objects editor writes it (app.js
+  // renderObjectsPanel) and "reset to file" clears it. The dashboard is
+  // static gateway content with no disk-write channel, so there is no
+  // write-back to the file itself — the editor's JSON export is the channel
+  // for pasting changes back into assets/object-config.json.
+  const OVERRIDE_KEY = 'hermes-office-object-config-v1';
 
   // Built-in fallback when object-config.json is absent or invalid: no objects
   // configured → the scene behaves exactly as it did before this module.
@@ -130,6 +143,7 @@
   const UP = (typeof THREE !== 'undefined') ? new THREE.Vector3(0, 1, 0) : null;
 
   let config = DEFAULT_CONFIG;
+  let rawConfig = DEFAULT_CONFIG; // card F: last config AS WRITTEN (file or override) — editor/export baseline
   const instances = new Map();   // instance id → record
   const warnedAnims = {};        // unknown anim names, warned once each
 
@@ -176,10 +190,22 @@
       return false;
     }
     config = normalized;
+    rawConfig = configObj; // card F: keep the as-written form for the editor/export
     return true;
   }
 
   function loadConfig() {
+    // Card F: the editor override wins over the bundled file when present and
+    // valid (fail-soft: missing/invalid override falls through to the file).
+    try {
+      const saved = (typeof localStorage !== 'undefined') ? localStorage.getItem(OVERRIDE_KEY) : null;
+      if (saved) {
+        const parsedOv = JSON.parse(saved);
+        const normOv = normalizeConfig(parsedOv);
+        if (normOv) { rawConfig = parsedOv; config = normOv; return; }
+        console.warn('[objects] ' + OVERRIDE_KEY + ' override invalid — using ' + CONFIG_URL);
+      }
+    } catch (e) { /* storage unavailable / bad JSON — fall through to the file */ }
     let xhr;
     try {
       xhr = new XMLHttpRequest();
@@ -199,10 +225,15 @@
       console.warn('[objects] ' + CONFIG_URL + ' is not valid JSON — using built-in defaults');
       return;
     }
+    rawConfig = parsed; // card F: the as-written file form (editor/export baseline)
     const normalized = normalizeConfig(parsed);
     if (normalized) config = normalized;
     else console.warn('[objects] ' + CONFIG_URL + ' invalid — using built-in defaults');
   }
+
+  // reloadConfig() — card F: re-run the load (override-first). Used by the
+  // design-bar editor's "reset to file" after it clears the override.
+  function reloadConfig() { loadConfig(); }
 
   // ---------- matching / lookup ----------
 
@@ -808,6 +839,10 @@
     labelFor,
     list,
     config: () => config,
+    // card F: config editor support (design-bar Objects view, app.js)
+    reloadConfig,
+    rawConfig: () => rawConfig,
+    configOverrideKey: () => OVERRIDE_KEY,
   };
 
   loadConfig();

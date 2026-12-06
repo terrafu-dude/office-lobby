@@ -12,6 +12,8 @@
  * - assets/object-config.json validates against schema v1 (card B, section 5)
  * - screen state visuals wiring: objects.js screen defs/API + config screen
  *   coverage (card C, section 6)
+ * - objects bindings editor wiring: design-bar Objects view, client-side
+ *   schema validation, override-first config load (card F, section 10)
  *
  * Usage: node tests/check.mjs
  */
@@ -342,6 +344,41 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
       } catch (e) { bad(`${f} unreadable: ${e.message}`) }
     }
   }
+}
+
+// 10) card F — objects bindings editor (design-bar "Objects" view)
+{
+  const f = `${PKG}/dashboard/web/index.html`
+  if (!existsSync(P(f))) bad(`missing ${f}`)
+  else {
+    const src = readFileSync(P(f), 'utf8')
+    if (src.includes('id="objects-btn"') && src.includes('id="objects-row"') && src.includes('id="objects-panel"')) {
+      ok('index.html has the Objects editor panel scaffolding')
+    } else bad('index.html missing objects-btn/objects-row/objects-panel')
+    const iObj = src.indexOf('<script src="objects.js">')
+    const iApp = src.indexOf('<script src="app.js">')
+    if (iObj !== -1 && iApp !== -1 && iObj < iApp) ok('index.html loads objects.js before app.js')
+    else bad('index.html must load objects.js before app.js')
+  }
+  const asrc = readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8')
+  for (const fn of ['renderObjectsPanel', 'validateObjectConfig', 'applyObjectsDraft', 'setObjectsView', 'noteToolName', 'observedToolOptions', 'copyObjectsJson']) {
+    if (asrc.includes(`function ${fn}`)) ok(`app.js defines ${fn}`)
+    else bad(`app.js missing ${fn} (objects editor)`)
+  }
+  if (asrc.includes("t.tagName === 'SELECT'")) ok('app.js inTextField covers SELECT (editor inputs keep typing)')
+  else bad('inTextField must treat SELECT as a text field')
+  if (asrc.includes('noteToolName(d.tool)')) ok('app.js feeds tool.start names into the editor dropdown')
+  else bad('tool.start must call noteToolName')
+  if (asrc.includes('configOverrideKey')) ok('app.js reads the override key via the objects.js API')
+  else bad('app.js must use the configOverrideKey API (no duplicated key literal)')
+  const osrc = readFileSync(P(`${PKG}/dashboard/web/objects.js`), 'utf8')
+  if (osrc.includes('configOverrideKey: () => OVERRIDE_KEY')) ok('objects.js exposes configOverrideKey')
+  else bad('objects.js must expose configOverrideKey')
+  if (osrc.includes('rawConfig: () => rawConfig') && osrc.includes('reloadConfig,')) {
+    ok('objects.js exposes rawConfig + reloadConfig for the editor')
+  } else bad('objects.js must expose rawConfig and reloadConfig')
+  if (osrc.includes('localStorage.getItem(OVERRIDE_KEY)')) ok('objects.js loadConfig prefers the editor override')
+  else bad('loadConfig must check the localStorage override first')
 }
 
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }

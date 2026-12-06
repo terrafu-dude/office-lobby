@@ -175,6 +175,31 @@ Example — bind the printer to a future `print` tool:
 }
 ```
 
+## Config UI — design-bar Objects editor (card F)
+
+The design panel has an **Objects** tab (next to the catalog categories). It
+lists every `object-config.json` entry — key, label, match, placed instances,
+bound tools, and the idle/interacting/active state recipes — with:
+
+- **bind/unbind tools**: chip list with per-tool remove, plus a dropdown of
+  tools observed via `tool.start` this session and a free-text field;
+- **state recipes**: known-name dropdowns for `anim` and `screen` + duration;
+- **Apply**: validates client-side against the section 5 rules (plus the
+  section 7 screen-coverage rule), applies live via `OfficeObjects.configure()`
+  + furniture re-match, and persists to `localStorage` under the key returned
+  by `OfficeObjects.configOverrideKey()` — the same persistence mechanism the
+  catalog layout uses (`STORAGE_KEY`). `loadConfig()` prefers the override over
+  the bundled file and fails soft to the file when the override is invalid;
+- **Discard edits / Reset to file**: revert the draft to the loaded config, or
+  clear the override entirely and reload `assets/object-config.json`;
+- **Export JSON / Copy JSON**: the write-back channel. The dashboard is static
+  gateway content with no disk-write path, so the browser cannot write
+  `assets/object-config.json` itself — copy the exported JSON (or use the
+  Export JSON view) and paste it into the repo file, then commit.
+
+`tests/check.mjs` section 10 guards the wiring (panel scaffolding, script
+order, editor functions, override-first load).
+
 ## Current bindings (card B)
 
 | Key | Matches | Tools | States |
