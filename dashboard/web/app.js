@@ -1564,7 +1564,7 @@
   // localStorage — the same mechanism the seat assignments use (SEATS_KEY).
   const CREW_MAP_URL = 'assets/crew-mapping.json';
   const CREW_CATALOG_URL = 'assets/crew/catalog.json';
-  const CREW_LS_KEY = 'hermes…nts';
+  const CREW_LS_KEY = 'hermes-office-crew-v1';
   let crewFileAssignments = {};
   let crewUserAssignments = {};
   let crewCatalogNames = null;   // null = catalog unresolved → fall back to CREW_NAMES
