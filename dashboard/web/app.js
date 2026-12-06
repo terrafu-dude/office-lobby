@@ -1367,6 +1367,93 @@
     return best;
   }
 
+  // ---------- Minimum separation (t_969857e7: standing/roaming crew clipped together) ----------
+  // Two guarantees, in order of preference:
+  //  (a) goal exclusivity — a cell another agent holds (stands/sits on now) or
+  //      walks toward as its final goal is not offered as a seat/stand target
+  //      (seatCellFor) and not used as a spawn cell (nearestFreeUnclaimed);
+  //  (b) a per-frame hard separation pass (separateAgents, main loop) that
+  //      pushes any two agents closer than MIN_SEP apart along the ground
+  //      plane, so intersecting paths or late retargets can never end in a
+  //      visual clip. Seated agents are anchored to their chair and never
+  //      pushed; a push that would land an agent in a blocked cell (or off
+  //      the grid) is skipped for that agent.
+  const MIN_SEP = 0.8;   // world units between agent centres (torso+arms ~0.9 wide)
+
+  // True when another agent holds (cx,cz): its current cell, or its final
+  // walk goal while walking. `exclude` skips one agent (its own cell).
+  function cellClaimed(cx, cz, exclude) {
+    for (const a of agents) {
+      if (a === exclude) continue;
+      if (a.cx === cx && a.cz === cz) return true;
+      if (a.state === 'walking' && a.walkGoal &&
+          a.walkGoal.cx === cx && a.walkGoal.cz === cz) return true;
+    }
+    return false;
+  }
+
+  // Nearest non-blocked AND unclaimed cell to (cx,cz) by Chebyshev distance,
+  // scanning the whole grid (same contract as nearestFree: never null unless
+  // the entire grid is blocked). Spawn placement so two agents never start on
+  // the same cell when their nominal cells collide or are blocked.
+  function nearestFreeUnclaimed(cx, cz) {
+    let best = null, bd = Infinity;
+    for (let z = 0; z < GRID_H; z++) {
+      for (let x = 0; x < GRID_W; x++) {
+        if (isBlocked(x, z) || cellClaimed(x, z, null)) continue;
+        const d = Math.max(Math.abs(x - cx), Math.abs(z - cz));
+        if (d < bd) { bd = d; best = { cx: x, cz: z }; }
+      }
+    }
+    return best;
+  }
+
+  // Hard separation pass — called from loop() right after updateAgent for
+  // every agent. Pairwise: any pair closer than MIN_SEP is pushed apart by
+  // half the deficit each, symmetrically, until the constraint holds.
+  // Multiple passes: in a cluster, resolving pair (i,j) can re-violate pair
+  // (i,k), so repeat until a clean pass (or the cap) — O(n^2 * passes), tiny
+  // for a roster of this size.
+  const SEP_PASSES = 8;
+  function separateAgents() {
+    for (let pass = 0; pass < SEP_PASSES; pass++) {
+      let any = false;
+      for (let i = 0; i < agents.length; i++) {
+        for (let j = i + 1; j < agents.length; j++) {
+          const a = agents[i], b = agents[j];
+          if (a.state === 'seated' || b.state === 'seated') continue;
+          const pa = a.mesh.position, pb = b.mesh.position;
+          let dx = pb.x - pa.x, dz = pb.z - pa.z;
+          let d = Math.hypot(dx, dz);
+          if (d >= MIN_SEP) continue;
+          any = true;
+          if (d < 1e-4) { dx = 1; dz = 0; d = 1; }   // perfectly stacked: pick an axis
+          const push = (MIN_SEP - d) / 2;
+          const movedA = nudgeAgent(a, -(dx / d) * push, -(dz / d) * push);
+          const movedB = nudgeAgent(b, (dx / d) * push, (dz / d) * push);
+          // One side pinned by furniture? The free side compensates with the
+          // full deficit so the pair still ends the frame at >= MIN_SEP.
+          if (!movedA) nudgeAgent(b, (dx / d) * (MIN_SEP - d), (dz / d) * (MIN_SEP - d));
+          if (!movedB) nudgeAgent(a, -(dx / d) * (MIN_SEP - d), -(dz / d) * (MIN_SEP - d));
+        }
+      }
+      if (!any) break;   // clean pass — constraint satisfied
+    }
+  }
+  // Move one agent by (dx,dz) on the ground plane unless that lands it in a
+  // blocked cell / off the grid. Keeps the cell bookkeeping (cx,cz) in sync so
+  // pathfinding starts and block checks stay truthful after a nudge.
+  // Returns true when the agent actually moved.
+  function nudgeAgent(a, dx, dz) {
+    const nx = a.mesh.position.x + dx, nz = a.mesh.position.z + dz;
+    const cx = Math.floor(nx + halfW), cz = Math.floor(nz + halfH);
+    if (isBlocked(cx, cz)) return false;
+    a.mesh.position.x = nx;
+    a.mesh.position.z = nz;
+    if (cx !== a.cx || cz !== a.cz) { a.cx = cx; a.cz = cz; }
+    return true;
+  }
+
   // Adjacent cell to a target (for interacting with blocked objects)
   function adjacentCells(cx, cz) {
     const out = [];
@@ -1946,9 +2033,12 @@
   function spawnAgent(def, i) {
     const mesh = makeAgentMesh(def);
     // Agents must never spawn inside furniture: pick the nearest free cell to
-    // the nominal start so an idle agent is never in a blocked cell.
+    // the nominal start so an idle agent is never in a blocked cell. Cells
+    // another agent already holds are skipped too (t_969857e7) so two spawns
+    // never stack on the same spot when nominal cells collide or are blocked.
     const nominal = { cx: 6 + i * 3, cz: 8 };   // z=8 is the east-west aisle
-    const startCell = nearestFree(nominal.cx, nominal.cz) || nominal;
+    const startCell = nearestFreeUnclaimed(nominal.cx, nominal.cz) ||
+                        nearestFree(nominal.cx, nominal.cz) || nominal;
     const { x, z } = cellToWorld(startCell.cx, startCell.cz);
     mesh.position.set(x, 0, z);
     scene.add(mesh);
@@ -2241,15 +2331,25 @@
   }
   function doingFor(name) { return carryingFor(name); }
   function interactableById(id) { for (let i = 0; i < interactables.length; i++) if (interactables[i].id === id) return interactables[i]; return null; }
-  function seatCellFor(it, index) {
+  // Seat/stand cell for `it`: first free cell adjacent to the item's footprint,
+  // starting at `index` and wrapping. Cells another agent holds or walks toward
+  // are skipped (goal exclusivity, t_969857e7); `agent` excludes the caller's
+  // own cell so an agent returning to its spot is not repelled from it. When
+  // every candidate is claimed, the first free cell is returned anyway — the
+  // per-frame separation pass keeps the physical overlap from happening.
+  function seatCellFor(it, index, agent) {
     if (!it || !it.cells.length) return null;
     const start = (index || 0) % it.cells.length;
+    let fallback = null;
     for (let k = 0; k < it.cells.length; k++) {
       const cell = it.cells[(start + k) % it.cells.length];
       const adj = adjacentCells(cell[0], cell[1]).filter(c => !isBlocked(c.cx, c.cz));
-      if (adj.length) return adj[0];
+      if (!adj.length) continue;
+      const unclaimed = adj.find(c => !cellClaimed(c.cx, c.cz, agent));
+      if (unclaimed) return unclaimed;
+      if (!fallback) fallback = adj[0];
     }
-    return null;
+    return fallback;
   }
   // True when (cx,cz) is orthogonally adjacent to any cell in `cells`.
   function isAdjacentCell(cx, cz, cells) {
@@ -2387,13 +2487,13 @@
         }
       }
       const sofa = interactableById('lobby');
-      const cell = seatCellFor(sofa, agent.seatIndex);
+      const cell = seatCellFor(sofa, agent.seatIndex, agent);
       return cell ? { kind: 'rest', cx: cell.cx, cz: cell.cz, id: 'lobby', label: 'lobby sofa' } : null;
     }
     const writing = tasks.some(t => WRITING_RE.test(String(t.title || '')));
     const it = interactableById(writing ? 'typewriter' : 'desk') || interactableById('desk');
     if (!it) return null;
-    const cell = seatCellFor(it, agent.seatIndex);
+    const cell = seatCellFor(it, agent.seatIndex, agent);
     return cell ? { kind: 'work', cx: cell.cx, cz: cell.cz, id: it.id, label: it.label, task: tasks[0] } : null;
   }
 
@@ -5679,6 +5779,7 @@
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     agents.forEach(a => updateAgent(a, dt));
+    separateAgents();   // hard minimum-separation pass (t_969857e7) — after all movement
     updateCameraAnim(dt);
     if (!camAnim && !followAgent) applyDamping();
     updateTaskPapers();

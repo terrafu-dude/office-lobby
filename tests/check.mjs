@@ -17,6 +17,8 @@
  * - crew selection: mapping schema, catalog-driven picker, resolution order +
  *   persistence guards (section 11) and foundry-original provenance guard
  *   (section 12)
+ * - minimum separation: goal exclusivity + per-frame separation pass wiring
+ *   (section 13, t_969857e7)
  *
  * Usage: node tests/check.mjs
  */
@@ -582,6 +584,50 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
     if (thirdParty.length) bad(`provenance: third-party crew assets tracked by git (Wild Ember Goods / MariaIsMe): ${thirdParty.join(', ')}`)
     if (unexpectedCrewAssets.length) bad(`provenance: unexpected files tracked under assets/crew/: ${unexpectedCrewAssets.join(', ')}`)
     if (!crewGlbs.length && !thirdParty.length && !unexpectedCrewAssets.length) ok('git tracks no third-party crew assets (foundry originals only)')
+  }
+}
+
+// 13) minimum separation (t_969857e7) — standing/roaming crew must never clip
+//     together: goal exclusivity (cellClaimed / seatCellFor / spawn placement)
+//     plus the per-frame hard separation pass wired into loop().
+{
+  const f = `${PKG}/dashboard/web/app.js`
+  if (!existsSync(P(f))) bad(`missing ${f}`)
+  else {
+    const src = readFileSync(P(f), 'utf8')
+    for (const [needle, label] of [
+      ['const MIN_SEP', 'MIN_SEP constant'],
+      ['function cellClaimed', 'cellClaimed (cell hold/goal exclusivity)'],
+      ['function nearestFreeUnclaimed', 'nearestFreeUnclaimed (spawn placement)'],
+      ['function separateAgents', 'separateAgents (per-frame separation pass)'],
+      ['function nudgeAgent', 'nudgeAgent (blocked-cell-safe nudge)'],
+    ]) {
+      if (src.includes(needle)) ok(`app.js defines ${label}`)
+      else bad(`app.js missing ${label} (t_969857e7)`)
+    }
+    // the separation pass runs after ALL agent movement, every frame
+    if (/agents\.forEach\(a => updateAgent\(a, dt\)\);\s*\n\s*separateAgents\(\)/.test(src))
+      ok('loop() runs separateAgents() after updateAgent for every agent')
+    else bad('loop() must call separateAgents() right after the updateAgent forEach')
+    // goal exclusivity: seat/stand targets skip cells claimed by other agents
+    const mSeat = src.match(/function seatCellFor\([\s\S]*?\n  \}/)
+    if (mSeat && /cellClaimed\(/.test(mSeat[0]))
+      ok('seatCellFor skips cells claimed by other agents')
+    else bad('seatCellFor must skip cells claimed by other agents (t_969857e7)')
+    // spawn placement avoids stacking two agents on one cell
+    if (/nearestFreeUnclaimed\(nominal\.cx, nominal\.cz\)/.test(src))
+      ok('spawnAgent places agents on nearest free UNCLAIMED cell')
+    else bad('spawnAgent must use nearestFreeUnclaimed (no same-spot spawns)')
+    // seated agents are anchored to their chair — never pushed by separation
+    const mSep = src.match(/function separateAgents\([\s\S]*?\n  \}/)
+    if (mSep && /state === 'seated'/.test(mSep[0]))
+      ok('separateAgents exempts seated agents (chair-anchored)')
+    else bad('separateAgents must exempt seated agents')
+    // nudges never push an agent into furniture
+    const mNudge = src.match(/function nudgeAgent\([\s\S]*?\n  \}/)
+    if (mNudge && /isBlocked\(cx, cz\)/.test(mNudge[0]))
+      ok('nudgeAgent refuses to push into a blocked cell')
+    else bad('nudgeAgent must check isBlocked before moving an agent')
   }
 }
 
