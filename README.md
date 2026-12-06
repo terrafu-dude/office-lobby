@@ -74,7 +74,7 @@ Without a restart, the Office tab shows "plugin not found" for its assets.
 - `dashboard/web/assets/catalog/catalog.json` indexes the furniture models (measured footprints, mounts, roles); every model registers as a furniture type `m:<id>` the design editor can place.
 - `tests/check.mjs` runs the static checks against the codebase.
 
-Full architecture notes — data contract, event bridge, game design, milestones — live in [PROJECT.md](PROJECT.md). Crew character docs — model schema, per-agent assignment, resolution order, adding new cast — live in [docs/CREW.md](docs/CREW.md).
+Full architecture notes — data contract, event bridge, game design, milestones — live in [PROJECT.md](PROJECT.md).
 
 ## Development
 

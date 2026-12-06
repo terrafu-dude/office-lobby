@@ -1569,21 +1569,77 @@
   let crewUserAssignments = {};
   let crewCatalogNames = null;   // null = catalog unresolved → fall back to CREW_NAMES
 
-  function loadCrewUserAssignments() {
-    try {
-      const raw = localStorage.getItem(CREW_LS_KEY);
-      if (!raw) return;
-      const obj = JSON.parse(raw);
-      if (obj && typeof obj === 'object' && obj.assignments && typeof obj.assignments === 'object') {
-        crewUserAssignments = obj.assignments;
-      }
-    } catch (e) { crewUserAssignments = {}; }
+  // Fail-soft logging (card t_43e5be3f): ONE non-fatal console.warn per
+  // config layer per boot — never console.error, never a throw. Corrupt,
+  // missing or version-drifted config must degrade to the role defaults
+  // without blocking dashboard startup.
+  let crewFileWarned = false;
+  let crewOverlayWarned = false;
+  function crewWarnLayer(layer, msg) {
+    if (layer === 'overlay') { if (crewOverlayWarned) return; crewOverlayWarned = true; }
+    else { if (crewFileWarned) return; crewFileWarned = true; }
+    console.warn('[crew] ' + msg + ' — falling back to role defaults');
   }
+
+  // Validate one {version, assignments} document from either config layer
+  // (the localStorage overlay or the bundled crew-mapping.json file).
+  // Returns the assignments object, or null when the document is missing,
+  // malformed, or version-drifted — the caller then falls through to the
+  // next layer. Version guard: only version 1 is understood; anything else
+  // is ignored (with one warning) so a future schema can never be misread
+  // by this build.
+  function crewAssignmentsFrom(doc, layer, label) {
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+      crewWarnLayer(layer, label + ': config missing or malformed');
+      return null;
+    }
+    if (doc.version !== 1) {
+      crewWarnLayer(layer, label + ': unsupported version ' + JSON.stringify(doc.version) + ' (expected 1)');
+      return null;
+    }
+    if (!doc.assignments || typeof doc.assignments !== 'object' || Array.isArray(doc.assignments)) {
+      crewWarnLayer(layer, label + ': assignments missing or not an object');
+      return null;
+    }
+    return doc.assignments;
+  }
+
+  function loadCrewUserAssignments() {
+    let raw = null;
+    try { raw = localStorage.getItem(CREW_LS_KEY); } catch (e) { return; }  // storage unavailable — non-fatal (same as seats)
+    if (!raw) return;                          // no overlay yet — normal first run, nothing to warn about
+    let doc = null;
+    try { doc = JSON.parse(raw); } catch (e) { doc = null; }
+    const a = crewAssignmentsFrom(doc, 'overlay', CREW_LS_KEY);
+    if (a) crewUserAssignments = a;           // invalid overlay ignored → file seed → role defaults
+  }
+  // Write path (card t_43e5be3f): the channel identified by the config-write
+  // investigation (t_882adbf8) is the Card F pattern — the dashboard is
+  // static gateway content with NO disk-write channel (objects.js:63-66), so
+  // user picks persist in this localStorage overlay, mirroring the
+  // object-config OVERRIDE_KEY and the seats panel SEATS_KEY. The bundled
+  // crew-mapping.json stays the repo-shipped seed; editing it in the repo is
+  // the documented paste-back path. localStorage.setItem is a single atomic
+  // key write; rapid changes are coalesced by queueCrewSave() and a pending
+  // write is flushed on pagehide, so nothing is lost on a quick reload.
   function saveCrewUserAssignments() {
     try {
       localStorage.setItem(CREW_LS_KEY, JSON.stringify({ version: 1, assignments: crewUserAssignments }));
     } catch (e) { /* storage unavailable — non-fatal (same as seats) */ }
   }
+  const CREW_SAVE_DEBOUNCE_MS = 250;
+  let crewSaveTimer = null;
+  function queueCrewSave() {
+    if (crewSaveTimer) clearTimeout(crewSaveTimer);
+    crewSaveTimer = setTimeout(() => { crewSaveTimer = null; saveCrewUserAssignments(); }, CREW_SAVE_DEBOUNCE_MS);
+  }
+  function flushCrewSave() {
+    if (!crewSaveTimer) return;
+    clearTimeout(crewSaveTimer);
+    crewSaveTimer = null;
+    saveCrewUserAssignments();
+  }
+  window.addEventListener('pagehide', flushCrewSave);
   // Fetch the shipped seed config + the model catalog once at boot. Both are
   // non-blocking and resolve before the first crew model is applied (crewReady)
   // and before the roster dropdown lists options. Failure of either is
@@ -1593,14 +1649,17 @@
   // automatically — no hardcoded option list in the UI.
   const crewReady = (function () {
     loadCrewUserAssignments();
+    // Boot re-read (card t_43e5be3f): this fetch resolves BEFORE loadCrew()
+    // applies any model (loadCrew gates on crewReady), so the first crew
+    // paint already honours the persisted assignments. Missing / malformed /
+    // version-drifted file → empty assignments + one non-fatal warning.
     const pMap = fetch(CREW_MAP_URL, { cache: 'no-store' })
-      .then(r => (r.ok ? r.json() : null))
+      .then(r => (r.ok ? r.json().catch(() => null) : null))
       .then(obj => {
-        if (obj && typeof obj === 'object' && obj.assignments && typeof obj.assignments === 'object') {
-          crewFileAssignments = obj.assignments;
-        }
+        const a = crewAssignmentsFrom(obj, 'file', CREW_MAP_URL);
+        if (a) crewFileAssignments = a;
       })
-      .catch(() => { crewFileAssignments = {}; });
+      .catch(() => { crewAssignmentsFrom(null, 'file', CREW_MAP_URL); });
     const pCat = fetch(CREW_CATALOG_URL, { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then(obj => {
@@ -1629,11 +1688,13 @@
   function agentKeyFor(a) {
     return a && a.def && a.def.name ? a.def.name : null;
   }
-  // The assignment for an agent (user layer first, then the shipped file), or null.
+  // The assignment for an agent (user layer first, then the shipped file), or
+  // null. Non-string junk values in either layer are ignored.
   function crewAssignmentFor(a) {
     const key = agentKeyFor(a);
     if (!key) return null;
-    return crewUserAssignments[key] || crewFileAssignments[key] || null;
+    const v = crewUserAssignments[key] || crewFileAssignments[key];
+    return typeof v === 'string' && v ? v : null;
   }
 
   // Pick each agent's character: user assignment → role default → index
@@ -4073,7 +4134,7 @@
         const v = crewSel.value;
         if (v) crewUserAssignments[key] = v;
         else delete crewUserAssignments[key];
-        saveCrewUserAssignments();
+        queueCrewSave();         // debounced persistence write (coalesces rapid changes)
         applyAgentCrew(a);          // live swap — the agent's crew changes now
         refreshMenu();
       };

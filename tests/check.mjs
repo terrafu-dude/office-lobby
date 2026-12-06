@@ -370,6 +370,39 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
     if (/crewCatalogNames\.indexOf\(assigned\) >= 0/.test(src))
       ok('assigned names are validated against the catalog (unknown → role default)')
     else bad('crewNameFor must reject assigned names missing from the catalog')
+    // persistence (card t_43e5be3f) — writes go through the channel identified
+    // by the config-write investigation (t_882adbf8): bundled
+    // crew-mapping.json seed + localStorage overlay (the Card F pattern; the
+    // dashboard is static content with no disk-write channel). Writes are
+    // debounced/coalesced and flushed on pagehide; reads of BOTH layers are
+    // version-guarded and warn once per layer, never block startup.
+    for (const [needle, label] of [
+      ['function crewAssignmentsFrom', 'crewAssignmentsFrom (schema + version guard)'],
+      ['function crewWarnLayer', 'crewWarnLayer (warn-once fail-soft logging)'],
+      ['function queueCrewSave', 'queueCrewSave (debounced overlay write)'],
+      ['function flushCrewSave', 'flushCrewSave (pagehide flush)'],
+      ["window.addEventListener('pagehide', flushCrewSave)", 'pagehide flush listener'],
+      ['CREW_SAVE_DEBOUNCE_MS', 'write debounce constant'],
+    ]) {
+      if (src.includes(needle)) ok(`app.js defines ${label}`)
+      else bad(`app.js missing ${label}`)
+    }
+    if (/crewSel\.onchange[\s\S]{0,600}queueCrewSave\(\)/.test(src))
+      ok('dropdown change queues the debounced save (no per-change direct write)')
+    else bad('crewSel.onchange must call queueCrewSave() (debounced write)')
+    // the persisted document keeps the full {version:1, assignments} shape
+    const mSave = src.match(/function saveCrewUserAssignments[\s\S]*?\n  \}/)
+    if (mSave && /version: 1/.test(mSave[0]) && /assignments: crewUserAssignments/.test(mSave[0]))
+      ok('saveCrewUserAssignments writes the full {version:1, assignments} map')
+    else bad('saveCrewUserAssignments must write {version:1, assignments: crewUserAssignments}')
+    // version-drift guard: only version 1 understood, on both read layers
+    if (/doc\.version !== 1/.test(src) && /crewAssignmentsFrom\(doc, 'overlay'/.test(src) && /crewAssignmentsFrom\(obj, 'file'/.test(src))
+      ok('both config layers are version-guarded (version !== 1 → ignored + warning)')
+    else bad('crewAssignmentsFrom must guard version !== 1 and be used for BOTH the overlay and the file layer')
+    // boot re-read: crew-mapping.json resolves before loadCrew applies models
+    if (/function loadCrew\(\)[\s\S]{0,300}crewReady\.then/.test(src))
+      ok('loadCrew gates on crewReady — persisted assignments apply before first crew paint')
+    else bad('loadCrew must wait for crewReady before applying crew models')
   } else bad(`missing ${appF}`)
   // the picker itself lives in the roster/settings panel markup
   const htmlF = P('dashboard/web/index.html')
