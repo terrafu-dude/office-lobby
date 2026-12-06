@@ -1,5 +1,6 @@
 /*
- * objects.js — office object state machine core (Objects A, epic t_790f4afc).
+ * objects.js — office object state machine core (Objects A, epic t_790f4afc)
+ * + screen state visuals (Objects C).
  *
  * Every placed furniture instance runs a small state machine:
  *
@@ -15,15 +16,35 @@
  *     angle). The final transform at θ=0 is exactly the placement transform,
  *     so closing restores the door flush.
  *   - pulse — generic looped emissive + scale pulse (active-state feedback).
+ *   - screen_busy — recognized no-pose animation: the screen field of the
+ *     state carries the visual (card C); nothing extra moves.
  *   - none — no animation.
  *
  * Unknown anim names are a no-op with a single console.warn per name.
  *
+ * Card C — screen state visuals:
+ *   - SCREEN_DEFS maps catalog ids to the screen-face rect measured from the
+ *     model's palette UVs (screens are NOT separate meshes/nodes, so the face
+ *     is located procedurally). A thin emissive plane (MeshBasicMaterial,
+ *     toneMapped:false) carrying a CanvasTexture is attached over that rect
+ *     as a child of the instance group — it follows drag/rotate for free.
+ *   - Modes: off (dark), idle (static faint desktop glow), typing (scrolling
+ *     fake code/chat lines, pixel font), busy (rotating pixel gear).
+ *   - Perf: animated modes redraw on a throttle (typing 12 fps, busy 15 fps)
+ *     and ONLY while showing; off/idle draw once — zero per-frame canvas work
+ *     when static.
+ *   - State wiring: enterState() applies `states[*].screen` (off|idle|typing|
+ *     busy) from the config; the interacting one-shot's `duration` still
+ *     governs the auto-advance to `active` (D3).
+ *   - app.js integration: buildModelItem() calls OfficeObjects.modelReady()
+ *     when the real GLB mesh lands (async) or from cache (sync), so the
+ *     overlay can be sized from the mesh's fit scale before attaching.
+ *
  * Integration (app.js, minimal hooks): registerInstance/unregisterInstance at
- * the furnitureGroups add/remove points, tick(dt) from the render loop, and
- * objectKeyForItem() in rebuildInteractables() so config-matched role-null
- * items (the door) become interactables. NO tool routing (card D), NO screen
- * visuals (card C) — config fields for those are parsed but inert here.
+ * the furnitureGroups add/remove points, tick(dt) from the render loop,
+ * modelReady() from buildModelItem(), and objectKeyForItem() in
+ * rebuildInteractables() so config-matched role-null items (door, PC, TV)
+ * become interactables. NO tool routing (card D).
  *
  * Loaded before app.js (see index.html). Plain IIFE, no build step, CC0-1.0.
  */
@@ -43,6 +64,68 @@
   const PULSE_PERIOD = 1.1;                  // seconds per pulse cycle
   const PULSE_SCALE_AMP = 0.05;              // ±5% scale
   const PULSE_COLOR = 0x35e0c8;              // teal glow
+
+  // ---------- card C: screen state visuals ----------
+
+  const SCREEN_MODES = { off: true, idle: true, typing: true, busy: true };
+  // Redraw throttle for animated modes (fps). off/idle never redraw per-frame.
+  const SCREEN_FPS = { typing: 12, busy: 15 };
+  const GEAR_SPEED = 2.2;                    // rad/s, busy gear rotation
+  const TYPE_SCROLL_PX = 26;                 // px/s, typing line scroll speed
+
+  // Screen-face definitions, keyed by catalog id. Rects are in MODEL-LOCAL
+  // units (the mesh child's pre-fit space) on the given plane, measured from
+  // each model's palette UVs — the screens are not separate meshes/nodes, so
+  // the face is located procedurally:
+  //   - PC_01: front bezel plane is local z=0 with outward normal +Z; the
+  //     teal content quad (#37b3a5) sits at x[-0.65,0] y[0.50,0.85].
+  //   - TV_Wall_01: the wall TV draws its face on local z=-0.15 with outward
+  //     normal -Z (catalog facing:180); the glass is the inner rect
+  //     x[-1.0,1.0] y[0.10,1.10] inside the dark bezel.
+  // `dir` is the outward normal sign; the overlay sits `dir * OVERLAY_EPS`
+  // in front of the face plane. Canvas sizes are px (pixel-art friendly).
+  const OVERLAY_EPS = 0.006;                 // metres in front of the face
+  const SCREEN_DEFS = {
+    'Misc/Electronics/Foundry_Misc_PC_01': {
+      plane: { axis: 'z', pos: 0.0, dir: 1 },
+      rect: { x0: -0.65, x1: 0.0, y0: 0.5, y1: 0.85 },
+      canvas: [260, 140],
+    },
+    'Misc/Electronics/Foundry_Misc_TV_Wall_01': {
+      plane: { axis: 'z', pos: -0.15, dir: -1 },
+      rect: { x0: -1.0, x1: 1.0, y0: 0.1, y1: 1.1 },
+      canvas: [512, 256],
+    },
+  };
+
+  // Fake code/chat lines for typing mode (cycled deterministically per
+  // instance seed — no crypto randomness, stable across reloads).
+  const TYPE_LINES = [
+    '> npm run build',
+    'tsc --noEmit',
+    'OK 42 tests passed',
+    'git commit -m "fix screens"',
+    'deploy: staging ok',
+    'agent: syncing objects…',
+    'webpack 5.88.0 compiled',
+    'lint: 0 errors, 0 warnings',
+    '> hermes run task',
+    'kanban: 3 done, 1 review',
+    'watch: src/*.ts',
+    'build: 1.2s',
+    'POST /api/objects 200',
+    'tick: 60fps',
+    'cache: warm',
+    'ship it',
+    '# idle → interacting → active',
+    'screen: typing',
+  ];
+  const TYPE_COLORS = ['#7ee08a', '#e0b356', '#6fd6e0', '#9aa4b2'];
+
+  // Pixel font for screen text (vendored: assets/fonts/, see fonts.css).
+  // Loaded via the CSS-declared family; monospace until ready, then every
+  // screen redraws once so text snaps to the pixel font.
+  let screenFontReady = false;
 
   const UP = (typeof THREE !== 'undefined') ? new THREE.Vector3(0, 1, 0) : null;
 
@@ -68,6 +151,9 @@
           anim: typeof s.anim === 'string' ? s.anim : 'none',
           duration: (typeof s.duration === 'number' && s.duration > 0) ? s.duration : null,
           loop: s.loop === true,
+          // card C: screen mode for this state (off|idle|typing|busy) or null
+          // when absent/unknown — null means "hold the current screen mode".
+          screen: (typeof s.screen === 'string' && SCREEN_MODES[s.screen]) ? s.screen : null,
         };
       }
       objects[key] = {
@@ -164,8 +250,18 @@
       theta: 0,          // current hinge angle from placement
       pose: null,        // active hinge tween
       pulse: null,       // active pulse driver
+      screen: null,      // card C: screen driver (attached when the model mesh
+                         // lands; see modelReady/tryAttachScreen)
     };
     instances.set(inst.id, inst);
+    // modelReady() may have fired before this registration (cached-mesh path:
+    // buildModelItem() adds the mesh synchronously) — it stashed the mesh on
+    // the group; attach now.
+    if (group && group.userData && group.userData.__officeScreenPending) {
+      const pm = group.userData.__officeScreenPending;
+      group.userData.__officeScreenPending = undefined;
+      tryAttachScreen(inst, group, pm === true ? findModelMesh(group) : pm);
+    }
     return inst;
   }
 
@@ -173,6 +269,7 @@
     const inst = instances.get(id);
     if (!inst) return false;
     stopPulse(inst);
+    disposeScreen(inst);
     instances.delete(id);
     return true;
   }
@@ -182,13 +279,22 @@
     return inst ? inst.state : null;
   }
 
-  // list() — debug/QA helper: [{id, key, state, theta}] for every instance.
+  // list() — debug/QA helper: [{id, key, state, theta, screen}] for every
+  // instance. `screen` is the current screen mode or null when no overlay is
+  // attached (card C).
   function list() {
     const out = [];
     instances.forEach((inst) => out.push({
       id: inst.id, key: inst.key, state: inst.state, theta: +inst.theta.toFixed(3),
+      screen: inst.screen ? inst.screen.mode : null,
     }));
     return out;
+  }
+
+  // screenOf(instanceId) — debug/QA helper: current screen mode or null.
+  function screenOf(instanceId) {
+    const inst = instances.get(instanceId);
+    return inst && inst.screen ? inst.screen.mode : null;
   }
 
   // ---------- state machine ----------
@@ -225,15 +331,21 @@
 
     stopPulse(inst);
     playAnim(inst, sc);
+    // card C: the state's screen mode drives the overlay. `screen: null`
+    // (absent/unknown) holds the current mode; a valid mode switches and
+    // redraws immediately (animated modes then continue from tick()).
+    if (sc.screen) setScreenMode(inst, sc.screen);
   }
 
   // ---------- animation runtime (procedural only) ----------
 
-  const KNOWN_ANIMS = { door_open: true, door_close: true, pulse: true, none: true };
+  // screen_busy: recognized no-pose animation — the state's `screen: "busy"`
+  // field carries the visual (rotating gear); nothing extra moves.
+  const KNOWN_ANIMS = { door_open: true, door_close: true, pulse: true, screen_busy: true, none: true };
 
   function playAnim(inst, sc) {
     const name = sc.anim;
-    if (!name || name === 'none') { inst.pose = null; return; }
+    if (!name || name === 'none' || name === 'screen_busy') { inst.pose = null; return; }
     if (!KNOWN_ANIMS[name]) {
       if (!warnedAnims[name]) {
         warnedAnims[name] = true;
@@ -355,6 +467,278 @@
     inst.pulse = null;
   }
 
+  // ---------- card C: screen renderer (canvas-texture overlays) ----------
+
+  // Deterministic per-instance PRNG (idle-window layout variety; stable
+  // across reloads — no crypto randomness).
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function catalogIdOf(item) {
+    const t = item && item.type ? String(item.type) : '';
+    return t.indexOf('m:') === 0 ? t.slice(2) : t;
+  }
+
+  function screenDefFor(inst) {
+    return SCREEN_DEFS[catalogIdOf(inst.item)] || null;
+  }
+
+  // Only objects whose config declares at least one screen get an overlay —
+  // unconfigured models keep their own screen art untouched.
+  function objectHasScreen(obj) {
+    if (!obj || !obj.states) return false;
+    return STATES.some((st) => obj.states[st] && obj.states[st].screen);
+  }
+
+  // The real model mesh of a group: carries the palette texture (placeholders
+  // and contact shadows don't).
+  function findModelMesh(group) {
+    let found = null;
+    group.traverse((o) => {
+      if (found || !o.isMesh) return;
+      if (o.material && !Array.isArray(o.material) && o.material.map) found = o;
+    });
+    return found;
+  }
+
+  // modelReady(item, group, mesh) — called by app.js buildModelItem() when the
+  // real GLB mesh is in the group (async load OR cached clone). Attaches the
+  // screen overlay when the instance is configured for screens. May fire
+  // before registerInstance() (cached path): the mesh is then stashed on the
+  // group for registerInstance() to pick up.
+  function modelReady(item, group, mesh) {
+    if (!item || item.id == null) return;
+    const inst = instances.get(item.id);
+    if (!inst) {
+      if (group && group.userData) group.userData.__officeScreenPending = mesh || true;
+      return;
+    }
+    tryAttachScreen(inst, group || inst.group, mesh);
+  }
+
+  function tryAttachScreen(inst, group, mesh) {
+    if (!inst || inst.screen || !group) return;
+    if (typeof THREE === 'undefined' || !mesh || !mesh.geometry) return;
+    const def = screenDefFor(inst);
+    if (!def) return;
+    const obj = inst.key ? config.objects[inst.key] : null;
+    if (!obj || !objectHasScreen(obj)) return;
+    const canvas = (typeof document !== 'undefined') ? document.createElement('canvas') : null;
+    if (!canvas) return;
+    canvas.width = def.canvas[0];
+    canvas.height = def.canvas[1];
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    if (THREE.SRGBColorSpace !== undefined) tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+
+    // Overlay plane in GROUP-local space (the group is unit-scaled; the model
+    // coords are multiplied by the mesh's fit scale). Sits OVERLAY_EPS in
+    // front of the face plane — no z-fighting, invisible seam at QA distance.
+    const fit = (mesh.scale && mesh.scale.x) || 1;
+    const r = def.rect;
+    const geo = new THREE.PlaneGeometry((r.x1 - r.x0) * fit, (r.y1 - r.y0) * fit);
+    const plane = new THREE.Mesh(geo, mat);
+    plane.position.set(
+      (r.x0 + r.x1) / 2 * fit,
+      (r.y0 + r.y1) / 2 * fit,
+      def.plane.pos * fit + def.plane.dir * OVERLAY_EPS
+    );
+    // -Z-facing screens (TV wall): rotate π about Y — a rotation, not a
+    // reflection, so text stays readable from the face side.
+    if (def.plane.dir < 0) plane.rotation.y = Math.PI;
+    plane.name = 'office-screen-overlay';
+    plane.userData.itemId = inst.item.id;  // picking walks parents; tag for clarity
+    group.add(plane);
+
+    inst.screen = {
+      mode: 'off',
+      mesh: plane, tex, canvas, ctx,
+      w: canvas.width, h: canvas.height,
+      animT: 0, acc: 0,
+      seed: (inst.id * 2654435761) % 100000,
+    };
+    // Initial mode: the current state's configured screen (or off).
+    const st = obj.states ? obj.states[inst.state] : null;
+    setScreenMode(inst, (st && st.screen) || 'off');
+  }
+
+  // setScreenMode — switch mode + redraw once. Same mode = no-op (no redraw).
+  // No overlay attached yet = no-op; tryAttachScreen() seeds the mode from the
+  // current state's config when the mesh lands.
+  function setScreenMode(inst, mode) {
+    const d = inst.screen;
+    if (!d || !SCREEN_MODES[mode] || d.mode === mode) return;
+    d.mode = mode;
+    d.animT = 0;
+    d.acc = 0;
+    drawScreen(d);
+    d.tex.needsUpdate = true;
+  }
+
+  // updateScreen — per-frame, ONLY animated modes do work (perf rule: static
+  // screens cost zero canvas churn). Throttled to SCREEN_FPS[mode]; a backlog
+  // (tab was throttled) is dropped instead of catch-up-redrawn.
+  function updateScreen(inst, dt) {
+    const d = inst.screen;
+    if (!SCREEN_FPS[d.mode]) return;
+    d.animT += dt;
+    d.acc += dt;
+    const step = 1 / SCREEN_FPS[d.mode];
+    if (d.acc < step) return;
+    d.acc = d.acc > step * 3 ? 0 : d.acc - step;
+    drawScreen(d);
+    d.tex.needsUpdate = true;
+  }
+
+  function drawScreen(d) {
+    switch (d.mode) {
+      case 'typing': drawTyping(d); break;
+      case 'busy': drawBusy(d); break;
+      case 'idle': drawIdle(d); break;
+      default: drawOff(d); break;
+    }
+  }
+
+  function drawOff(d) {
+    d.ctx.fillStyle = '#0a0c10';
+    d.ctx.fillRect(0, 0, d.w, d.h);
+  }
+
+  // Static faint desktop: a couple of dim windows + taskbar. Drawn once on
+  // entering idle — never per-frame.
+  function drawIdle(d) {
+    const ctx = d.ctx, w = d.w, h = d.h;
+    ctx.fillStyle = '#10151f';
+    ctx.fillRect(0, 0, w, h);
+    const rnd = mulberry32(d.seed);
+    const nWin = 2 + Math.floor(rnd() * 2);
+    for (let i = 0; i < nWin; i++) {
+      const ww = Math.floor(w * (0.3 + rnd() * 0.25));
+      const hh = Math.floor(h * (0.3 + rnd() * 0.3));
+      const x = 4 + Math.floor(rnd() * Math.max(1, w - ww - 8));
+      const y = 4 + Math.floor(rnd() * Math.max(1, h - hh - 16));
+      ctx.fillStyle = '#1a2230';
+      ctx.fillRect(x, y, ww, hh);
+      ctx.fillStyle = '#232d40';
+      ctx.fillRect(x, y, ww, 5);
+      ctx.fillStyle = '#2c3850';
+      for (let ly = y + 9; ly < y + hh - 3; ly += 5) {
+        ctx.fillRect(x + 3, ly, Math.max(2, Math.floor((ww - 6) * (0.4 + rnd() * 0.55))), 2);
+      }
+    }
+    ctx.fillStyle = '#161d2b';
+    ctx.fillRect(0, h - 8, w, 8);
+    ctx.fillStyle = '#2c3850';
+    for (let i = 0; i < 4; i++) ctx.fillRect(4 + i * 9, h - 6, 5, 4);
+  }
+
+  // Scrolling fake code/chat lines. Continuous scroll at TYPE_SCROLL_PX px/s,
+  // redrawn at SCREEN_FPS.typing. Lines cycle deterministically per seed.
+  function drawTyping(d) {
+    const ctx = d.ctx, w = d.w, h = d.h;
+    ctx.fillStyle = '#0c1016';
+    ctx.fillRect(0, 0, w, h);
+    const fs = w >= 400 ? 12 : 8;
+    const lineH = fs + 4;
+    ctx.font = fs + 'px ' + (screenFontReady ? 'Silkscreen, monospace' : 'monospace');
+    ctx.textBaseline = 'top';
+    const scroll = d.animT * TYPE_SCROLL_PX;
+    const first = Math.floor(scroll / lineH);
+    const yBase = -(scroll - first * lineH);
+    const rows = Math.ceil(h / lineH) + 1;
+    const lineAt = (L) => {
+      const n = TYPE_LINES.length;
+      return TYPE_LINES[(((L + d.seed) % n) + n) % n];
+    };
+    for (let i = 0; i < rows; i++) {
+      const y = Math.round(i * lineH + yBase);
+      if (y > h) break;
+      ctx.fillStyle = TYPE_COLORS[((first + i + d.seed) % TYPE_COLORS.length + TYPE_COLORS.length) % TYPE_COLORS.length];
+      ctx.fillText(lineAt(first + i), 4, y);
+    }
+    // blinking block cursor on the bottom row
+    if (Math.floor(d.animT * 2) % 2 === 0) {
+      const tw = ctx.measureText(lineAt(first + rows - 1)).width;
+      ctx.fillStyle = '#7ee08a';
+      ctx.fillRect(4 + tw + 2, Math.round((rows - 1) * lineH + yBase), Math.ceil(fs * 0.6), fs);
+    }
+  }
+
+  // Rotating pixel gear: grid-sampled disc with square teeth — chunky, fully
+  // procedural, no antialiasing artifacts. Loops at SCREEN_FPS.busy.
+  function drawBusy(d) {
+    const ctx = d.ctx, w = d.w, h = d.h;
+    ctx.fillStyle = '#0c1016';
+    ctx.fillRect(0, 0, w, h);
+    const R = Math.min(w, h) * 0.32;
+    drawGear(ctx, w / 2, h / 2, R, d.animT * GEAR_SPEED, '#6fd6e0');
+  }
+
+  function drawGear(ctx, cx, cy, R, rot, color) {
+    const N = 16;                       // grid cells across the diameter
+    const cell = (2 * R) / N;
+    const ox = cx - R, oy = cy - R;
+    const seg = (2 * Math.PI) / 8;     // 8 teeth
+    ctx.fillStyle = color;
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        const dx = i + 0.5 - N / 2;
+        const dy = j + 0.5 - N / 2;
+        const r = Math.sqrt(dx * dx + dy * dy) / (N / 2);
+        if (r > 1.02 || r < 0.20) continue;   // outside / axle hole
+        const a = Math.atan2(dy, dx) + rot;
+        const ph = ((a % seg) + seg) % seg;
+        if (r > (ph < seg * 0.5 ? 1.0 : 0.74)) continue;  // tooth gap
+        ctx.fillRect(ox + i * cell, oy + j * cell, cell + 0.5, cell + 0.5);
+      }
+    }
+  }
+
+  function disposeScreen(inst) {
+    const d = inst.screen;
+    if (!d) return;
+    if (d.mesh && d.mesh.parent) d.mesh.parent.remove(d.mesh);
+    if (d.mesh.geometry) d.mesh.geometry.dispose();
+    if (d.mesh.material) d.mesh.material.dispose();
+    if (d.tex) d.tex.dispose();
+    inst.screen = null;
+  }
+
+  // Pixel font: force-load the CSS-declared Silkscreen family, then redraw all
+  // screens once so text snaps from monospace to the pixel font.
+  function loadScreenFont() {
+    try {
+      if (typeof document === 'undefined' || !document.fonts ||
+          typeof document.fonts.load !== 'function') return;
+      document.fonts.load('8px Silkscreen').then((faces) => {
+        if (faces && faces.length) {
+          screenFontReady = true;
+          redrawAllScreens();
+        }
+      }).catch(() => { /* monospace fallback stays */ });
+    } catch (e) { /* monospace fallback stays */ }
+  }
+
+  function redrawAllScreens() {
+    instances.forEach((inst) => {
+      if (!inst.screen) return;
+      drawScreen(inst.screen);
+      inst.screen.tex.needsUpdate = true;
+    });
+  }
+
   // ---------- per-frame ----------
 
   function tick(dt) {
@@ -376,6 +760,9 @@
       if (inst.pulse) {
         inst.pulse.t += dt;
         applyPulse(inst);
+      }
+      if (inst.screen) {
+        updateScreen(inst, dt);
       }
     });
   }
@@ -413,6 +800,9 @@
     objectForTool,
     nearestFreeInstance,
     tick,
+    // card C: screen visuals
+    modelReady,
+    screenOf,
     // additive helpers (documented in docs/OBJECTS.md, card B)
     objectKeyForItem,
     labelFor,
@@ -421,4 +811,5 @@
   };
 
   loadConfig();
+  loadScreenFont();
 })();

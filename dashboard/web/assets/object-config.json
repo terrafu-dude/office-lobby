@@ -20,6 +20,16 @@
         "interacting": { "anim": "door_open",  "duration": 0.9 },
         "active":      { "anim": "door_open" }
       }
+    },
+    "tv": {
+      "label": "tv",
+      "match": { "catalogId": "Misc/Electronics/Foundry_Misc_TV_Wall_01" },
+      "tools": [],
+      "states": {
+        "idle":        { "anim": "none",        "screen": "idle" },
+        "interacting": { "anim": "none",        "screen": "typing", "duration": 1.2 },
+        "active":      { "anim": "screen_busy", "screen": "busy" }
+      }
     }
   }
 }

@@ -10,6 +10,8 @@
  * - plugin.yaml + dashboard/manifest.json name the plugin
  * - vendored three.js present
  * - assets/object-config.json validates against schema v1 (card B, section 5)
+ * - screen state visuals wiring: objects.js screen defs/API + config screen
+ *   coverage (card C, section 6)
  *
  * Usage: node tests/check.mjs
  */
@@ -177,6 +179,62 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
   const crewSrc = existsSync(P('dashboard/web/crew.js')) ? readFileSync(P('dashboard/web/crew.js'), 'utf8') : ''
   if (/\.open\s*\([^)]*,\s*false\s*\)/.test(crewSrc)) bad('crew.js contains a synchronous XMLHttpRequest')
   else ok('crew.js has no synchronous XHR')
+}
+
+// 7) card C — screen state visuals wiring (static checks)
+{
+  const STATES6 = ['idle', 'interacting', 'active']
+  const SCREENS6 = ['off', 'idle', 'typing', 'busy']
+  const isObj6 = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
+  const objs = `${PKG}/dashboard/web/objects.js`
+  const app = `${PKG}/dashboard/web/app.js`
+  if (!existsSync(P(objs))) bad(`missing ${objs}`)
+  else {
+    try { execFileSync('node', ['--check', P(objs)], { stdio: 'pipe' }); ok(`node --check ${objs}`) }
+    catch (e) { bad(`node --check ${objs}: ${(e.stderr || e.message).toString().trim()}`) }
+    const src = readFileSync(P(objs), 'utf8')
+    // screen-face defs for both catalog screen models (PC + TV wall)
+    for (const id of ['Misc/Electronics/Foundry_Misc_PC_01', 'Misc/Electronics/Foundry_Misc_TV_Wall_01']) {
+      if (src.includes(`'${id}'`)) ok(`objects.js SCREEN_DEFS covers ${id}`)
+      else bad(`objects.js SCREEN_DEFS missing ${id}`)
+    }
+    // all four screen modes present in the renderer
+    for (const m of ['off', 'idle', 'typing', 'busy']) {
+      if (src.includes(`'${m}'`)) ok(`objects.js knows screen mode "${m}"`)
+      else bad(`objects.js missing screen mode "${m}"`)
+    }
+    // card C API surface
+    if (/modelReady,/.test(src) && /screenOf,/.test(src)) ok('objects.js exports modelReady + screenOf')
+    else bad('objects.js must export modelReady + screenOf (card C API)')
+    // screen_busy is a recognized no-pose anim (no console.warn no-op path)
+    if (src.includes('screen_busy: true')) ok('objects.js recognizes screen_busy anim')
+    else bad('objects.js KNOWN_ANIMS must include screen_busy')
+    // state machine applies the config screen field
+    if (src.includes('setScreenMode(inst, sc.screen)')) ok('objects.js enterState applies states[*].screen')
+    else bad('objects.js enterState must apply states[*].screen')
+  }
+  if (existsSync(P(app))) {
+    const asrc = readFileSync(P(app), 'utf8')
+    if (asrc.includes('OfficeObjects.modelReady')) ok('app.js calls OfficeObjects.modelReady (buildModelItem hook)')
+    else bad('app.js buildModelItem must call OfficeObjects.modelReady')
+  } else bad(`missing ${app}`)
+  // config: any object that declares a screen must declare one on ALL states
+  {
+    const f = `${PKG}/dashboard/web/assets/object-config.json`
+    let cfg = null
+    try { cfg = JSON.parse(readFileSync(P(f), 'utf8')) } catch (e) { bad(`${f} unreadable: ${e.message}`) }
+    if (cfg && isObj6(cfg.objects)) {
+      for (const key of Object.keys(cfg.objects)) {
+        const o = cfg.objects[key]
+        if (!isObj6(o.states)) continue
+        const hasAny = STATES6.some((s) => isObj6(o.states[s]) && o.states[s].screen)
+        if (!hasAny) continue
+        const missing = STATES6.filter((s) => !(isObj6(o.states[s]) && SCREENS6.includes(o.states[s].screen)))
+        if (!missing.length) ok(`config objects.${key} declares a screen on every state`)
+        else bad(`config objects.${key} screen coverage incomplete: ${missing.join(', ')}`)
+      }
+    }
+  }
 }
 
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
