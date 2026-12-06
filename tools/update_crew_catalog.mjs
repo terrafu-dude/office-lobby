@@ -5,8 +5,8 @@
  *
  * The dashboard dropdown is catalog-driven: it lists every crew model found
  * here, so future cast additions appear automatically after running this
- * script (tests/check.mjs section 9 fails when the manifest is out of sync
- * with the directory). catalog.json itself is skipped by the scan.
+ * script (a tests/check.mjs sync check fails when the manifest is out of
+ * sync with the directory). catalog.json itself is skipped by the scan.
  *
  * Usage: node tools/update_crew_catalog.mjs
  */

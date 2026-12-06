@@ -1615,9 +1615,23 @@
   })();
   crewReady.then(() => { if (selectedAgent) refreshMenu(); });  // refresh open menu when the catalog lands
   function crewKnownNames() { return crewCatalogNames || CREW_NAMES; }
+  // agentKeyFor — the SINGLE source of truth for the key crew assignments are
+  // stored under (crew-mapping.json "assignments", localStorage overlay, and
+  // the roster dropdown). Chosen key: def.name — the most stable per-agent
+  // identifier in the roster: the UI tags rows with data-name (renderRoster),
+  // kanban task matching (t.who / doingFor) and source.talk() all key on it,
+  // and it survives roster churn. Role keys (roleKey(def)) are NOT unique per
+  // agent (multiple agents can share a role), so they are only used for the
+  // CREW_CAST default layer, never as assignment keys. (Not to be confused
+  // with the seat layer's resolveAgentKey(), which intentionally uses role
+  // keys because seats are per-role, not per-agent.) Decision documented in
+  // ticket t_611d1b0e.
+  function agentKeyFor(a) {
+    return a && a.def && a.def.name ? a.def.name : null;
+  }
   // The assignment for an agent (user layer first, then the shipped file), or null.
   function crewAssignmentFor(a) {
-    const key = a && a.def && a.def.name;
+    const key = agentKeyFor(a);
     if (!key) return null;
     return crewUserAssignments[key] || crewFileAssignments[key] || null;
   }
@@ -4054,7 +4068,8 @@
       });
       crewSel.value = cur && known.indexOf(cur) >= 0 ? cur : '';
       crewSel.onchange = () => {
-        const key = a.def.name;
+        const key = agentKeyFor(a);
+        if (!key) return;
         const v = crewSel.value;
         if (v) crewUserAssignments[key] = v;
         else delete crewUserAssignments[key];
