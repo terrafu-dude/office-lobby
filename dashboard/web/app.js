@@ -2756,6 +2756,18 @@
     if (!camFocused) { prevPreset = currentPreset; camFocused = true; }
     tweenTo({ theta: orbit.theta, phi: 0.5, radius: 8.5, target: [p.x, 0.8, p.z] }, 0.45);
   }
+  // User camera input means "let me look around": cancel any agent follow so
+  // the orbit controls are actually free. Without this, the per-frame follow
+  // re-seat in updateCameraAnim fights the drag and the camera feels locked to
+  // the agent (ticket t_d4dfeb5d). Called from every user-driven camera path:
+  // canvas drag (rotate/pan), wheel zoom, and the keyboard pan/rotate/zoom
+  // keys. Selection paths (roster click, double-click, focus button, F key,
+  // follow toggle) re-arm follow via focusAgent/toggle as before.
+  function breakFollow() {
+    if (!followAgent) return;
+    followAgent = null;
+    syncFollowToggle();
+  }
   function updateCameraAnim(dt) {
     if (camAnim) {
       camAnim.t = Math.min(1, camAnim.t + dt / camAnim.dur);
@@ -2815,6 +2827,7 @@
     const R = orbit.radius;
     const newR = Math.max(MIN_DIST, Math.min(MAX_DIST, R * Math.pow(0.95, -e.deltaY * 0.05)));
     if (Math.abs(newR - R) < 0.0001) return;
+    breakFollow(); // wheel zoom is user camera input — free the camera
     const targetY = orbit.target.y;
     const p = pointUnderCursor(e);
     if (p) {
@@ -2836,6 +2849,7 @@
   }
   // Discrete keyboard zoom (dolly along the view axis, radius damped then final).
   function zoomStep(dir) { // dir > 0 = zoom in
+    breakFollow(); // keyboard zoom is user camera input — free the camera
     const newR = Math.max(MIN_DIST, Math.min(MAX_DIST, orbit.radius * (dir > 0 ? 0.85 : 1.17)));
     orbit.radius = newR;
     damp.tx = 0; damp.tz = 0;
@@ -2846,6 +2860,7 @@
   // accumulator (that would overshoot a one-shot by ~1/DAMP).
   const KEY_PAN_PX = 55;
   function keyPan(dx, dy) {
+    breakFollow(); // keyboard pan is user camera input — free the camera
     const d = orbit.target.distanceTo(camera.position);
     const f = 2 * d * Math.tan(camera.fov * Math.PI / 360) * 1.4 / window.innerHeight * KEY_PAN_PX;
     camera.updateMatrixWorld(true);
@@ -2857,6 +2872,7 @@
   }
   // Discrete keyboard rotation (Q/E): snap 15° around the azimuth.
   function keyRot(dir) {
+    breakFollow(); // keyboard rotate is user camera input — free the camera
     orbit.theta = ((orbit.theta + dir * Math.PI / 12) % TAU + TAU) % TAU;
     damp.theta = 0;
     updateCamera();
@@ -2874,6 +2890,9 @@
     if (!draggable) return;
     const dx = e.clientX - lastX, dy = e.clientY - lastY;
     lastX = e.clientX; lastY = e.clientY;
+    // Any real camera movement frees the camera: cancel agent follow first so
+    // the per-frame follow re-seat doesn't fight this drag (t_d4dfeb5d).
+    if (dx || dy) breakFollow();
     if (dragMode === 'pan') applyPan(dx, dy);
     else { damp.theta -= dx * 0.006; damp.phi -= dy * 0.005; }
     // motion is applied + smoothed by applyDamping() in the render loop

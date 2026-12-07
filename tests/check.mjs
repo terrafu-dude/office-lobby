@@ -17,6 +17,8 @@
  * - crew selection: mapping schema, catalog-driven picker, resolution order +
  *   persistence guards (section 11) and foundry-original provenance guard
  *   (section 12)
+ * - camera drag-unfollow: user camera input cancels agent follow, selection
+ *   paths keep arming it (ticket t_d4dfeb5d, section 13)
  *
  * Usage: node tests/check.mjs
  */
@@ -582,6 +584,52 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
     if (thirdParty.length) bad(`provenance: third-party crew assets tracked by git (Wild Ember Goods / MariaIsMe): ${thirdParty.join(', ')}`)
     if (unexpectedCrewAssets.length) bad(`provenance: unexpected files tracked under assets/crew/: ${unexpectedCrewAssets.join(', ')}`)
     if (!crewGlbs.length && !thirdParty.length && !unexpectedCrewAssets.length) ok('git tracks no third-party crew assets (foundry originals only)')
+  }
+}
+
+// 13) camera drag-unfollow (ticket t_d4dfeb5d): any user camera input cancels
+//     agent follow so the orbit controls are free; selection paths keep arming
+//     follow. Static wiring guards.
+{
+  const app = `${PKG}/dashboard/web/app.js`
+  if (!existsSync(P(app))) bad(`missing ${app}`)
+  else {
+    const asrc = readFileSync(P(app), 'utf8')
+    // (a) the helper exists and actually frees the camera + syncs the toggle UI
+    const defM = asrc.match(/function breakFollow\(\) \{([\s\S]*?)\n  \}/)
+    if (!defM) bad('app.js missing breakFollow() helper')
+    else {
+      const body = defM[1]
+      if (/followAgent = null/.test(body) && /syncFollowToggle\(\)/.test(body)) ok('app.js breakFollow clears followAgent and syncs the follow toggle')
+      else bad('app.js breakFollow must set followAgent = null and call syncFollowToggle()')
+      if (/if \(!followAgent\) return/.test(body)) ok('app.js breakFollow is a no-op when nothing is following')
+      else bad('app.js breakFollow should early-return when followAgent is null')
+    }
+    // (b) canvas drag: the first real pointer movement breaks follow BEFORE the
+    //     pan/rotate delta is applied (otherwise the follow re-seat fights it)
+    if (/if \(dx \|\| dy\) breakFollow\(\);/.test(asrc)) ok('app.js pointermove breaks follow on any camera drag movement')
+    else bad('app.js pointermove must call breakFollow() when dx/dy are non-zero')
+    const pmPos = asrc.indexOf("window.addEventListener('pointermove'")
+    const bfPos = asrc.indexOf('if (dx || dy) breakFollow();')
+    if (pmPos !== -1 && bfPos !== -1 && bfPos > pmPos) ok('app.js drag break-follow lives in the non-design pointermove handler')
+    else bad('app.js drag break-follow must sit inside the pointermove listener')
+    // (c) wheel + keyboard camera paths break follow too
+    if (/function zoomAtPointer\(e\) \{[\s\S]{0,400}?breakFollow\(\);/.test(asrc)) ok('app.js wheel zoom breaks follow')
+    else bad('app.js zoomAtPointer must call breakFollow()')
+    for (const [fn, sig] of [['keyPan', /function keyPan\(dx, dy\) \{\s*breakFollow\(\);/],
+                             ['keyRot', /function keyRot\(dir\) \{\s*breakFollow\(\);/],
+                             ['zoomStep', /function zoomStep\(dir\) \{[\s\S]{0,80}?breakFollow\(\);/]]) {
+      if (sig.test(asrc)) ok(`app.js ${fn} breaks follow`)
+      else bad(`app.js ${fn} must call breakFollow() first`)
+    }
+    // (d) regression guards — selection paths must STILL arm follow, and the
+    //     follow re-seat in the render loop must stay intact
+    if (asrc.includes('if (follow) followAgent = agent;')) ok('app.js focusAgent still arms follow on selection (drag fix must not break it)')
+    else bad('app.js focusAgent must keep arming followAgent when follow=true')
+    if (/\} else if \(followAgent\) \{/.test(asrc)) ok('app.js render loop still re-seats the camera on the followed agent')
+    else bad('app.js updateCameraAnim must keep its followAgent re-seat branch')
+    if (/followToggle\.checked \? selectedAgent : null/.test(asrc)) ok('app.js follow toggle still arms/disarms follow directly')
+    else bad('app.js follow-toggle change handler must be intact')
   }
 }
 
