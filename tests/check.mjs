@@ -24,6 +24,9 @@
  * - seat anchoring: seated agents snap to the seat surface (seatPoseFor),
  *   seatSnap agents are never separated, snap released on leaving the seat
  *   (section 15, t_a2517b0d)
+ * - retro chrome module: chrome.js (OL.chrome) owns SFX/CRT/boot/toasts +
+ *   display prefs and loads before app.js; app.js keeps only the bridge
+ *   (section 16, t_0cd62049)
  *
  * Usage: node tests/check.mjs
  */
@@ -768,6 +771,75 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     if (mCrew && /agent\.seatStand\) return 'idle'/.test(mCrew[0]))
       ok('crewActionFor keeps pod-desk seatStand agents idle')
     else bad("crewActionFor must return 'idle' for seatStand agents")
+  }
+}
+
+// 16) retro chrome module (t_0cd62049) — chrome.js (OL.chrome) owns the SFX /
+//     CRT / boot-splash / toast chrome plus the display prefs; index.html loads
+//     it before app.js; app.js keeps only the bridge + renderer wiring, with
+//     zero inline chrome left behind.
+{
+  const f = `${PKG}/dashboard/web/chrome.js`
+  if (!existsSync(P(f))) bad(`missing ${f}`)
+  else {
+    try { execFileSync('node', ['--check', P(f)], { stdio: 'pipe' }); ok(`node --check ${f}`) }
+    catch (e) { bad(`node --check ${f}: ${(e.stderr || e.message).toString().trim()}`) }
+    const src = readFileSync(P(f), 'utf8')
+    if (/window\.OL = window\.OL \|\| \{\};/.test(src) && /OL\.chrome = \(function \(\)/.test(src))
+      ok('chrome.js is an OL.chrome IIFE on the OL namespace')
+    else bad('chrome.js must attach OL.chrome as an IIFE (T1.2 module pattern)')
+    for (const [needle, label] of [
+      ['const SFX_DEFS', 'chiptune SFX defs'],
+      ['function sfxEnsure', 'sfxEnsure (lazy AudioContext arm)'],
+      ['function sfx(', 'sfx()'],
+      ['window.__sfxState', '__sfxState autoplay guard'],
+      ['function applyCrt', 'CRT overlay apply'],
+      ['function applyPixelButton', 'pixel button'],
+      ['function applySoundButton', 'sound button'],
+      ['function initBoot', 'boot splash'],
+      ['function toast(', 'toast banners'],
+      ['const PREFS_KEY =', 'prefs storage key'],
+      ['const BOOT_KEY =', 'boot dismissal key'],
+      ['function setPixelScaleApplier', 'pixel-scale applier hook (renderer wiring)'],
+      ['function setPref', 'setPref (debug-bridge delegate)'],
+    ]) {
+      if (src.includes(needle)) ok(`chrome.js defines ${label}`)
+      else bad(`chrome.js missing ${label}`)
+    }
+  }
+  const ih = `${PKG}/dashboard/web/index.html`
+  const html = existsSync(P(ih)) ? readFileSync(P(ih), 'utf8') : ''
+  const iChr = html.indexOf('src="chrome.js"')
+  const iApp = html.indexOf('src="app.js"')
+  if (iChr > -1 && iApp > -1 && iChr < iApp) ok('index.html loads chrome.js before app.js')
+  else bad('index.html must load chrome.js (OL.chrome) before app.js')
+  const af = `${PKG}/dashboard/web/app.js`
+  if (existsSync(P(af))) {
+    const asrc = readFileSync(P(af), 'utf8')
+    for (const [needle, label] of [
+      ['const SFX_DEFS', 'SFX defs'],
+      ['function sfxEnsure', 'sfxEnsure'],
+      ['function applyCrt', 'applyCrt'],
+      ['function applyPixelButton', 'applyPixelButton'],
+      ['function applySoundButton', 'applySoundButton'],
+      ['function initBoot', 'initBoot'],
+      ['function toast(', 'toast()'],
+      ['const PREFS_KEY', 'PREFS_KEY'],
+      ['const BOOT_KEY', 'BOOT_KEY'],
+      ['const DEFAULT_PREFS', 'DEFAULT_PREFS'],
+    ]) {
+      if (!asrc.includes(needle)) ok(`app.js no longer inlines ${label}`)
+      else bad(`app.js must not inline ${label} (moved to chrome.js)`)
+    }
+    if (/const CHROME = OL\.chrome;/.test(asrc) && /const sfx = CHROME\.sfx;/.test(asrc) && /const toast = CHROME\.toast;/.test(asrc))
+      ok('app.js bridges OL.chrome (CHROME/sfx/toast)')
+    else bad('app.js must bridge OL.chrome for sfx/toast')
+    if (/OL\.chrome\.setPixelScaleApplier\(applyPixelScale\)/.test(asrc))
+      ok('app.js registers applyPixelScale with OL.chrome')
+    else bad('app.js must register applyPixelScale via OL.chrome.setPixelScaleApplier')
+    if (/setPref: \(k, v\) => CHROME\.setPref\(k, v\)/.test(asrc))
+      ok('debug bridge setPref delegates to OL.chrome.setPref')
+    else bad('debug bridge setPref must delegate to CHROME.setPref')
   }
 }
 
