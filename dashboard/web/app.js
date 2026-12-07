@@ -1051,7 +1051,7 @@
         // counter still acts as a cooler; a floor printer as copy machine)
         if (role === 'desk') interactables.push({ id: 'desk', label: 'desk', cells });
         else if (role === 'typewriter') interactables.push({ id: 'typewriter', label: 'typewriter', cells });
-        else if (role === 'lobby') interactables.push({ id: 'lobby', label: 'lobby sofa', cells });
+        else if (role === 'lobby') interactables.push({ id: 'lobby', label: 'lobby sofa', cells, itemId: it.id });
         else if (role === 'copy') interactables.push({ id: 'copy', label: 'copy machine', cells });
         else if (role === 'cooler') interactables.push({ id: 'cooler', label: 'water cooler', cells });
         else if (role === 'study') interactables.push({ id: 'study', label: 'study shelf', cells });
@@ -1059,7 +1059,7 @@
       else if (it.type === 'desk') interactables.push({ id: 'desk', label: 'desk', cells });
       else if (it.type === 'typewriter') interactables.push({ id: 'typewriter', label: 'typewriter', cells });
       else if (it.type === 'copy') interactables.push({ id: 'copy', label: 'copy machine', cells });
-      else if (it.type === 'sofa') interactables.push({ id: 'lobby', label: 'lobby sofa', cells });
+      else if (it.type === 'sofa') interactables.push({ id: 'lobby', label: 'lobby sofa', cells, itemId: it.id });
       else if (it.type === 'shelf') interactables.push({ id: 'study', label: 'study shelf', cells });
       else if (it.type === 'cooler') interactables.push({ id: 'cooler', label: 'water cooler', cells });
     });
@@ -1229,7 +1229,7 @@
       for (let i = 0; i < agents.length; i++) {
         for (let j = i + 1; j < agents.length; j++) {
           const a = agents[i], b = agents[j];
-          if (a.state === 'seated' || b.state === 'seated') continue;
+          if (a.state === 'seated' || b.state === 'seated' || a.seatSnap || b.seatSnap) continue;
           const pa = a.mesh.position, pb = b.mesh.position;
           let dx = pb.x - pa.x, dz = pb.z - pa.z;
           let d = Math.hypot(dx, dz);
@@ -1643,6 +1643,7 @@
 
   function crewActionFor(agent) {
     if (agent.state === 'walking') return 'walk';
+    if (agent.seatStand) return 'idle';
     // Only sit where there is something to sit ON: an assigned chair (seated)
     // or the lounge sofa. An agent standing at a desk keeps the standing idle
     // pose — playing a sit clip in open floor looked like sitting on air.
@@ -2231,12 +2232,52 @@
       arriveAtGoal(agent, { kind: 'seat', itemId: item.id, cx: agent.cx, cz: agent.cz, label: 'chair' });
       return;
     }
+    releaseSeatSnap(agent);
     agent.path = path; agent.pathIndex = 1;
     agent.walkGoal = { cx: last.cx, cz: last.cz, id: 'seat:' + item.id, label: 'chair', kind: 'seat', itemId: item.id };
     agent.navVersion = navVersion;
     agent.state = 'walking';
     agent.intent = { kind: 'seat', itemId: item.id, cx: last.cx, cz: last.cz, label: 'chair' };
     agent.interactTarget = { id: 'seat:' + item.id, label: 'chair' };
+  }
+
+  const SEAT_SURFACE_LOCAL = {
+    'Chairs/Foundry_Chair_Task_01': 0.45,
+    'Chairs/Foundry_Chair_Task_02': 0.5,
+    'Lounge/Foundry_Couch_Lobby_01': 0.45,
+  };
+  const SEATED_HIP = 0.436;
+  function seatSurfaceFor(item) {
+    const t = FURNITURE_TYPES[item.type] || {};
+    const e = MODEL_BY_TYPE[item.type];
+    const fit = t.fit || 1;
+    if (e && SEAT_SURFACE_LOCAL[e.id] != null) return SEAT_SURFACE_LOCAL[e.id] * fit;
+    if (item.type === 'sofa') return 0.45;
+    const size = e && Array.isArray(e.size) ? e.size : null;
+    if (t.role === 'chair' && size) return size[1] * fit * 0.53;
+    if (t.role === 'lobby' && size) return size[1] * fit * 0.35;
+    return 0.45 * fit;
+  }
+  function seatPoseFor(item, agent) {
+    if (!item || !isSeatableItem(item) || !agent) return null;
+    const t = FURNITURE_TYPES[item.type] || {};
+    if (t.role === 'desk') return null;
+    const { w, h } = rotSize(item);
+    let best = null, bd = Infinity;
+    for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) {
+      const cx = item.cx + dx, cz = item.cz + dz;
+      const d = Math.max(Math.abs(cx - agent.cx), Math.abs(cz - agent.cz));
+      if (d < bd) { bd = d; best = { cx, cz }; }
+    }
+    if (!best) return null;
+    const c = cellToWorld(best.cx, best.cz);
+    return { x: c.x, y: seatSurfaceFor(item) - SEATED_HIP, z: c.z, rot: ((item.rot || 0) % 360) * Math.PI / 180 };
+  }
+  function releaseSeatSnap(agent) {
+    if (!agent.seatSnap && !agent.seatStand) return;
+    agent.seatSnap = false;
+    agent.seatStand = false;
+    agent.mesh.position.y = 0;
   }
 
   // ---------- Objects E pilot: door visits ----------
@@ -2332,9 +2373,18 @@
       agent.state = 'seated';
       agent.stateTimer = 0;              // held indefinitely (see updateAgent)
       agent.task = 'seated';
-      const rot = ((item.rot || 0) % 360) * Math.PI / 180;
-      agent.mesh.rotation.y = rot;
-      agent.mesh.position.y = 0;
+      const pose = seatPoseFor(item, agent);
+      if (pose) {
+        agent.mesh.position.set(pose.x, pose.y, pose.z);
+        agent.mesh.rotation.y = pose.rot;
+        agent.seatSnap = true;
+        agent.seatStand = false;
+      } else {
+        agent.mesh.position.y = 0;
+        agent.mesh.rotation.y = ((item.rot || 0) % 360) * Math.PI / 180;
+        agent.seatSnap = false;
+        agent.seatStand = true;
+      }
       setBubble(agent, '💺 seated', 'chat', 2.4);
       return;
     }
@@ -2379,6 +2429,16 @@
       agent.state = 'interacting';
       agent.stateTimer = 15 + Math.random() * 25;
       agent.task = 'relaxing';
+      if (goal.id === 'lobby') {
+        const sofa = interactableById('lobby');
+        const sofaItem = sofa && sofa.itemId != null ? itemById(sofa.itemId) : null;
+        const pose = sofaItem ? seatPoseFor(sofaItem, agent) : null;
+        if (pose) {
+          agent.mesh.position.set(pose.x, pose.y, pose.z);
+          agent.mesh.rotation.y = pose.rot;
+          agent.seatSnap = true;
+        }
+      }
       setBubble(agent, '☕ relaxing', 'chat', 2.4);
     }
   }
@@ -2386,6 +2446,7 @@
   function startWalk(agent) {
     const goal = agent.pendingGoal || intentFor(agent);
     agent.pendingGoal = null;
+    releaseSeatSnap(agent);
     if (!goal) { agent.state = 'idle'; agent.stateTimer = 1; return; }
     const path = pathFor(agent, goal);
     if (!path || path.length < 2) { arriveAtGoal(agent, goal); return; }
@@ -2538,6 +2599,9 @@
         // 'walking'), so a task call sends the agent off the chair; when the
         // task ends and the agent is idle again, intentFor returns it here.
         if (!seatItemForAgent(agent)) {
+          releaseSeatSnap(agent);
+          const w = cellToWorld(agent.cx, agent.cz);
+          agent.mesh.position.set(w.x, 0, w.z);
           agent.state = 'idle';
           agent.stateTimer = 0.4 + Math.random();
           agent.interactTarget = null;
@@ -2548,6 +2612,11 @@
       case 'thinking':
         if (agent.stateTimer <= 0) { agent.state = 'idle'; agent.stateTimer = 0.5; }
         break;
+    }
+
+    if (agent.seatSnap && !(agent.state === 'seated' ||
+        (agent.state === 'interacting' && agent.intent && agent.intent.id === 'lobby'))) {
+      releaseSeatSnap(agent);
     }
 
     // context stat drifts slowly

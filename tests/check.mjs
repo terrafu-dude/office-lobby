@@ -21,6 +21,9 @@
  *   paths keep arming it (ticket t_d4dfeb5d, section 13)
  * - minimum separation: goal exclusivity + per-frame separation pass wiring
  *   (section 14, t_969857e7)
+ * - seat anchoring: seated agents snap to the seat surface (seatPoseFor),
+ *   seatSnap agents are never separated, snap released on leaving the seat
+ *   (section 15, t_a2517b0d)
  *
  * Usage: node tests/check.mjs
  */
@@ -684,6 +687,87 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     if (mNudge && /isBlocked\(cx, cz\)/.test(mNudge[0]))
       ok('nudgeAgent refuses to push into a blocked cell')
     else bad('nudgeAgent must check isBlocked before moving an agent')
+  }
+}
+
+// 15) seat anchoring (t_a2517b0d) — seat walk goals are cells ADJACENT to the
+//     seat furniture, so arriving agents must snap to the exact seated pose
+//     (seat surface, on the seat) instead of playing sit on the floor beside
+//     it; the mesh y is lowered by the seated-hip height so the hip (not the
+//     mesh origin) rests ON the seat surface. seatSnap agents are anchored:
+//     never pushed by separation, and the snap is released whenever the agent
+//     leaves the seat.
+{
+  const f = `${PKG}/dashboard/web/app.js`
+  if (!existsSync(P(f))) bad(`missing ${f}`)
+  else {
+    const src = readFileSync(P(f), 'utf8')
+    // (a) seat pose resolver exists and derives the surface from catalog fit data
+    const mPose = src.match(/function seatPoseFor\([\s\S]*?\n  \}/)
+    if (!mPose) bad('app.js missing seatPoseFor() helper')
+    else {
+      if (/seatSurfaceFor\(/.test(mPose[0]) && /cellToWorld\(/.test(mPose[0]))
+        ok('app.js seatPoseFor resolves x/z via cellToWorld and y via seatSurfaceFor')
+      else bad('app.js seatPoseFor must combine seatSurfaceFor with cellToWorld')
+      if (/role === 'desk'/.test(mPose[0]))
+        ok('app.js seatPoseFor skips pod-desk items (seatStand, no sit pose)')
+      else bad('app.js seatPoseFor must return null for pod-desk (role desk) items')
+      if (/seatSurfaceFor\(item\) - SEATED_HIP/.test(mPose[0]) && /const SEATED_HIP = 0\.436/.test(src))
+        ok('seatPoseFor anchors the hip on the seat (y = seatSurfaceFor - SEATED_HIP)')
+      else bad('seatPoseFor must return y = seatSurfaceFor(item) - SEATED_HIP (seated hip rests on the seat surface)')
+    }
+    const mSurf = src.match(/function seatSurfaceFor\([\s\S]*?\n  \}/)
+    if (!mSurf) bad('app.js missing seatSurfaceFor() helper')
+    else {
+      if (/MODEL_BY_TYPE\[/.test(mSurf[0]) && /SEAT_SURFACE_LOCAL/.test(mSurf[0]))
+        ok('app.js seatSurfaceFor reads the catalog bridge (MODEL_BY_TYPE + measured seat table)')
+      else bad('app.js seatSurfaceFor must use MODEL_BY_TYPE / SEAT_SURFACE_LOCAL (no re-inlined catalog)')
+    }
+    // (b) arriveAtGoal seat branch snaps to the pose and flags seatSnap
+    const mArr = src.match(/function arriveAtGoal\([\s\S]*?\n  \}/)
+    if (!mArr) bad('app.js missing arriveAtGoal()')
+    else {
+      const body = mArr[0]
+      if (/goal\.kind === 'seat'/.test(body) && /seatPoseFor\(item, agent\)/.test(body) && /agent\.seatSnap = true/.test(body))
+        ok('arriveAtGoal seat branch snaps the mesh to seatPoseFor and flags seatSnap')
+      else bad('arriveAtGoal seat branch must call seatPoseFor and set seatSnap')
+      if (/agent\.seatStand = true/.test(body))
+        ok('arriveAtGoal keeps pod-desk seatStand agents standing (no sit pose)')
+      else bad('arriveAtGoal must flag seatStand for pod-desk seats')
+      if (/goal\.id === 'lobby'/.test(body) && /seatPoseFor\(sofaItem, agent\)/.test(body))
+        ok('arriveAtGoal lounge rest snaps to the lobby sofa seat')
+      else bad('arriveAtGoal lobby rest must snap via seatPoseFor (goal.id lobby)')
+    }
+    // (c) lobby interactables carry itemId so the sofa furniture is locatable
+    const lobbyItemId = src.match(/id: 'lobby', label: 'lobby sofa', cells, itemId: it\.id/g)
+    if (lobbyItemId && lobbyItemId.length >= 2)
+      ok('lobby interactables carry itemId (catalog couch + procedural sofa)')
+    else bad("both 'lobby' interactable pushes must carry itemId: it.id")
+    // (d) separation never pushes snapped/seated agents
+    const mSep = src.match(/function separateAgents\([\s\S]*?\n  \}/)
+    if (mSep && /a\.seatSnap \|\| b\.seatSnap/.test(mSep[0]) && /state === 'seated'/.test(mSep[0]))
+      ok('separateAgents exempts seatSnap agents alongside seated')
+    else bad('separateAgents must skip seatSnap agents (not only state seated)')
+    // (e) leaving the seat releases the snap: startWalk, goToSeat, updateAgent
+    const mWalk = src.match(/function startWalk\([\s\S]*?\n  \}/)
+    if (mWalk && /releaseSeatSnap\(agent\)/.test(mWalk[0]))
+      ok('startWalk releases the seat snap')
+    else bad('startWalk must call releaseSeatSnap (task calls pull agents off seats)')
+    const mGo = src.match(/function goToSeat\([\s\S]*?\n  \}/)
+    if (mGo && /releaseSeatSnap\(agent\)/.test(mGo[0]))
+      ok('goToSeat releases the seat snap (re-seat from another chair)')
+    else bad('goToSeat must call releaseSeatSnap before re-routing')
+    if (/releaseSeatSnap\(agent\);\s*\n\s*const w = cellToWorld\(agent\.cx, agent\.cz\)/.test(src))
+      ok('updateAgent seat-loss branch releases the snap and re-grounds the mesh')
+    else bad("updateAgent's seated branch must releaseSeatSnap and re-ground on seat loss")
+    if (/agent\.seatSnap && !\(agent\.state === 'seated'/.test(src))
+      ok('updateAgent invariant releases seatSnap outside seated / lobby-rest states')
+    else bad('updateAgent must release seatSnap whenever the agent is no longer seated/resting')
+    // (f) crew animation: seatStand agents stay idle, seated agents sit
+    const mCrew = src.match(/function crewActionFor\([\s\S]*?\n  \}/)
+    if (mCrew && /agent\.seatStand\) return 'idle'/.test(mCrew[0]))
+      ok('crewActionFor keeps pod-desk seatStand agents idle')
+    else bad("crewActionFor must return 'idle' for seatStand agents")
   }
 }
 
