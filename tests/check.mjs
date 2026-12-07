@@ -27,6 +27,9 @@
  * - retro chrome module: chrome.js (OL.chrome) owns SFX/CRT/boot/toasts +
  *   display prefs and loads before app.js; app.js keeps only the bridge
  *   (section 16, t_0cd62049)
+ * - pathfinding module: pathfinding.js (OL.pathfinding) owns A* / blocked-cell
+ *   set / minimum separation and loads before app.js; app.js keeps only the
+ *   wiring (init/setAgents + bridges) (section 17, t_cc69a7a6)
  *
  * Usage: node tests/check.mjs
  */
@@ -657,6 +660,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   if (!existsSync(P(f))) bad(`missing ${f}`)
   else {
     const src = readFileSync(P(f), 'utf8')
+    const psrc = existsSync(P('dashboard/web/pathfinding.js')) ? readFileSync(P('dashboard/web/pathfinding.js'), 'utf8') : ''
     for (const [needle, label] of [
       ['const MIN_SEP', 'MIN_SEP constant'],
       ['function cellClaimed', 'cellClaimed (cell hold/goal exclusivity)'],
@@ -664,8 +668,8 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ['function separateAgents', 'separateAgents (per-frame separation pass)'],
       ['function nudgeAgent', 'nudgeAgent (blocked-cell-safe nudge)'],
     ]) {
-      if (src.includes(needle)) ok(`app.js defines ${label}`)
-      else bad(`app.js missing ${label} (t_969857e7)`)
+      if (psrc.includes(needle)) ok(`pathfinding.js defines ${label}`)
+      else bad(`pathfinding.js missing ${label} (t_969857e7)`)
     }
     // the separation pass runs after ALL agent movement, every frame
     if (/agents\.forEach\(a => updateAgent\(a, dt\)\);\s*\n\s*separateAgents\(\)/.test(src))
@@ -681,12 +685,12 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ok('spawnAgent places agents on nearest free UNCLAIMED cell')
     else bad('spawnAgent must use nearestFreeUnclaimed (no same-spot spawns)')
     // seated agents are anchored to their chair — never pushed by separation
-    const mSep = src.match(/function separateAgents\([\s\S]*?\n  \}/)
+    const mSep = psrc.match(/function separateAgents\([\s\S]*?\n  \}/)
     if (mSep && /state === 'seated'/.test(mSep[0]))
       ok('separateAgents exempts seated agents (chair-anchored)')
     else bad('separateAgents must exempt seated agents')
     // nudges never push an agent into furniture
-    const mNudge = src.match(/function nudgeAgent\([\s\S]*?\n  \}/)
+    const mNudge = psrc.match(/function nudgeAgent\([\s\S]*?\n  \}/)
     if (mNudge && /isBlocked\(cx, cz\)/.test(mNudge[0]))
       ok('nudgeAgent refuses to push into a blocked cell')
     else bad('nudgeAgent must check isBlocked before moving an agent')
@@ -705,6 +709,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   if (!existsSync(P(f))) bad(`missing ${f}`)
   else {
     const src = readFileSync(P(f), 'utf8')
+    const psrc = existsSync(P('dashboard/web/pathfinding.js')) ? readFileSync(P('dashboard/web/pathfinding.js'), 'utf8') : ''
     // (a) seat pose resolver exists and derives the surface from catalog fit data
     const mPose = src.match(/function seatPoseFor\([\s\S]*?\n  \}/)
     if (!mPose) bad('app.js missing seatPoseFor() helper')
@@ -747,7 +752,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ok('lobby interactables carry itemId (catalog couch + procedural sofa)')
     else bad("both 'lobby' interactable pushes must carry itemId: it.id")
     // (d) separation never pushes snapped/seated agents
-    const mSep = src.match(/function separateAgents\([\s\S]*?\n  \}/)
+    const mSep = psrc.match(/function separateAgents\([\s\S]*?\n  \}/)
     if (mSep && /a\.seatSnap \|\| b\.seatSnap/.test(mSep[0]) && /state === 'seated'/.test(mSep[0]))
       ok('separateAgents exempts seatSnap agents alongside seated')
     else bad('separateAgents must skip seatSnap agents (not only state seated)')
@@ -840,6 +845,113 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     if (/setPref: \(k, v\) => CHROME\.setPref\(k, v\)/.test(asrc))
       ok('debug bridge setPref delegates to OL.chrome.setPref')
     else bad('debug bridge setPref must delegate to CHROME.setPref')
+  }
+}
+
+// 17) pathfinding module (t_cc69a7a6) — pathfinding.js (OL.pathfinding) owns the
+//     A* grid pathfinding, the blocked-cell set and the minimum-separation pass;
+//     index.html loads it before app.js; app.js keeps only the wiring (init +
+//     setAgents + bridges), with zero inline pathfinding left behind.
+{
+  const pf = `${PKG}/dashboard/web/pathfinding.js`
+  if (!existsSync(P(pf))) bad(`missing ${pf}`)
+  else {
+    try { execFileSync('node', ['--check', P(pf)], { stdio: 'pipe' }); ok(`node --check ${pf}`) }
+    catch (e) { bad(`node --check ${pf}: ${(e.stderr || e.message).toString().trim()}`) }
+    const psrc = readFileSync(P(pf), 'utf8')
+    if (/window\.OL = window\.OL \|\| \{\};/.test(psrc) && /OL\.pathfinding = \(function \(\)/.test(psrc))
+      ok('pathfinding.js is an OL.pathfinding IIFE on the OL namespace')
+    else bad('pathfinding.js must attach OL.pathfinding as an IIFE (T1.1 module pattern)')
+    for (const [needle, label] of [
+      ['function init', 'init (grid + type dependency injection)'],
+      ['function setAgents', 'setAgents (roster binding)'],
+      ['const blocked = new Set()', 'blocked-cell set'],
+      ['let navVersion', 'navVersion (blocked-set change counter)'],
+      ['function podOpenDir', 'podOpenDir (cubicle entrance rule)'],
+      ['function recomputeBlocked', 'recomputeBlocked (blocked-set rebuild)'],
+      ['function isBlocked', 'isBlocked'],
+      ['const A_DIRS', 'A_DIRS (8-neighbour dirs)'],
+      ['function findPath', 'findPath (A*)'],
+      ['function fallbackPath', 'fallbackPath (nearest-reachable BFS)'],
+      ['function pathFor', 'pathFor (exact-or-fallback)'],
+      ['function nearestFree', 'nearestFree'],
+      ['const MIN_SEP', 'MIN_SEP constant'],
+      ['function cellClaimed', 'cellClaimed (cell hold/goal exclusivity)'],
+      ['function nearestFreeUnclaimed', 'nearestFreeUnclaimed (spawn placement)'],
+      ['const SEP_PASSES', 'SEP_PASSES'],
+      ['function separateAgents', 'separateAgents (per-frame separation pass)'],
+      ['function nudgeAgent', 'nudgeAgent (blocked-cell-safe nudge)'],
+      ['function adjacentCells', 'adjacentCells'],
+      ['function targetCells', 'targetCells'],
+      ['function adjacentCellsToTarget', 'adjacentCellsToTarget'],
+      ['function findPathToTarget', 'findPathToTarget'],
+    ]) {
+      if (psrc.includes(needle)) ok(`pathfinding.js defines ${label}`)
+      else bad(`pathfinding.js missing ${label}`)
+    }
+    if (/get navVersion\(\)/.test(psrc)) ok('pathfinding.js exposes navVersion as a getter')
+    else bad('pathfinding.js must expose navVersion (getter) for app.js stale-path checks')
+  }
+  const ih = `${PKG}/dashboard/web/index.html`
+  const html = existsSync(P(ih)) ? readFileSync(P(ih), 'utf8') : ''
+  const iPf = html.indexOf('src="pathfinding.js"')
+  const iApp = html.indexOf('src="app.js"')
+  if (iPf > -1 && iApp > -1 && iPf < iApp) ok('index.html loads pathfinding.js before app.js')
+  else bad('index.html must load pathfinding.js (OL.pathfinding) before app.js')
+  const af = `${PKG}/dashboard/web/app.js`
+  if (existsSync(P(af))) {
+    const asrc = readFileSync(P(af), 'utf8')
+    for (const [needle, label] of [
+      ['function findPath(', 'findPath'],
+      ['function fallbackPath(', 'fallbackPath'],
+      ['function pathFor(', 'pathFor'],
+      ['function nearestFree(', 'nearestFree'],
+      ['function nearestFreeUnclaimed(', 'nearestFreeUnclaimed'],
+      ['function cellClaimed(', 'cellClaimed'],
+      ['function separateAgents(', 'separateAgents'],
+      ['function nudgeAgent(', 'nudgeAgent'],
+      ['function adjacentCells(', 'adjacentCells'],
+      ['function targetCells(', 'targetCells'],
+      ['function adjacentCellsToTarget(', 'adjacentCellsToTarget'],
+      ['function findPathToTarget(', 'findPathToTarget'],
+      ['function isBlocked(', 'isBlocked'],
+      ['function recomputeBlocked(', 'recomputeBlocked'],
+      ['function podOpenDir(', 'podOpenDir'],
+      ['const MIN_SEP', 'MIN_SEP'],
+      ['const SEP_PASSES', 'SEP_PASSES'],
+      ['const blocked = new Set()', 'blocked-cell set'],
+      ['let navVersion', 'navVersion'],
+      ['const A_DIRS', 'A_DIRS'],
+      ['const SQRT2', 'SQRT2'],
+      ['const pkey', 'pkey'],
+    ]) {
+      if (!asrc.includes(needle)) ok(`app.js no longer inlines ${label}`)
+      else bad(`app.js must not inline ${label} (moved to pathfinding.js, t_cc69a7a6)`)
+    }
+    if (/OL\.pathfinding\.init\(\{ gridW: GRID_W, gridH: GRID_H, typeBlocks, itemDims \}\)/.test(asrc))
+      ok('app.js injects grid + type deps into OL.pathfinding')
+    else bad('app.js must call OL.pathfinding.init({ gridW, gridH, typeBlocks, itemDims })')
+    if (/OL\.pathfinding\.setAgents\(agents\)/.test(asrc))
+      ok('app.js binds the roster via OL.pathfinding.setAgents')
+    else bad('app.js must bind agents via OL.pathfinding.setAgents')
+    for (const [needle, label] of [
+      ['const isBlocked = OL.pathfinding.isBlocked', 'isBlocked bridge'],
+      ['const recomputeBlocked = OL.pathfinding.recomputeBlocked', 'recomputeBlocked bridge'],
+      ['const findPath = OL.pathfinding.findPath', 'findPath bridge'],
+      ['const pathFor = OL.pathfinding.pathFor', 'pathFor bridge'],
+      ['const nearestFree = OL.pathfinding.nearestFree', 'nearestFree bridge'],
+      ['const nearestFreeUnclaimed = OL.pathfinding.nearestFreeUnclaimed', 'nearestFreeUnclaimed bridge'],
+      ['const cellClaimed = OL.pathfinding.cellClaimed', 'cellClaimed bridge'],
+      ['const separateAgents = OL.pathfinding.separateAgents', 'separateAgents bridge'],
+      ['const adjacentCells = OL.pathfinding.adjacentCells', 'adjacentCells bridge'],
+      ['const findPathToTarget = OL.pathfinding.findPathToTarget', 'findPathToTarget bridge'],
+    ]) {
+      if (asrc.includes(needle)) ok(`app.js bridges ${label}`)
+      else bad(`app.js must bridge ${label}`)
+    }
+    if (/getBlocked: OL\.pathfinding\.getBlocked/.test(asrc) && /navVersion: \(\) => OL\.pathfinding\.navVersion/.test(asrc))
+      ok('debug bridge getBlocked/navVersion delegate to OL.pathfinding')
+    else bad('debug bridge must delegate getBlocked/navVersion to OL.pathfinding')
   }
 }
 
