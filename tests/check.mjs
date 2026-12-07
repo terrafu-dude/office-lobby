@@ -37,7 +37,7 @@ const ok = (m) => console.log(`ok - ${m}`)
 const bad = (m) => { console.error(`FAIL - ${m}`); fail++ }
 
 // 1) syntax — app files are plain scripts; the desktop host is ESM
-for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`]) {
+for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js`, `${PKG}/dashboard/web/source.js`]) {
   if (!existsSync(P(f))) { bad(`missing ${f}`); continue }
   try { execFileSync('node', ['--check', P(f)], { stdio: 'pipe' }); ok(`node --check ${f}`) }
   catch (e) { bad(`node --check ${f}: ${(e.stderr || e.message).toString().trim()}`) }
@@ -69,6 +69,11 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
     else ok('index.html has no remote/CDN assets')
     if (/#[0-9a-fA-F]{6}\b/.test(html)) bad('index.html hardcodes CSS hex colours — use rgb()/theme tokens')
     else ok('index.html has no hardcoded hex colours')
+    // OL.catalog must exist before app.js boots (T1.1 module wiring)
+    const iCat = html.indexOf('src="catalog.js"')
+    const iApp = html.indexOf('src="app.js"')
+    if (iCat > -1 && iApp > -1 && iCat < iApp) ok('index.html loads catalog.js before app.js')
+    else bad('index.html must load catalog.js (OL.catalog) before app.js')
   }
 }
 
@@ -170,20 +175,22 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
 // during boot froze or aborted init → black area until the user hit Stop.
 // Invariant: source.js (the data adapter) must never use XMLHttpRequest at
 // all — every remote fetch goes through fetch() with an AbortController
-// timeout. app.js keeps exactly one documented exception: the bundled static
-// catalog loader (assets/catalog/*), which is same-origin plugin content,
-// not a remote API call — any NEW sync XHR there is flagged.
+// timeout. The catalog loader lives in catalog.js (T1.1 extraction), which
+// keeps the documented exception: the bundled static catalog loader
+// (assets/catalog/*), same-origin plugin content, not a remote API call —
+// any NEW sync XHR there is flagged.
 {
   const srcSrc = existsSync(P('dashboard/web/source.js')) ? readFileSync(P('dashboard/web/source.js'), 'utf8') : ''
   if (srcSrc.includes('XMLHttpRequest') || /\.open\s*\([^)]*,\s*false\s*\)/.test(srcSrc)) {
     bad('source.js contains synchronous XHR — remote data path must be fully async (fetch + timeout)')
   } else ok('source.js has no synchronous XHR (async fetch + timeout only)')
 
-  const appSrc = existsSync(P('dashboard/web/app.js')) ? readFileSync(P('dashboard/web/app.js'), 'utf8') : ''
-  const syncOpens = appSrc.match(/\.open\s*\([^)]*,\s*false\s*\)/g) || []
+  const webSrc = (existsSync(P('dashboard/web/app.js')) ? readFileSync(P('dashboard/web/app.js'), 'utf8') : '')
+    + (existsSync(P('dashboard/web/catalog.js')) ? readFileSync(P('dashboard/web/catalog.js'), 'utf8') : '')
+  const syncOpens = webSrc.match(/\.open\s*\([^)]*,\s*false\s*\)/g) || []
   const outsideCatalog = syncOpens.filter((s) => !/CATALOG_BASE/.test(s))
-  if (outsideCatalog.length) bad(`app.js has synchronous XHR outside the catalog loader: ${outsideCatalog.join('; ')}`)
-  else ok(`app.js sync XHR limited to the ${syncOpens.length} documented catalog load(s)`)
+  if (outsideCatalog.length) bad(`app.js/catalog.js has synchronous XHR outside the catalog loader: ${outsideCatalog.join('; ')}`)
+  else ok(`app.js/catalog.js sync XHR limited to the ${syncOpens.length} documented catalog load(s)`)
 
   const crewSrc = existsSync(P('dashboard/web/crew.js')) ? readFileSync(P('dashboard/web/crew.js'), 'utf8') : ''
   if (/\.open\s*\([^)]*,\s*false\s*\)/.test(crewSrc)) bad('crew.js contains a synchronous XMLHttpRequest')
@@ -222,11 +229,12 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/source.js`
     if (src.includes('setScreenMode(inst, sc.screen)')) ok('objects.js enterState applies states[*].screen')
     else bad('objects.js enterState must apply states[*].screen')
   }
-  if (existsSync(P(app))) {
-    const asrc = readFileSync(P(app), 'utf8')
-    if (asrc.includes('OfficeObjects.modelReady')) ok('app.js calls OfficeObjects.modelReady (buildModelItem hook)')
-    else bad('app.js buildModelItem must call OfficeObjects.modelReady')
-  } else bad(`missing ${app}`)
+  const cat = `${PKG}/dashboard/web/catalog.js`
+  if (existsSync(P(cat))) {
+    const csrc = readFileSync(P(cat), 'utf8')
+    if (csrc.includes('OfficeObjects.modelReady')) ok('catalog.js buildModelItem calls OfficeObjects.modelReady (card C hook)')
+    else bad('catalog.js buildModelItem must call OfficeObjects.modelReady')
+  } else bad(`missing ${cat}`)
   // config: any object that declares a screen must declare one on ALL states
   {
     const f = `${PKG}/dashboard/web/assets/object-config.json`
