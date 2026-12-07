@@ -30,6 +30,9 @@
  * - pathfinding module: pathfinding.js (OL.pathfinding) owns A* / blocked-cell
  *   set / minimum separation and loads before app.js; app.js keeps only the
  *   wiring (init/setAgents + bridges) (section 17, t_cc69a7a6)
+ * - camera module: camera.js (OL.camera) owns orbit/framing/follow + breakFollow
+ *   and loads before app.js; app.js keeps only the wiring (init dep injection +
+ *   bridges + tick) (section 18, t_7c5ab3fd)
  *
  * Usage: node tests/check.mjs
  */
@@ -614,39 +617,41 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   if (!existsSync(P(app))) bad(`missing ${app}`)
   else {
     const asrc = readFileSync(P(app), 'utf8')
+    const camf = `${PKG}/dashboard/web/camera.js`
+    const csrc = existsSync(P(camf)) ? readFileSync(P(camf), 'utf8') : ''
     // (a) the helper exists and actually frees the camera + syncs the toggle UI
-    const defM = asrc.match(/function breakFollow\(\) \{([\s\S]*?)\n  \}/)
-    if (!defM) bad('app.js missing breakFollow() helper')
+    const defM = csrc.match(/function breakFollow\(\) \{([\s\S]*?)\n  \}/)
+    if (!defM) bad('camera.js missing breakFollow() helper')
     else {
       const body = defM[1]
-      if (/followAgent = null/.test(body) && /syncFollowToggle\(\)/.test(body)) ok('app.js breakFollow clears followAgent and syncs the follow toggle')
-      else bad('app.js breakFollow must set followAgent = null and call syncFollowToggle()')
-      if (/if \(!followAgent\) return/.test(body)) ok('app.js breakFollow is a no-op when nothing is following')
-      else bad('app.js breakFollow should early-return when followAgent is null')
+      if (/followAgent = null/.test(body) && /syncFollowToggle\(\)/.test(body)) ok('camera.js breakFollow clears followAgent and syncs the follow toggle')
+      else bad('camera.js breakFollow must set followAgent = null and call syncFollowToggle()')
+      if (/if \(!followAgent\) return/.test(body)) ok('camera.js breakFollow is a no-op when nothing is following')
+      else bad('camera.js breakFollow should early-return when followAgent is null')
     }
     // (b) canvas drag: the first real pointer movement breaks follow BEFORE the
     //     pan/rotate delta is applied (otherwise the follow re-seat fights it)
-    if (/if \(dx \|\| dy\) breakFollow\(\);/.test(asrc)) ok('app.js pointermove breaks follow on any camera drag movement')
-    else bad('app.js pointermove must call breakFollow() when dx/dy are non-zero')
-    const pmPos = asrc.indexOf("window.addEventListener('pointermove'")
-    const bfPos = asrc.indexOf('if (dx || dy) breakFollow();')
-    if (pmPos !== -1 && bfPos !== -1 && bfPos > pmPos) ok('app.js drag break-follow lives in the non-design pointermove handler')
-    else bad('app.js drag break-follow must sit inside the pointermove listener')
+    if (/if \(dx \|\| dy\) breakFollow\(\);/.test(csrc)) ok('camera.js pointermove breaks follow on any camera drag movement')
+    else bad('camera.js pointermove must call breakFollow() when dx/dy are non-zero')
+    const pmPos = csrc.indexOf("window.addEventListener('pointermove'")
+    const bfPos = csrc.indexOf('if (dx || dy) breakFollow();')
+    if (pmPos !== -1 && bfPos !== -1 && bfPos > pmPos) ok('camera.js drag break-follow lives in the non-design pointermove handler')
+    else bad('camera.js drag break-follow must sit inside the pointermove listener')
     // (c) wheel + keyboard camera paths break follow too
-    if (/function zoomAtPointer\(e\) \{[\s\S]{0,400}?breakFollow\(\);/.test(asrc)) ok('app.js wheel zoom breaks follow')
-    else bad('app.js zoomAtPointer must call breakFollow()')
+    if (/function zoomAtPointer\(e\) \{[\s\S]{0,400}?breakFollow\(\);/.test(csrc)) ok('camera.js wheel zoom breaks follow')
+    else bad('camera.js zoomAtPointer must call breakFollow()')
     for (const [fn, sig] of [['keyPan', /function keyPan\(dx, dy\) \{\s*breakFollow\(\);/],
                              ['keyRot', /function keyRot\(dir\) \{\s*breakFollow\(\);/],
                              ['zoomStep', /function zoomStep\(dir\) \{[\s\S]{0,80}?breakFollow\(\);/]]) {
-      if (sig.test(asrc)) ok(`app.js ${fn} breaks follow`)
-      else bad(`app.js ${fn} must call breakFollow() first`)
+      if (sig.test(csrc)) ok(`camera.js ${fn} breaks follow`)
+      else bad(`camera.js ${fn} must call breakFollow() first`)
     }
     // (d) regression guards — selection paths must STILL arm follow, and the
     //     follow re-seat in the render loop must stay intact
-    if (asrc.includes('if (follow) followAgent = agent;')) ok('app.js focusAgent still arms follow on selection (drag fix must not break it)')
-    else bad('app.js focusAgent must keep arming followAgent when follow=true')
-    if (/\} else if \(followAgent\) \{/.test(asrc)) ok('app.js render loop still re-seats the camera on the followed agent')
-    else bad('app.js updateCameraAnim must keep its followAgent re-seat branch')
+    if (csrc.includes('if (follow) followAgent = agent;')) ok('camera.js focusAgent still arms follow on selection (drag fix must not break it)')
+    else bad('camera.js focusAgent must keep arming followAgent when follow=true')
+    if (/\} else if \(followAgent\) \{/.test(csrc)) ok('camera.js render loop still re-seats the camera on the followed agent')
+    else bad('camera.js updateCameraAnim must keep its followAgent re-seat branch')
     if (/followToggle\.checked \? selectedAgent : null/.test(asrc)) ok('app.js follow toggle still arms/disarms follow directly')
     else bad('app.js follow-toggle change handler must be intact')
   }
@@ -952,6 +957,136 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     if (/getBlocked: OL\.pathfinding\.getBlocked/.test(asrc) && /navVersion: \(\) => OL\.pathfinding\.navVersion/.test(asrc))
       ok('debug bridge getBlocked/navVersion delegate to OL.pathfinding')
     else bad('debug bridge must delegate getBlocked/navVersion to OL.pathfinding')
+  }
+}
+
+// 18) camera module (t_7c5ab3fd) — camera.js (OL.camera) owns the orbit camera,
+//     framing (fitRadius/applyFraming), damped controls, follow mode and
+//     breakFollow; index.html loads it before app.js; app.js keeps only the
+//     wiring (init dep injection + bridges + tick), zero inline camera left.
+{
+  const cam = `${PKG}/dashboard/web/camera.js`
+  if (!existsSync(P(cam))) bad(`missing ${cam}`)
+  else {
+    try { execFileSync('node', ['--check', P(cam)], { stdio: 'pipe' }); ok(`node --check ${cam}`) }
+    catch (e) { bad(`node --check ${cam}: ${(e.stderr || e.message).toString().trim()}`) }
+    const csrc = readFileSync(P(cam), 'utf8')
+    if (/window\.OL = window\.OL \|\| \{\};/.test(csrc) && /OL\.camera = \(function \(\)/.test(csrc))
+      ok('camera.js is an OL.camera IIFE on the OL namespace')
+    else bad('camera.js must attach OL.camera as an IIFE (T1.1 module pattern)')
+    for (const [needle, label] of [
+      ['function init', 'init (renderer + grid + design/toggle dependency injection)'],
+      ['const camera = new THREE.PerspectiveCamera', 'camera construction'],
+      ['const orbit = {', 'orbit state'],
+      ['function updateCamera', 'updateCamera (orbit -> camera position)'],
+      ['function fitRadius', 'fitRadius (framing solve)'],
+      ['function applyFraming', 'applyFraming'],
+      ['const CAM_PRESETS', 'CAM_PRESETS (camera presets)'],
+      ['function shortestAngle', 'shortestAngle'],
+      ['function cloneOrbit', 'cloneOrbit'],
+      ['function tweenTo', 'tweenTo (preset tween)'],
+      ['function setCameraPreset', 'setCameraPreset'],
+      ['function focusObject', 'focusObject'],
+      ['function focusAgent', 'focusAgent (arms follow on selection)'],
+      ['function breakFollow', 'breakFollow (input-interrupt)'],
+      ['function updateCameraAnim', 'updateCameraAnim (tween + follow re-seat)'],
+      ['function applyDamping', 'applyDamping'],
+      ['function clampTarget', 'clampTarget (pan bounds)'],
+      ['function pointUnderCursor', 'pointUnderCursor'],
+      ['function zoomAtPointer', 'zoomAtPointer (wheel zoom-to-cursor)'],
+      ['function zoomStep', 'zoomStep'],
+      ['function keyPan', 'keyPan'],
+      ['function keyRot', 'keyRot'],
+      ['function tick', 'tick (per-frame camera update)'],
+      ['function setCamera', 'setCamera (QA pose snap)'],
+      ['function camState', 'camState (debug tween state)'],
+    ]) {
+      if (csrc.includes(needle)) ok(`camera.js defines ${label}`)
+      else bad(`camera.js missing ${label}`)
+    }
+    if (/get follow\(\)/.test(csrc) && /get camFocused\(\)/.test(csrc) && /set camFocused\(/.test(csrc)
+        && /get currentPreset\(\)/.test(csrc) && /get prevPreset\(\)/.test(csrc) && /setFollow: function/.test(csrc))
+      ok('camera.js exposes follow/camFocused/currentPreset/prevPreset/setFollow accessors for app.js')
+    else bad('camera.js must expose follow/camFocused/currentPreset/prevPreset/setFollow accessors')
+    if (/isDesignMode = deps\.isDesignMode/.test(csrc) && /syncFollowToggle = deps\.syncFollowToggle/.test(csrc)
+        && /halfW = deps\.gridW \/ 2/.test(csrc) && /onDesignPointerDown = deps\.onDesignPointerDown/.test(csrc))
+      ok('camera.js init wires renderer/grid/design/toggle deps')
+    else bad('camera.js init must wire isDesignMode/syncFollowToggle/gridW/design-pointer deps')
+    if (/renderer\.domElement\.addEventListener\('pointerdown'/.test(csrc)
+        && /window\.addEventListener\('pointermove'/.test(csrc)
+        && /renderer\.domElement\.addEventListener\('wheel'/.test(csrc))
+      ok('camera.js registers pointerdown/pointermove/wheel listeners inside init')
+    else bad('camera.js must register its pointer/wheel listeners (moved from app.js)')
+  }
+  const ih = `${PKG}/dashboard/web/index.html`
+  const html = existsSync(P(ih)) ? readFileSync(P(ih), 'utf8') : ''
+  const iCam = html.indexOf('src="camera.js"')
+  const iApp = html.indexOf('src="app.js"')
+  if (iCam > -1 && iApp > -1 && iCam < iApp) ok('index.html loads camera.js before app.js')
+  else bad('index.html must load camera.js (OL.camera) before app.js')
+  const af = `${PKG}/dashboard/web/app.js`
+  if (existsSync(P(af))) {
+    const asrc = readFileSync(P(af), 'utf8')
+    for (const [needle, label] of [
+      ['function breakFollow(', 'breakFollow'],
+      ['function updateCameraAnim(', 'updateCameraAnim'],
+      ['function applyDamping(', 'applyDamping'],
+      ['function fitRadius(', 'fitRadius'],
+      ['function applyFraming(', 'applyFraming'],
+      ['function tweenTo(', 'tweenTo'],
+      ['function zoomAtPointer(', 'zoomAtPointer'],
+      ['function zoomStep(', 'zoomStep'],
+      ['function keyPan(', 'keyPan'],
+      ['function keyRot(', 'keyRot'],
+      ['function focusAgent(', 'focusAgent'],
+      ['function focusObject(', 'focusObject'],
+      ['function setCameraPreset(', 'setCameraPreset'],
+      ['function updateCamera(', 'updateCamera'],
+      ['const CAM_PRESETS', 'CAM_PRESETS'],
+      ['const damp =', 'damping state'],
+      ['let followAgent', 'follow state'],
+      ['let camAnim', 'tween state'],
+      ['let camFocused', 'focus state'],
+    ]) {
+      if (!asrc.includes(needle)) ok(`app.js no longer inlines ${label}`)
+      else bad(`app.js must not inline ${label} (moved to camera.js, t_7c5ab3fd)`)
+    }
+    if (/OL\.camera\.init\(\{/.test(asrc) && /renderer, raycaster, pointer,/.test(asrc)
+        && /gridW: GRID_W, gridH: GRID_H,/.test(asrc) && /isDesignMode: \(\) => designMode,/.test(asrc)
+        && /syncFollowToggle: syncFollowToggle,/.test(asrc))
+      ok('app.js injects renderer + raycast + grid + design/toggle deps into OL.camera')
+    else bad('app.js must call OL.camera.init({ renderer, raycaster, pointer, gridW, gridH, isDesignMode, syncFollowToggle, ... })')
+    for (const [needle, label] of [
+      ['const camera = OL.camera.camera', 'camera'],
+      ['const orbit = OL.camera.orbit', 'orbit'],
+      ['const updateCamera = OL.camera.updateCamera', 'updateCamera'],
+      ['const applyFraming = OL.camera.applyFraming', 'applyFraming'],
+      ['const setCameraPreset = OL.camera.setCameraPreset', 'setCameraPreset'],
+      ['const focusObject = OL.camera.focusObject', 'focusObject'],
+      ['const focusAgent = OL.camera.focusAgent', 'focusAgent'],
+      ['const zoomStep = OL.camera.zoomStep', 'zoomStep'],
+      ['const keyPan = OL.camera.keyPan', 'keyPan'],
+      ['const keyRot = OL.camera.keyRot', 'keyRot'],
+    ]) {
+      if (asrc.includes(needle)) ok(`app.js bridges ${label}`)
+      else bad(`app.js must bridge ${label}`)
+    }
+    if (/OL\.camera\.tick\(dt\)/.test(asrc)) ok('main loop ticks camera anim + damping via OL.camera.tick(dt)')
+    else bad('main loop must call OL.camera.tick(dt) (updateCameraAnim + applyDamping moved out)')
+    if (/if \(OL\.camera\.follow === a\) OL\.camera\.setFollow\(null\)/.test(asrc)
+        && /if \(selectedAgent\) OL\.camera\.setFollow\(followToggle\.checked \? selectedAgent : null\)/.test(asrc)
+        && /followToggle\.checked = !!OL\.camera\.follow/.test(asrc))
+      ok('follow arming/disarming + toggle sync route through OL.camera accessors')
+    else bad('despawnAgent/follow-toggle/syncFollowToggle must route through OL.camera follow/setFollow')
+    if (/OL\.camera\.follow !== null/.test(asrc)
+        && /OL\.camera\.camFocused \? OL\.camera\.prevPreset : OL\.camera\.currentPreset/.test(asrc)
+        && /OL\.camera\.camFocused = false/.test(asrc))
+      ok('handleEscape reads/writes camera focus + preset state via OL.camera accessors')
+    else bad('handleEscape must use OL.camera follow/camFocused/currentPreset/prevPreset accessors')
+    if (/camState: OL\.camera\.camState/.test(asrc) && /setCamera: OL\.camera\.setCamera,/.test(asrc)
+        && /OL\.camera\.follow \? OL\.camera\.follow\.def\.name : null/.test(asrc))
+      ok('debug/QA bridges camState/setCamera/followName delegate to OL.camera')
+    else bad('debug bridge camState/setCamera + followName must delegate to OL.camera')
   }
 }
 
