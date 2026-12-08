@@ -734,7 +734,7 @@
   const undoStack = [];
   const redoStack = [];
   function cloneLayout() { return layout.map(i => Object.assign({}, i)); }
-  function snapshotState() { return { layout: cloneLayout(), seats: Object.assign({}, seats) }; }
+  function snapshotState() { return { layout: cloneLayout(), seats: Object.assign({}, OL.seats.seats) }; }
   function pushLayoutHistory(snap) {
     undoStack.push(snap || snapshotState());
     if (undoStack.length > HISTORY_MAX) undoStack.shift();
@@ -742,7 +742,7 @@
   }
   function restoreLayout(snap) {
     layout = snap.layout || snap;
-    seats = Object.assign({}, (snap.seats || {}));
+    OL.seats.setSeats(Object.assign({}, (snap.seats || {})));
     nextItemId = Math.max(0, ...layout.map(i => i.id)) + 1;
     rebuildFurniture();
     if (selectedItemId !== null && !layout.some(i => i.id === selectedItemId)) {
@@ -1281,62 +1281,6 @@
     });
   }
 
-  // Bubble DOM elements
-  function makeBubble() {
-    const div = document.createElement('div');
-    div.className = 'bubble';
-    const span = document.createElement('span');
-    span.className = 'bub-text';
-    div.appendChild(span);
-    div.style.opacity = '0';
-    // Park off-screen until relayout places it: setBubble flips opacity to 1
-    // immediately, and a fresh div without left/top would otherwise flash at
-    // its static flow position (top-left corner) for a frame — reading as a
-    // bubble "floating in space".
-    div.style.left = '-9999px';
-    div.style.top = '0px';
-    document.body.appendChild(div);
-    return div;
-  }
-
-  // Bubble display text: clamp by kind so a bubble never becomes a wall of
-  // text. Tool = just the tool name; thought = short (2 lines); everything
-  // else = 3 lines. Long unbroken tokens (pasteable paths) are truncated
-  // mid-word so they collapse instead of blowing the bubble out.
-  const BUBBLE_LIMIT = { tool: 26, thought: 68, chat: 92, thinking: 92, message: 92 };
-  function clampBubbleText(text, kind) {
-    let s = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
-    if (kind === 'tool') {
-      const name = s.replace(/^[▸→>:•\-\s]+/, '');
-      return '▸ ' + (name || 'tool');
-    }
-    const limit = BUBBLE_LIMIT[kind] || BUBBLE_LIMIT.message;
-    if (s.length <= limit) return s;
-    // Break an over-long unbroken token (a pasted path) mid-word.
-    s = s.replace(/(\S{40})(?=\S)/g, '$1 ');
-    if (s.length <= limit) return s;
-    let cut = limit;
-    if (/\s/.test(s)) cut = s.lastIndexOf(' ', limit);
-    if (cut < Math.floor(limit * 0.5)) cut = limit;
-    return s.slice(0, cut).replace(/[\s,;.:!?…\-–—]+$/, '') + '…';
-  }
-
-  // Retro-safe bubble styling (CSS variables only — this file is the deploy
-  // unit, so the clamp rules ship with app.js, not just index.html).
-  (function injectBubbleCSS() {
-    if (document.getElementById('office-bubble-css')) return;
-    const st = document.createElement('style');
-    st.id = 'office-bubble-css';
-    st.textContent =
-      '.bubble { max-width: 220px; max-height: 15vh; overflow: hidden; word-break: break-all; overflow-wrap: anywhere; }' +
-      '.bubble .bub-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }' +
-      '.bubble.thought .bub-text { -webkit-line-clamp: 2; }' +
-      '.bubble.tool { max-width: 140px; font-style: italic; opacity: .85; }' +
-      '.bubble.tool .bub-text { -webkit-line-clamp: 1; }';
-    document.head.appendChild(st);
-  })();
-
-
   const agents = [];
   OL.pathfinding.setAgents(agents);
   // Build ONE agent (mesh + name label + role ring + task paper) at the nearest
@@ -1403,9 +1347,7 @@
   // delivers a CHANGED roster (late-arriving /api/profiles data, profile
   // add/remove), this diffs and spawns/despawns agents without a reload.
   function despawnAgent(a) {
-    // remove DOM bubbles (the per-frame updater no longer sees this agent)
-    (a.bubbles || []).forEach(b => { if (b.div && b.div.parentNode) b.div.parentNode.remove(); });
-    a.bubbles = [];
+    removeAgentBubbles(a);
     // Objects D: free any office-object instance this agent holds (an agent
     // that dies/respawns mid-route must not leave the instance claimed).
     if (a.toolInst) releaseToolClaim(a, true);
@@ -1467,169 +1409,38 @@
   // ---------- Seats (assign a chair/workstation to an agent) ----------
   // Independent store, separate from the layout JSON:
   //   localStorage['hermes-office-seats-v1'] = { "<itemId>": "<agentKey>" }
-  // agentKey is the ROLE_COLORS palette key (coder/researcher/sysop/writer/
-  // default) so the mapping matches the roster dots. Each item id holds at
-  // most one agent; each agent holds at most one chair.
-  const SEATS_KEY = 'hermes-office-seats-v1';
-  let seats = {};
-  function isSeatableItem(item) {
-    if (!item) return false;
-    const t = FURNITURE_TYPES[item.type];
-    if (t && t.role === 'chair') return true;
-    return String(item.type).indexOf('m:Cubicles/') === 0;   // pods are workstations
-  }
-  function loadSeats() {
-    seats = {};
-    try {
-      const raw = localStorage.getItem(SEATS_KEY);
-      if (!raw) return;
-      const obj = JSON.parse(raw);
-      if (!obj || typeof obj !== 'object') return;
-      Object.keys(obj).forEach(id => {
-        const key = String(obj[id]);
-        if (!ROLE_COLORS[key]) return;                 // unknown agent key
-        if (!layout.some(i => i.id === Number(id))) return;  // item gone
-        seats[id] = key;
-      });
-    } catch (e) { seats = {}; }
-  }
-  function saveSeats() {
-    try { localStorage.setItem(SEATS_KEY, JSON.stringify(seats)); } catch (e) { /* storage unavailable — non-fatal */ }
-  }
-  function seatKeyOf(itemId) { return seats[String(itemId)] || null; }
-  function seatItemForAgent(agent) {
-    const key = roleKey(agent.def);
-    for (const id in seats) if (seats[id] === key) return itemById(Number(id));
-    return null;
-  }
-  function resolveAgentKey(input) {
-    const s = String(input == null ? '' : input);
-    if (ROLE_COLORS[s]) return s;                       // already a palette key
-    const a = agents.find(x => x.def.name === s);
-    return a ? roleKey(a.def) : null;
-  }
-  // Assign `agent` (role key or display name) to the seat at `itemId`.
-  // A taken chair moves: the previous holder loses it; the agent's previous
-  // chair (if any) is released too. Returns true on success.
-  function assignSeat(itemId, agentKey) {
-    const key = resolveAgentKey(agentKey);
-    const item = itemById(Number(itemId));
-    if (!key || !item || !isSeatableItem(item)) { sfx('error'); return false; }
-    // release the agent's previous chair (one seat per agent)
-    for (const id in seats) if (seats[id] === key && Number(id) !== Number(itemId)) delete seats[id];
-    seats[String(itemId)] = key;
-    saveSeats();
-    syncSeatMarkers();
-    // the assigned agent heads to its seat now (from any state)
-    const holder = agents.find(a => roleKey(a.def) === key);
-    if (holder) goToSeat(holder);
-    renderItemInspector();
-    refreshMenu();
-    sfx('seat');
-    toast('SEAT ASSIGNED: ' + key.toUpperCase());
-    return true;
-  }
-  function releaseSeat(itemId) {
-    const id = String(itemId);
-    if (!(id in seats)) { sfx('error'); return false; }
-    delete seats[id];
-    saveSeats();
-    syncSeatMarkers();
-    renderItemInspector();
-    refreshMenu();
-    sfx('delete');
-    toast('SEAT RELEASED');
-    return true;
-  }
-  // Release a seat when the chair is deleted; restoreLayout (undo) restores
-  // the snapshot's seats store, and the marker sync follows the store.
-  // ---- Agent-coloured seat markers (disc + ring at the chair's base) ----
-  const seatMarkerGroups = new Map();   // itemId -> THREE.Group
-  function makeSeatMarker(color) {
-    const g = new THREE.Group();
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.42, 0.52, 32),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false })
-    );
-    const disc = new THREE.Mesh(
-      new THREE.CircleGeometry(0.42, 32),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })
-    );
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.045;
-    disc.rotation.x = -Math.PI / 2; disc.position.y = 0.043;
-    ring.renderOrder = 5; disc.renderOrder = 5;
-    g.add(ring); g.add(disc);
-    scene.add(g);
-    return g;
-  }
-  // Rebuild/refresh markers to match the current seats store. Marker group is
-  // placed at the item's world footprint centre (same spot as the selection
-  // ring), at a small height above the floor.
-  function syncSeatMarkers() {
-    const seen = new Set();
-    for (const id in seats) {
-      const item = itemById(Number(id));
-      if (!item || !isSeatableItem(item)) continue;
-      seen.add(String(item.id));
-      let g = seatMarkerGroups.get(String(item.id));
-      const color = ROLE_COLORS[seats[id]] || ROLE_COLORS.default;
-      if (!g) { g = makeSeatMarker(color); seatMarkerGroups.set(String(item.id), g); }
-      const c = footprintCenter(item);
-      g.position.set(c.x, 0, c.z);
-      g.children.forEach(ch => { if (ch.material) ch.material.color.setHex(color); });
-    }
-    for (const [id, g] of seatMarkerGroups) {
-      if (seen.has(id)) continue;
-      scene.remove(g);
-      seatMarkerGroups.delete(id);
-    }
-  }
-  // Restore persisted seat assignments (item ids must still exist in the
-  // layout) and draw their markers; holders return to their chairs via the
-  // normal idle intent (seatGoalFor) on the next startWalk.
-  loadSeats();
-  syncSeatMarkers();
-  // Startup kick: a restored seat holder heads to the chair immediately
-  // instead of waiting for its next idle timer.
-  agents.forEach(a => { if (seatItemForAgent(a)) goToSeat(a); });
+  OL.bubbles.init({
+    camera, agents, wallMeshes, labelEntry,
+    getSelectedAgent: () => selectedAgent,
+    getRailOpen: () => railOpen,
+    labelNear: LABEL_NEAR, labelFar: LABEL_FAR,
+  });
+  OL.seats.init({
+    agents, scene, ROLE_COLORS, FURNITURE_TYPES, MODEL_BY_TYPE,
+    itemById, rotSize, cellToWorld, footprintCenter,
+    adjacentCells, isBlocked, cellClaimed, findPathToTarget,
+    roleKey, interactableById, arriveAtGoal,
+    renderItemInspector, refreshMenu, sfx, toast,
+    setBubble: OL.bubbles.setBubble,
+  });
+  const setBubble = OL.bubbles.setBubble;
+  const tickBubbles = OL.bubbles.tickBubbles;
+  const removeAgentBubbles = OL.bubbles.removeAgentBubbles;
+  const updateBubbles = OL.bubbles.updateBubbles;
+  const seatItemForAgent = OL.seats.seatItemForAgent;
+  const seatKeyOf = OL.seats.seatKeyOf;
+  const isSeatableItem = OL.seats.isSeatableItem;
+  const seatCellFor = OL.seats.seatCellFor;
+  const seatGoalFor = OL.seats.seatGoalFor;
+  const releaseSeatSnap = OL.seats.releaseSeatSnap;
+  const saveSeats = OL.seats.saveSeats;
+  const syncSeatMarkers = OL.seats.syncSeatMarkers;
+  const updateSeatMarkers = OL.seats.updateSeatMarkers;
+  const SEAT_WALK_MUL = OL.seats.SEAT_WALK_MUL;
+  const assignSeat = OL.seats.assignSeat;
+  const releaseSeat = OL.seats.releaseSeat;
+  OL.seats.boot();
  
-  function setBubble(agent, text, kind, seconds, live) {
-    if (!agent.bubbles) agent.bubbles = [];
-    // Dedupe: an identical consecutive message on the most recent live bubble
-    // just extends its lifetime — no second bubble, no stutter.
-    const lastB = agent.bubbles[agent.bubbles.length - 1];
-    if (lastB && lastB.timer > 0 && lastB.text === text && lastB.kind === kind) {
-      // Same text already on screen: ignore. Extending the timer here let a
-      // repeated poll/status emit hold a bubble open indefinitely.
-      return;
-    }
-    // Cap at 2 bubbles per agent: drop the oldest live one before adding.
-    if (agent.bubbles.length >= 2) {
-      const old = agent.bubbles.shift();
-      if (old.div && old.div.parentNode) old.div.parentNode.removeChild(old.div);
-    }
-    let rec = agent.bubbles.find(b => b.timer <= 0);
-    if (!rec) {
-      rec = { div: makeBubble(), text: '', kind: 'thinking', timer: 0 };
-      agent.bubbles.push(rec);
-    }
-    rec.text = text;
-    rec.kind = kind;
-    rec.live = !!live;
-    rec.timer = seconds;
-    rec.display = clampBubbleText(text, kind);
-    rec.div.title = text;                       // full text in the tooltip
-    rec.div.querySelector('.bub-text').textContent = rec.display;
-    rec.div.className = 'bubble' +
-      (kind === 'thinking' ? ' thinking' : '') +
-      (kind === 'thought' ? ' thought' : '') +
-      (kind === 'tool' ? ' tool' : '');
-    rec.div.style.opacity = '1';
-    agent.bubbleText = text;
-    agent.bubbleKind = kind;
-    agent.bubbleTimer = seconds;
-  }
-
   // ---------- Intent-driven behaviour ----------
   // Movement follows real work: an agent with an in-progress task walks to the
   // typewriter (text tasks) or a desk (everything else) and works there; an
@@ -1643,139 +1454,6 @@
   }
   function doingFor(name) { return carryingFor(name); }
   function interactableById(id) { for (let i = 0; i < interactables.length; i++) if (interactables[i].id === id) return interactables[i]; return null; }
-  // Seat/stand cell for `it`: first free cell adjacent to the item's footprint,
-  // starting at `index` and wrapping. Cells another agent holds or walks toward
-  // are skipped (goal exclusivity, t_969857e7); `agent` excludes the caller's
-  // own cell so an agent returning to its spot is not repelled from it. When
-  // every candidate is claimed, the first free cell is returned anyway — the
-  // per-frame separation pass keeps the physical overlap from happening.
-  function seatCellFor(it, index, agent) {
-    if (!it || !it.cells.length) return null;
-    const start = (index || 0) % it.cells.length;
-    let fallback = null;
-    for (let k = 0; k < it.cells.length; k++) {
-      const cell = it.cells[(start + k) % it.cells.length];
-      const adj = adjacentCells(cell[0], cell[1]).filter(c => !isBlocked(c.cx, c.cz));
-      if (!adj.length) continue;
-      const unclaimed = adj.find(c => !cellClaimed(c.cx, c.cz, agent));
-      if (unclaimed) return unclaimed;
-      if (!fallback) fallback = adj[0];
-    }
-    return fallback;
-  }
-  // True when (cx,cz) is orthogonally adjacent to any cell in `cells`.
-  function isAdjacentCell(cx, cz, cells) {
-    for (let i = 0; i < cells.length; i++) {
-      const [tx, tz] = cells[i];
-      if (Math.abs(cx - tx) + Math.abs(cz - tz) === 1) return true;
-    }
-    return false;
-  }
-  // A seat-holding idle agent's destination: a free cell adjacent to its
-  // assigned chair, pathfound from its current cell. Returns a goal cell or
-  // null when the chair is unreachable (logs once, keeps normal behaviour).
-  function seatGoalFor(agent) {
-    const item = seatItemForAgent(agent);
-    if (!item || !isSeatableItem(item)) return null;
-    const cells = [];
-    const { w, h } = rotSize(item);
-    for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) cells.push([item.cx + dx, item.cz + dz]);
-    const path = findPathToTarget({ cx: agent.cx, cz: agent.cz }, { cells });
-    if (!path || !path.length) {
-      if (!agent.seatUnreachableLogged) {
-        agent.seatUnreachableLogged = true;
-        console.warn('[seat] ' + agent.def.name + ': assigned chair (item ' + item.id + ') unreachable — keeping normal behaviour');
-      }
-      return null;
-    }
-    const last = path[path.length - 1];
-    // A degenerate fallback path can end on the start cell when the target is
-    // sealed off — only accept it if it is genuinely adjacent to the chair.
-    if (!isAdjacentCell(last.cx, last.cz, cells)) {
-      if (!agent.seatUnreachableLogged) {
-        agent.seatUnreachableLogged = true;
-        console.warn('[seat] ' + agent.def.name + ': assigned chair (item ' + item.id + ') unreachable — keeping normal behaviour');
-      }
-      return null;
-    }
-    return { kind: 'seat', itemId: item.id, cx: last.cx, cz: last.cz, label: 'chair' };
-  }
-  // Send the agent to its assigned seat now: walk to the adjacent cell, then
-  // arriveAtGoal('seat') turns it to the chair's rotation and enters 'seated'.
-  function goToSeat(agent) {
-    const item = seatItemForAgent(agent);
-    if (!item || !isSeatableItem(item)) return;
-    const cells = [];
-    const { w, h } = rotSize(item);
-    for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) cells.push([item.cx + dx, item.cz + dz]);
-    const path = findPathToTarget({ cx: agent.cx, cz: agent.cz }, { cells });
-    if (!path || !path.length) {
-      if (!agent.seatUnreachableLogged) {
-        agent.seatUnreachableLogged = true;
-        console.warn('[seat] ' + agent.def.name + ': assigned chair (item ' + item.id + ') unreachable — keeping normal behaviour');
-      }
-      return;   // keep normal behaviour
-    }
-    const last = path[path.length - 1];
-    if (!isAdjacentCell(last.cx, last.cz, cells)) {
-      // fallback collapsed onto the start cell while the chair is sealed off
-      if (!agent.seatUnreachableLogged) {
-        agent.seatUnreachableLogged = true;
-        console.warn('[seat] ' + agent.def.name + ': assigned chair (item ' + item.id + ') unreachable — keeping normal behaviour');
-      }
-      return;
-    }
-    if (path.length < 2) {   // already adjacent — sit immediately
-      arriveAtGoal(agent, { kind: 'seat', itemId: item.id, cx: agent.cx, cz: agent.cz, label: 'chair' });
-      return;
-    }
-    releaseSeatSnap(agent);
-    agent.path = path; agent.pathIndex = 1;
-    agent.walkGoal = { cx: last.cx, cz: last.cz, id: 'seat:' + item.id, label: 'chair', kind: 'seat', itemId: item.id };
-    agent.navVersion = OL.pathfinding.navVersion;
-    agent.state = 'walking';
-    agent.intent = { kind: 'seat', itemId: item.id, cx: last.cx, cz: last.cz, label: 'chair' };
-    agent.interactTarget = { id: 'seat:' + item.id, label: 'chair' };
-  }
-
-  const SEAT_SURFACE_LOCAL = {
-    'Chairs/Foundry_Chair_Task_01': 0.45,
-    'Chairs/Foundry_Chair_Task_02': 0.5,
-    'Lounge/Foundry_Couch_Lobby_01': 0.45,
-  };
-  const SEATED_HIP = 0.436;
-  function seatSurfaceFor(item) {
-    const t = FURNITURE_TYPES[item.type] || {};
-    const e = MODEL_BY_TYPE[item.type];
-    const fit = t.fit || 1;
-    if (e && SEAT_SURFACE_LOCAL[e.id] != null) return SEAT_SURFACE_LOCAL[e.id] * fit;
-    if (item.type === 'sofa') return 0.45;
-    const size = e && Array.isArray(e.size) ? e.size : null;
-    if (t.role === 'chair' && size) return size[1] * fit * 0.53;
-    if (t.role === 'lobby' && size) return size[1] * fit * 0.35;
-    return 0.45 * fit;
-  }
-  function seatPoseFor(item, agent) {
-    if (!item || !isSeatableItem(item) || !agent) return null;
-    const t = FURNITURE_TYPES[item.type] || {};
-    if (t.role === 'desk') return null;
-    const { w, h } = rotSize(item);
-    let best = null, bd = Infinity;
-    for (let dx = 0; dx < w; dx++) for (let dz = 0; dz < h; dz++) {
-      const cx = item.cx + dx, cz = item.cz + dz;
-      const d = Math.max(Math.abs(cx - agent.cx), Math.abs(cz - agent.cz));
-      if (d < bd) { bd = d; best = { cx, cz }; }
-    }
-    if (!best) return null;
-    const c = cellToWorld(best.cx, best.cz);
-    return { x: c.x, y: seatSurfaceFor(item) - SEATED_HIP, z: c.z, rot: ((item.rot || 0) % 360) * Math.PI / 180 };
-  }
-  function releaseSeatSnap(agent) {
-    if (!agent.seatSnap && !agent.seatStand) return;
-    agent.seatSnap = false;
-    agent.seatStand = false;
-    agent.mesh.position.y = 0;
-  }
 
   // ---------- Objects E pilot: door visits ----------
   // Idle agents occasionally break the seat/sofa loop and visit a door: walk
@@ -1854,35 +1532,7 @@
     agent.intent = goal;
     agent.interactTarget = { id: goal.id, label: goal.label };
     if (goal.kind === 'seat') {
-      // Sit at the assigned chair: face the chair's rotation (toward the desk),
-      // ground the mesh, and hold the seated state until the seat is taken
-      // away or the agent is sent walking to a task. If the chair vanished
-      // mid-walk (deleted), don't sit — resume normal roaming.
-      const item = goal.itemId != null ? itemById(goal.itemId) : null;
-      if (!item || !isSeatableItem(item) || !seatItemForAgent(agent)) {
-        agent.state = 'idle';
-        agent.stateTimer = 0.4 + Math.random();
-        agent.interactTarget = null;
-        agent.intent = null;
-        agent.task = '—';
-        return;
-      }
-      agent.state = 'seated';
-      agent.stateTimer = 0;              // held indefinitely (see updateAgent)
-      agent.task = 'seated';
-      const pose = seatPoseFor(item, agent);
-      if (pose) {
-        agent.mesh.position.set(pose.x, pose.y, pose.z);
-        agent.mesh.rotation.y = pose.rot;
-        agent.seatSnap = true;
-        agent.seatStand = false;
-      } else {
-        agent.mesh.position.y = 0;
-        agent.mesh.rotation.y = ((item.rot || 0) % 360) * Math.PI / 180;
-        agent.seatSnap = false;
-        agent.seatStand = true;
-      }
-      setBubble(agent, '💺 seated', 'chat', 2.4);
+      OL.seats.arriveSeat(agent, goal);
       return;
     }
     if (goal.kind === 'door') {
@@ -1927,14 +1577,7 @@
       agent.stateTimer = 15 + Math.random() * 25;
       agent.task = 'relaxing';
       if (goal.id === 'lobby') {
-        const sofa = interactableById('lobby');
-        const sofaItem = sofa && sofa.itemId != null ? itemById(sofa.itemId) : null;
-        const pose = sofaItem ? seatPoseFor(sofaItem, agent) : null;
-        if (pose) {
-          agent.mesh.position.set(pose.x, pose.y, pose.z);
-          agent.mesh.rotation.y = pose.rot;
-          agent.seatSnap = true;
-        }
+        OL.seats.snapLoungeSofa(agent);
       }
       setBubble(agent, '☕ relaxing', 'chat', 2.4);
     }
@@ -1982,10 +1625,6 @@
     }
   }
 
-  // Seat walks run ~2.4x normal speed so an assignment reads as responsive;
-  // normal roaming keeps the base speed. Still animated along the A* path.
-  const SEAT_WALK_MUL = 2.4;
-
   function updateAgent(agent, dt) {
     // Show what an agent is actually working on as a normal transient bubble:
     // emitted once per new work item and left to expire like any chat bubble.
@@ -2016,21 +1655,7 @@
       agent.doorInst = null;
     }
     if (agent.doorCooldown > 0) agent.doorCooldown -= dt;
-    // update each stacked bubble's timer; fade the div when one expires
-    let anyActive = false;
-    if (agent.bubbles && agent.bubbles.length) {
-      agent.bubbles.forEach(b => {
-        if (b.timer <= 0) return;
-        b.timer -= dt;
-        if (b.timer <= 0) {
-          b.div.style.opacity = '0';
-          b.text = '';
-        } else {
-          anyActive = true;
-        }
-      });
-    }
-    agent.bubbleTimer = anyActive ? Math.max(0, ...agent.bubbles.map(b => b.timer)) : 0;
+    tickBubbles(agent, dt);
     agent.bobPhase += dt * 8;
     updateCrewAnim(agent, dt);
 
@@ -2096,14 +1721,7 @@
         // 'walking'), so a task call sends the agent off the chair; when the
         // task ends and the agent is idle again, intentFor returns it here.
         if (!seatItemForAgent(agent)) {
-          releaseSeatSnap(agent);
-          const w = cellToWorld(agent.cx, agent.cz);
-          agent.mesh.position.set(w.x, 0, w.z);
-          agent.state = 'idle';
-          agent.stateTimer = 0.4 + Math.random();
-          agent.interactTarget = null;
-          agent.intent = null;
-          agent.task = '—';
+          OL.seats.standUpOnSeatLoss(agent);
         }
         break;
       case 'thinking':
@@ -3135,9 +2753,7 @@
     nextItemId = layout.length + 1;
     // seats for items that no longer exist are dropped (undo restores them)
     const ids = new Set(layout.map(i => String(i.id)));
-    let seatChanged = false;
-    for (const id in seats) if (!ids.has(id)) { delete seats[id]; seatChanged = true; }
-    if (seatChanged) saveSeats();
+    if (OL.seats.pruneSeats(ids)) saveSeats();
     setSelectedItem(null);
     rebuildFurniture();
     syncSeatMarkers();
@@ -3149,7 +2765,7 @@
   function deleteItem(id) {
     pushLayoutHistory();                    // undoable delete
     layout = layout.filter(i => i.id !== id);
-    if (String(id) in seats) { delete seats[String(id)]; saveSeats(); }   // seat cleared with the chair
+    OL.seats.dropSeatFor(id);   // seat cleared with the chair
     if (selectedItemId === id) setSelectedItem(null);
     removeFurnitureGroup(id);
     recomputeBlocked(layout);
@@ -3999,220 +3615,6 @@
     if (e.key === 'Enter') sendTalkInstruction();
   });
 
-  // ---------- Bubble & label layout (shared 2D declutter) ----------
-  // Labels and bubbles are laid out together in screen space each frame:
-  //  - hide (never clamp) an anchor that is behind the camera, off-frustum,
-  //    behind the open rail, or occluded by a room wall (raycast),
-  //  - clamp the rest into the canvas (minus the open rail width),
-  //  - declutter: offset vertically (up to 3 stack slots, ~40 px margin);
-  //    anything that still can't be placed fades to 0.25 instead of overlapping.
-  // Priority: labels first, then bubbles by kind (message > thought > tool).
-  const RAIL_W = 380;                 // CSS #rail width
-  const LAYOUT_MARGIN = 40;           // ~40 px clearance between items
-  const STACK_MAX = 3;                // up to 3 vertical stack slots
-  const PRAGMA = { chat: 1, message: 1, thinking: 1, thought: 2, tool: 3, label: 0 };
-  const _occlRay = new THREE.Raycaster();
-  function occludedByWall(worldPos) {
-    _occlRay.set(camera.position, _occlRay.ray.direction.copy(worldPos).sub(camera.position).normalize());
-    const distCam = camera.position.distanceTo(worldPos);
-    const hits = _occlRay.intersectObjects(wallMeshes, false);
-    for (let i = 0; i < hits.length; i++) if (hits[i].distance < distCam - 0.05) return true;
-    return false;
-  }
-  const _viewV = new THREE.Vector3();
-  // Project a world position to screen px + view-space info. `z` is signed so
-  // we can reject points behind the camera (positive z) and off-frustum.
-  function projForLayout(pos, out) {
-    // view-space z without disturbing pos (project() applies it internally too)
-    _viewV.copy(pos).applyMatrix4(camera.matrixWorldInverse);
-    const viewZ = _viewV.z;
-    _projV.copy(pos).project(camera);                            // NDC (applies view+proj once)
-    const x = (_projV.x * 0.5 + 0.5) * window.innerWidth;
-    const y = (-_projV.y * 0.5 + 0.5) * window.innerHeight;
-    out.x = x; out.y = y; out.z = _projV.z; out.viewZ = viewZ;
-    return out;
-  }
-  const updateBubbles = (() => {
-    const L = { x: 0, y: 0, z: 0, viewZ: 0 };
-    const _items = [];
-    function visibleAnchor(worldPos) {
-      projForLayout(worldPos, L);
-      if (L.viewZ > 0.02) return null;                                  // behind camera
-      if (L.z < -1 || L.z > 1 || L.x < 0 || L.x > window.innerWidth || L.y < 0 || L.y > window.innerHeight) return null; // off-frustum -> hide, not clamp
-      if (railOpen && L.x > window.innerWidth - RAIL_W) return null;    // anchor behind the open rail
-      if (occludedByWall(worldPos)) return null;                        // behind a wall
-      return { x: L.x, y: L.y };
-    }
-    // world-Y -> screen px gradient at a label's depth (sprite up axis).
-    function labelLiftGrad(label) {
-      const a = projForLayout(label.position, L);
-      _projV.copy(label.position); _projV.y += 4;
-      const b = projForLayout(_projV, L);
-      const dz = a.y - b.y;                                  // px higher per +4 world
-      return Math.abs(dz) > 0.001 ? 4 / dz : 0.1;            // world units per px
-    }
-    function rectsOverlap(A, B) {
-      const m = LAYOUT_MARGIN;
-      return !(A.x1 > B.x2 + m || B.x1 > A.x2 + m || A.y1 > B.y2 + m || B.y1 > A.y2 + m);
-    }
-    function pushRectIfFree(item, cx, cy, placed) {
-      if (cx < 0 || cx > window.innerWidth || cy < 0 || cy > window.innerHeight) return false;
-      // viewport clamp for the right rail + a small margin
-      const right = railOpen ? window.innerWidth - RAIL_W - 8 : window.innerWidth - 8;
-      const x1 = Math.max(8, cx - item.w / 2), x2 = Math.min(right, cx + item.w / 2);
-      const y1 = Math.max(12, cy - item.h / 2), y2 = Math.min(window.innerHeight - 6, cy + item.h / 2);
-      // keep the whole box on-screen: reject a candidate pushed past the top.
-      if (cy - item.h / 2 < 12) return false;
-      const r = { x1, x2, y1, y2, owner: item };
-      for (let i = 0; i < placed.length; i++) if (rectsOverlap(r, placed[i])) return false;
-      placed.push(r);
-      // store the final screen centre so the item can place its px without
-      // another clamp; `py` is the box CENTRE in screen px.
-      item.px = cx; item.py = cy;
-      item.x1 = r.x1; item.x2 = r.x2; item.y1 = r.y1; item.y2 = r.y2;
-      return true;
-    }
-    function relayout() {
-      camera.updateMatrixWorld();
-      camera.updateProjectionMatrix();
-      _items.length = 0;
-      const placed = [];
-      // ---- collect labels ----
-      agents.forEach(a => {
-        const anc = visibleAnchor(a.label.position);
-        const sel = a === selectedAgent;
-        const d = a._labelDist;
-        // distance fade (28 u hard, 16–28 ramp)
-        let op = 1;
-        if (d > LABEL_FAR) op = 0; else if (d > LABEL_NEAR) op = 1 - (d - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR);
-        if (!anc || op <= 0.01) { a.label.visible = false; a.label.material.opacity = 0; a._placed = false; return; }
-        if (sel) op = 1;
-        // label screen size: sprite is 0.58 world tall, aspect from texture
-        const ar = labelEntry(a.def.name).w / labelEntry(a.def.name).h;
-        // measure via projecting sprite top edge (0.58 world units up)
-        _projV.copy(a.label.position); _projV.y += 0.58;
-        const t = projForLayout(_projV, L);
-        const hpx = Math.min(64, Math.max(18, anc.y - t.y));
-        const li = {
-          kind: 'label', a, prio: PRAGMA.label, sel,
-          w: hpx * ar || 60, h: hpx, op,
-          cx: anc.x, cy: anc.y - hpx / 2, placed: false, fade: false,
-        };
-        _items.push(li);
-      });
-      // ---- collect bubbles ----
-      agents.forEach(a => {
-        const list = (a.bubbles || []).filter(b => b.timer > 0);
-        // Project the label-top anchor ONCE per agent; stack each bubble's base
-        // directly above the previous one in px (measured box heights + gap) so
-        // stacked bubbles never fight each other for slots.
-        _projV.copy(a.label.position); _projV.y += 0.58;
-        const anc = visibleAnchor(_projV);
-        const d = a._labelDist;
-        let op = 1;
-        if (d > LABEL_FAR) op = 0; else if (d > LABEL_NEAR) op = 1 - (d - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR);
-        let stackUp = 0;   // px of label-top already consumed by stacked bubbles
-        list.forEach((b, i) => {
-          let kop = op;
-          const kind = b.kind || 'chat';
-          // thought bubbles dimmer + short are handled by CSS (italic) + clamp
-          if (kind === 'thought') kop *= 0.9;
-          if (b._placed && b.div.style.opacity === '0') kop = 0;
-          if (!anc || kop <= 0.01) { b.div.style.opacity = '0'; b._placed = false; return; }
-          const w = Math.max(60, b.div.offsetWidth || 160);
-          const h = Math.max(24, b.div.offsetHeight || 30);
-          // The tail must stay on the agent's head. If the box would have to be
-          // pushed sideways to fit, hide it instead of sliding it away from the
-          // agent it belongs to.
-          const rightLimit = (railOpen ? window.innerWidth - RAIL_W : window.innerWidth) - 8;
-          if (anc.x - w / 2 < 8 || anc.x + w / 2 > rightLimit) {
-            b.div.style.opacity = '0'; b._placed = false; return;
-          }
-          // Base slot: bottom edge on the previous bubble's top (label top for
-          // the first bubble). Anchoring at the head (1.62) made every bubble's
-          // base slot collide with its own label (40 px margin) and get
-          // decluttered three slots (~210 px) up into empty space.
-          const ay = anc.y - stackUp;
-          stackUp += h + 4;
-          _items.push({
-            kind: 'bubble', b, a, prio: PRAGMA[kind] == null ? 1 : PRAGMA[kind],
-            w, h, op: kop, cx: anc.x, cy: ay - h / 2, placed: false, fade: false,
-          });
-        });
-      });
-      // ---- place, highest priority first ----
-      // Labels stack UPWARD (float above heads) and declutter against each
-      // other. Bubbles are anchored straight onto their agent (see the early
-      // return below) — their tail must keep pointing DOWN at the head, so a
-      // declutter push away from the agent is exactly the bug we're fixing.
-      _items.sort((p, q) => p.prio - q.prio || (q.sel ? 1 : 0) - (p.sel ? 1 : 0));
-      _items.forEach(it => {
-        if (it.kind === 'bubble') {
-          // Bubbles are ANCHORED to their agent: the tail must point at the
-          // head, so a bubble never slides into a distant free slot — that
-          // declutter push is what made bubbles "float in space" away from
-          // their crew. Same-agent stacking is pre-spaced at collect time
-          // (stackUp); boxes that overflow the viewport are clamped in apply().
-          it.px = it.cx;
-          it.py = it.cy;
-          it.placed = true;
-          return;
-        }
-        // candidate Offsets (cx,cy) delta in px, best-first. Vertical only: a
-        // bubble tail must keep pointing at its agent's head, so horizontal
-        // shakeouts would detach it.
-        const step = it.h + LAYOUT_MARGIN;
-        const cand = [{ dx: 0, dy: 0 }];
-        for (let s = 1; s <= STACK_MAX; s++) { cand.push({ dx: 0, dy: -s * step }); }
-        for (let k = 0; k < cand.length; k++) {
-          const cx = it.cx + cand[k].dx;
-          const cy = it.cy + cand[k].dy;
-          if (pushRectIfFree(it, cx, cy, placed)) { it.placed = true; break; }
-        }
-        if (!it.placed) { it.fade = true; it.px = it.cx; it.py = it.cy; }
-      });
-      // ---- apply ----
-      _items.forEach(it => {
-        if (it.kind === 'label') {
-          const a = it.a;
-          const op = it.fade ? 0.25 : (it.op || 1);
-          a.label.material.opacity = op;
-          a.label.visible = op > 0.01;
-          // lift sprite so its centre lands at the decluttered screen centre it.py
-          const base = projForLayout(a.label.position, L);
-          const grad = labelLiftGrad(a.label);          // world units per px up
-          const upPx = it.fade ? 0 : Math.max(0, base.y - it.py);
-          a.label.position.y = a.mesh.position.y + 1.92 + Math.max(0, upPx * grad);
-          a._placed = true;
-        } else {
-          const b = it.b;
-          // The bubble div is anchored bottom-centre (translate(-50%,-100%)):
-          // `top` = the tail point (box centre it.py + half height).
-          const h = b.div.offsetHeight || it.h || 30;
-          const w = b.div.offsetWidth || it.w || 160;
-          // Keep the WHOLE box inside the canvas minus the open rail (tail must
-          // stay pointing at the agent, so clamp the centre by half the width).
-          const leftEdge = 14, rightEdge = (railOpen ? window.innerWidth - RAIL_W : window.innerWidth) - 14;
-          const minCx = leftEdge + w / 2, maxCx = rightEdge - w / 2;
-          const x = (it.px < minCx ? minCx : (it.px > maxCx ? maxCx : it.px));
-          const topY = 34, bottomY = window.innerHeight - 12;
-          const minCy = topY + h, maxCy = bottomY + h / 2;
-          const y = it.py < minCy ? minCy : (it.py > maxCy ? maxCy : it.py);
-          b.div.style.left = x + 'px';
-          // translate(-50%,-100%) anchors the div by its BOTTOM edge, so `top`
-          // must be the tail point = box centre + half height. Setting top to
-          // the centre directly floated every bubble half a box-height above
-          // its anchor and left the tail pointing at empty space.
-          b.div.style.top = (y + h / 2) + 'px';
-          const op = it.fade ? 0.25 : (it.op || 1);
-          b.div.style.opacity = String(op);
-          b._placed = true;
-        }
-      });
-    }
-    return relayout;
-  })();
-
   // ---------- Clock ----------
   function updateClock() {
     const d = new Date();
@@ -4954,18 +4356,6 @@
   };
 
 
-  // Reposition seat markers to their items each frame so discs follow dragged
-  // or rotated chairs without needing an explicit sync call.
-  function updateSeatMarkers() {
-    if (!seatMarkerGroups.size) return;
-    for (const [id, g] of seatMarkerGroups) {
-      const item = itemById(Number(id));
-      if (!item) continue;
-      const c = footprintCenter(item);
-      g.position.set(c.x, 0, c.z);
-    }
-  }
-
   // ---------- Main loop ----------
   // setTimeout-driven (not requestAnimationFrame) so the simulation keeps
   // running even when rAF is throttled (background tabs, headless Chromium).
@@ -5161,7 +4551,7 @@
       // seat-acceptance hooks: assignSeat / seats / agentState
       assignSeat: (itemId, agent) => assignSeat(itemId, agent),
       releaseSeat: (itemId) => releaseSeat(itemId),
-      seats: () => Object.assign({}, seats),
+      seats: () => Object.assign({}, OL.seats.seats),
       seatOf: (itemId) => seatKeyOf(itemId),
       seatable: (itemId) => isSeatableItem(itemById(Number(itemId))),
       // objects acceptance hook (Objects A): live interactables registry

@@ -33,6 +33,10 @@
  * - camera module: camera.js (OL.camera) owns orbit/framing/follow + breakFollow
  *   and loads before app.js; app.js keeps only the wiring (init dep injection +
  *   bridges + tick) (section 18, t_7c5ab3fd)
+ * - seats + bubbles modules: seats.js (OL.seats) owns seat assignment, markers
+ *   and sit-anchor logic; bubbles.js (OL.bubbles) owns agent-anchored chat/
+ *   thinking bubbles; both load before app.js; app.js keeps only the wiring
+ *   (init dep injection + bridges + boot) (section 19, t_4dc00318)
  *
  * Usage: node tests/check.mjs
  */
@@ -681,7 +685,8 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ok('loop() runs separateAgents() after updateAgent for every agent')
     else bad('loop() must call separateAgents() right after the updateAgent forEach')
     // goal exclusivity: seat/stand targets skip cells claimed by other agents
-    const mSeat = src.match(/function seatCellFor\([\s\S]*?\n  \}/)
+    const ssrc = existsSync(P('dashboard/web/seats.js')) ? readFileSync(P('dashboard/web/seats.js'), 'utf8') : ''
+    const mSeat = ssrc.match(/function seatCellFor\([\s\S]*?\n  \}/)
     if (mSeat && /cellClaimed\(/.test(mSeat[0]))
       ok('seatCellFor skips cells claimed by other agents')
     else bad('seatCellFor must skip cells claimed by other agents (t_969857e7)')
@@ -714,43 +719,55 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   if (!existsSync(P(f))) bad(`missing ${f}`)
   else {
     const src = readFileSync(P(f), 'utf8')
+    const ssrc = existsSync(P('dashboard/web/seats.js')) ? readFileSync(P('dashboard/web/seats.js'), 'utf8') : ''
     const psrc = existsSync(P('dashboard/web/pathfinding.js')) ? readFileSync(P('dashboard/web/pathfinding.js'), 'utf8') : ''
     // (a) seat pose resolver exists and derives the surface from catalog fit data
-    const mPose = src.match(/function seatPoseFor\([\s\S]*?\n  \}/)
-    if (!mPose) bad('app.js missing seatPoseFor() helper')
+    const mPose = ssrc.match(/function seatPoseFor\([\s\S]*?\n  \}/)
+    if (!mPose) bad('seats.js missing seatPoseFor() helper')
     else {
       if (/seatSurfaceFor\(/.test(mPose[0]) && /cellToWorld\(/.test(mPose[0]))
-        ok('app.js seatPoseFor resolves x/z via cellToWorld and y via seatSurfaceFor')
-      else bad('app.js seatPoseFor must combine seatSurfaceFor with cellToWorld')
+        ok('seats.js seatPoseFor resolves x/z via cellToWorld and y via seatSurfaceFor')
+      else bad('seats.js seatPoseFor must combine seatSurfaceFor with cellToWorld')
       if (/role === 'desk'/.test(mPose[0]))
-        ok('app.js seatPoseFor skips pod-desk items (seatStand, no sit pose)')
-      else bad('app.js seatPoseFor must return null for pod-desk (role desk) items')
-      if (/seatSurfaceFor\(item\) - SEATED_HIP/.test(mPose[0]) && /const SEATED_HIP = 0\.436/.test(src))
+        ok('seats.js seatPoseFor skips pod-desk items (seatStand, no sit pose)')
+      else bad('seats.js seatPoseFor must return null for pod-desk (role desk) items')
+      if (/seatSurfaceFor\(item\) - SEATED_HIP/.test(mPose[0]) && /const SEATED_HIP = 0\.436/.test(ssrc))
         ok('seatPoseFor anchors the hip on the seat (y = seatSurfaceFor - SEATED_HIP)')
       else bad('seatPoseFor must return y = seatSurfaceFor(item) - SEATED_HIP (seated hip rests on the seat surface)')
     }
-    const mSurf = src.match(/function seatSurfaceFor\([\s\S]*?\n  \}/)
-    if (!mSurf) bad('app.js missing seatSurfaceFor() helper')
+    const mSurf = ssrc.match(/function seatSurfaceFor\([\s\S]*?\n  \}/)
+    if (!mSurf) bad('seats.js missing seatSurfaceFor() helper')
     else {
       if (/MODEL_BY_TYPE\[/.test(mSurf[0]) && /SEAT_SURFACE_LOCAL/.test(mSurf[0]))
-        ok('app.js seatSurfaceFor reads the catalog bridge (MODEL_BY_TYPE + measured seat table)')
-      else bad('app.js seatSurfaceFor must use MODEL_BY_TYPE / SEAT_SURFACE_LOCAL (no re-inlined catalog)')
+        ok('seats.js seatSurfaceFor reads the catalog bridge (MODEL_BY_TYPE + measured seat table)')
+      else bad('seats.js seatSurfaceFor must use MODEL_BY_TYPE / SEAT_SURFACE_LOCAL (no re-inlined catalog)')
     }
     // (b) arriveAtGoal seat branch snaps to the pose and flags seatSnap
     const mArr = src.match(/function arriveAtGoal\([\s\S]*?\n  \}/)
     if (!mArr) bad('app.js missing arriveAtGoal()')
     else {
       const body = mArr[0]
-      if (/goal\.kind === 'seat'/.test(body) && /seatPoseFor\(item, agent\)/.test(body) && /agent\.seatSnap = true/.test(body))
-        ok('arriveAtGoal seat branch snaps the mesh to seatPoseFor and flags seatSnap')
-      else bad('arriveAtGoal seat branch must call seatPoseFor and set seatSnap')
-      if (/agent\.seatStand = true/.test(body))
-        ok('arriveAtGoal keeps pod-desk seatStand agents standing (no sit pose)')
-      else bad('arriveAtGoal must flag seatStand for pod-desk seats')
-      if (/goal\.id === 'lobby'/.test(body) && /seatPoseFor\(sofaItem, agent\)/.test(body))
-        ok('arriveAtGoal lounge rest snaps to the lobby sofa seat')
-      else bad('arriveAtGoal lobby rest must snap via seatPoseFor (goal.id lobby)')
+      if (/goal\.kind === 'seat'/.test(body) && /OL\.seats\.arriveSeat\(agent, goal\)/.test(body))
+        ok('arriveAtGoal seat branch routes to OL.seats.arriveSeat')
+      else bad('arriveAtGoal seat branch must call OL.seats.arriveSeat')
+      if (/goal\.id === 'lobby'/.test(body) && /OL\.seats\.snapLoungeSofa\(agent\)/.test(body))
+        ok('arriveAtGoal lounge rest routes to OL.seats.snapLoungeSofa')
+      else bad('arriveAtGoal lobby rest must call OL.seats.snapLoungeSofa (goal.id lobby)')
     }
+    const mArrSeat = ssrc.match(/function arriveSeat\([\s\S]*?\n  \}/)
+    if (!mArrSeat) bad('seats.js missing arriveSeat()')
+    else {
+      if (/seatPoseFor\(item, agent\)/.test(mArrSeat[0]) && /agent\.seatSnap = true/.test(mArrSeat[0]))
+        ok('seats.js arriveSeat snaps the mesh to seatPoseFor and flags seatSnap')
+      else bad('seats.js arriveSeat must call seatPoseFor and set seatSnap')
+      if (/agent\.seatStand = true/.test(mArrSeat[0]))
+        ok('seats.js arriveSeat keeps pod-desk seatStand agents standing (no sit pose)')
+      else bad('seats.js arriveSeat must flag seatStand for pod-desk seats')
+    }
+    const mSofa = ssrc.match(/function snapLoungeSofa\([\s\S]*?\n  \}/)
+    if (mSofa && /seatPoseFor\(sofaItem, agent\)/.test(mSofa[0]))
+      ok('seats.js snapLoungeSofa snaps to the lobby sofa seat')
+    else bad('snapLoungeSofa must snap via seatPoseFor (goal.id lobby)')
     // (c) lobby interactables carry itemId so the sofa furniture is locatable
     const lobbyItemId = src.match(/id: 'lobby', label: 'lobby sofa', cells, itemId: it\.id/g)
     if (lobbyItemId && lobbyItemId.length >= 2)
@@ -766,13 +783,17 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     if (mWalk && /releaseSeatSnap\(agent\)/.test(mWalk[0]))
       ok('startWalk releases the seat snap')
     else bad('startWalk must call releaseSeatSnap (task calls pull agents off seats)')
-    const mGo = src.match(/function goToSeat\([\s\S]*?\n  \}/)
+    const mGo = ssrc.match(/function goToSeat\([\s\S]*?\n  \}/)
     if (mGo && /releaseSeatSnap\(agent\)/.test(mGo[0]))
-      ok('goToSeat releases the seat snap (re-seat from another chair)')
-    else bad('goToSeat must call releaseSeatSnap before re-routing')
-    if (/releaseSeatSnap\(agent\);\s*\n\s*const w = cellToWorld\(agent\.cx, agent\.cz\)/.test(src))
-      ok('updateAgent seat-loss branch releases the snap and re-grounds the mesh')
-    else bad("updateAgent's seated branch must releaseSeatSnap and re-ground on seat loss")
+      ok('seats.js goToSeat releases the seat snap (re-seat from another chair)')
+    else bad('seats.js goToSeat must call releaseSeatSnap before re-routing')
+    if (/OL\.seats\.standUpOnSeatLoss\(agent\)/.test(src))
+      ok("updateAgent's seated branch releases the snap via OL.seats.standUpOnSeatLoss")
+    else bad("updateAgent's seated branch must call OL.seats.standUpOnSeatLoss on seat loss")
+    const mLoss = ssrc.match(/function standUpOnSeatLoss\([\s\S]*?\n  \}/)
+    if (mLoss && /releaseSeatSnap\(agent\)/.test(mLoss[0]) && /cellToWorld\(agent\.cx, agent\.cz\)/.test(mLoss[0]))
+      ok('standUpOnSeatLoss releases the snap and re-grounds the mesh')
+    else bad('standUpOnSeatLoss must releaseSeatSnap and re-ground the mesh on the agent cell')
     if (/agent\.seatSnap && !\(agent\.state === 'seated'/.test(src))
       ok('updateAgent invariant releases seatSnap outside seated / lobby-rest states')
     else bad('updateAgent must release seatSnap whenever the agent is no longer seated/resting')
@@ -1087,6 +1108,151 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
         && /OL\.camera\.follow \? OL\.camera\.follow\.def\.name : null/.test(asrc))
       ok('debug/QA bridges camState/setCamera/followName delegate to OL.camera')
     else bad('debug bridge camState/setCamera + followName must delegate to OL.camera')
+  }
+}
+
+// 19) seats + bubbles modules (t_4dc00318) — seats.js (OL.seats) owns the seat
+//     store / assignment / markers / sit-anchor logic and bubbles.js (OL.bubbles)
+//     owns the agent-anchored chat/thinking bubble billboards + declutter;
+//     index.html loads both before app.js; app.js keeps only the wiring (init
+//     dep injection + bridges + boot), with zero inline seat/bubble code left.
+{
+  const sf = `${PKG}/dashboard/web/seats.js`
+  const bf = `${PKG}/dashboard/web/bubbles.js`
+  for (const f of [sf, bf]) {
+    if (!existsSync(P(f))) { bad(`missing ${f}`); continue }
+    try { execFileSync('node', ['--check', P(f)], { stdio: 'pipe' }); ok(`node --check ${f}`) }
+    catch (e) { bad(`node --check ${f}: ${(e.stderr || e.message).toString().trim()}`) }
+  }
+  if (existsSync(P(sf))) {
+    const ssrc = readFileSync(P(sf), 'utf8')
+    if (/window\.OL = window\.OL \|\| \{\};/.test(ssrc) && /OL\.seats = \(function \(\)/.test(ssrc))
+      ok('seats.js is an OL.seats IIFE on the OL namespace')
+    else bad('seats.js must attach OL.seats as an IIFE (T1.1 module pattern)')
+    for (const [needle, label] of [
+      ['function init', 'init (grid + catalog + app dependency injection)'],
+      ['function boot', 'boot (store load + marker sync + re-seat kick)'],
+      ['const SEATS_KEY', 'seats storage key'],
+      ['function loadSeats', 'loadSeats (version-guarded read)'],
+      ['function saveSeats', 'saveSeats (persist)'],
+      ['function setSeats', 'setSeats (snapshot restore)'],
+      ['function seatKeyOf', 'seatKeyOf (role palette key)'],
+      ['function seatItemForAgent', 'seatItemForAgent (assigned item lookup)'],
+      ['function isSeatableItem', 'isSeatableItem (catalog sit check)'],
+      ['const SEAT_SURFACE_LOCAL', 'measured seat surface table'],
+      ['const SEATED_HIP', 'seated hip height'],
+      ['function seatSurfaceFor', 'seatSurfaceFor'],
+      ['function seatPoseFor', 'seatPoseFor (exact seated pose)'],
+      ['function releaseSeatSnap', 'releaseSeatSnap (snap release)'],
+      ['function seatCellFor', 'seatCellFor (adjacent-cell goal)'],
+      ['function seatGoalFor', 'seatGoalFor (idle seat goal)'],
+      ['function goToSeat', 'goToSeat (re-seat routing)'],
+      ['function arriveSeat', 'arriveSeat (sit snap on arrival)'],
+      ['function snapLoungeSofa', 'snapLoungeSofa (lobby sofa pose)'],
+      ['function standUpOnSeatLoss', 'standUpOnSeatLoss (seat-loss release)'],
+      ['function assignSeat', 'assignSeat (inspector assignment)'],
+      ['function releaseSeat', 'releaseSeat (inspector release)'],
+      ['function pruneSeats', 'pruneSeats (design-reset cleanup)'],
+      ['function dropSeatFor', 'dropSeatFor (deleted-item cleanup)'],
+      ['function makeSeatMarker', 'makeSeatMarker (seat disc)'],
+      ['function syncSeatMarkers', 'syncSeatMarkers (marker lifecycle)'],
+      ['function updateSeatMarkers', 'updateSeatMarkers (per-frame marker sync)'],
+      ['const SEAT_WALK_MUL', 'SEAT_WALK_MUL (seat walk speed)'],
+    ]) {
+      if (ssrc.includes(needle)) ok(`seats.js defines ${label}`)
+      else bad(`seats.js missing ${label}`)
+    }
+  }
+  if (existsSync(P(bf))) {
+    const bsrc = readFileSync(P(bf), 'utf8')
+    if (/window\.OL = window\.OL \|\| \{\};/.test(bsrc) && /OL\.bubbles = \(function \(\)/.test(bsrc))
+      ok('bubbles.js is an OL.bubbles IIFE on the OL namespace')
+    else bad('bubbles.js must attach OL.bubbles as an IIFE (T1.1 module pattern)')
+    for (const [needle, label] of [
+      ['function init', 'init (camera + roster + label dependency injection)'],
+      ['labelEntry = deps.labelEntry', 'labelEntry (shared 3D label anchor dep)'],
+      ['const BUBBLE_LIMIT', 'per-agent bubble cap'],
+      ['function clampBubbleText', 'clampBubbleText (truncation)'],
+      ['function makeBubble', 'makeBubble (DOM bubble pool)'],
+      ['function setBubble', 'setBubble (queue + DOM update)'],
+      ['function tickBubbles', 'tickBubbles (timer fade)'],
+      ['function removeAgentBubbles', 'removeAgentBubbles (despawn cleanup)'],
+      ['function projForLayout', 'projForLayout (screen projection)'],
+      ['function occludedByWall', 'occludedByWall (wall raycast)'],
+      ['function injectBubbleCSS', 'injectBubbleCSS (bubble stylesheet)'],
+      ['const updateBubbles =', 'updateBubbles (per-frame billboards + declutter)'],
+    ]) {
+      if (bsrc.includes(needle)) ok(`bubbles.js defines ${label}`)
+      else bad(`bubbles.js missing ${label}`)
+    }
+  }
+  const ih = `${PKG}/dashboard/web/index.html`
+  const html = existsSync(P(ih)) ? readFileSync(P(ih), 'utf8') : ''
+  const iApp = html.indexOf('src="app.js"')
+  const iSeats = html.indexOf('src="seats.js"')
+  const iBub = html.indexOf('src="bubbles.js"')
+  if (iSeats > -1 && iApp > -1 && iSeats < iApp) ok('index.html loads seats.js before app.js')
+  else bad('index.html must load seats.js (OL.seats) before app.js')
+  if (iBub > -1 && iApp > -1 && iBub < iApp) ok('index.html loads bubbles.js before app.js')
+  else bad('index.html must load bubbles.js (OL.bubbles) before app.js')
+  const af = `${PKG}/dashboard/web/app.js`
+  if (existsSync(P(af))) {
+    const asrc = readFileSync(P(af), 'utf8')
+    for (const [needle, label] of [
+      ['function seatCellFor(', 'seatCellFor'],
+      ['function seatGoalFor(', 'seatGoalFor'],
+      ['function goToSeat(', 'goToSeat'],
+      ['function seatPoseFor(', 'seatPoseFor'],
+      ['function seatSurfaceFor(', 'seatSurfaceFor'],
+      ['function releaseSeatSnap(', 'releaseSeatSnap'],
+      ['function assignSeat(', 'assignSeat'],
+      ['function releaseSeat(', 'releaseSeat'],
+      ['function loadSeats(', 'loadSeats'],
+      ['function saveSeats(', 'saveSeats'],
+      ['function seatItemForAgent(', 'seatItemForAgent'],
+      ['function seatKeyOf(', 'seatKeyOf'],
+      ['function isSeatableItem(', 'isSeatableItem'],
+      ['function makeBubble(', 'makeBubble'],
+      ['function clampBubbleText(', 'clampBubbleText'],
+      ['function setBubble(', 'setBubble'],
+      ['function updateBubbles(', 'updateBubbles'],
+      ['function updateSeatMarkers(', 'updateSeatMarkers'],
+      ['const seatMarkerGroups', 'seat marker map'],
+      ['const SEAT_SURFACE_LOCAL', 'SEAT_SURFACE_LOCAL'],
+      ['const SEATED_HIP', 'SEATED_HIP'],
+      ['const SEATS_KEY', 'SEATS_KEY'],
+      ['const BUBBLE_LIMIT', 'BUBBLE_LIMIT'],
+      ['const RAIL_W', 'RAIL_W'],
+      ['function occludedByWall(', 'occludedByWall'],
+      ['function projForLayout(', 'projForLayout'],
+      ['function injectBubbleCSS', 'injectBubbleCSS'],
+    ]) {
+      if (!asrc.includes(needle)) ok(`app.js no longer inlines ${label}`)
+      else bad(`app.js must not inline ${label} (moved to seats.js/bubbles.js, t_4dc00318)`)
+    }
+    if (/OL\.seats\.init\(\{/.test(asrc) && /OL\.bubbles\.init\(\{/.test(asrc) && /OL\.seats\.boot\(\);/.test(asrc))
+      ok('app.js injects deps into OL.seats + OL.bubbles and calls OL.seats.boot()')
+    else bad('app.js must call OL.bubbles.init, OL.seats.init and OL.seats.boot()')
+    for (const [needle, label] of [
+      ['const setBubble = OL.bubbles.setBubble', 'setBubble bridge'],
+      ['const tickBubbles = OL.bubbles.tickBubbles', 'tickBubbles bridge'],
+      ['const updateBubbles = OL.bubbles.updateBubbles', 'updateBubbles bridge'],
+      ['const seatItemForAgent = OL.seats.seatItemForAgent', 'seatItemForAgent bridge'],
+      ['const seatCellFor = OL.seats.seatCellFor', 'seatCellFor bridge'],
+      ['const seatGoalFor = OL.seats.seatGoalFor', 'seatGoalFor bridge'],
+      ['const releaseSeatSnap = OL.seats.releaseSeatSnap', 'releaseSeatSnap bridge'],
+      ['const saveSeats = OL.seats.saveSeats', 'saveSeats bridge'],
+      ['const syncSeatMarkers = OL.seats.syncSeatMarkers', 'syncSeatMarkers bridge'],
+      ['const updateSeatMarkers = OL.seats.updateSeatMarkers', 'updateSeatMarkers bridge'],
+      ['const SEAT_WALK_MUL = OL.seats.SEAT_WALK_MUL', 'SEAT_WALK_MUL bridge'],
+      ['const assignSeat = OL.seats.assignSeat', 'assignSeat bridge'],
+      ['const releaseSeat = OL.seats.releaseSeat', 'releaseSeat bridge'],
+    ]) {
+      if (asrc.includes(needle)) ok(`app.js bridges ${label}`)
+      else bad(`app.js must bridge ${label}`)
+    }
+    if (/seats: \(\) => Object\.assign\(\{\}, OL\.seats\.seats\)/.test(asrc)) ok('debug bridge seats snapshot delegates to OL.seats.seats')
+    else bad('debug bridge seats getter must read OL.seats.seats')
   }
 }
 
