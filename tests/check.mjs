@@ -1128,7 +1128,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
 //     lifecycle / movement / poses / role palette / name labels; index.html
 //     loads it after seats+bubbles and before app.js; app.js keeps only the
 //     wiring (init dep injection + bridges + loop tick), zero inline agent
-//     logic left. roster stays in app.js (T1.6b scope).
+//     logic left. roster extracted to roster.js in T1.6b (section 21).
 {
   const sf = `${PKG}/dashboard/web/seats.js`
   const bf = `${PKG}/dashboard/web/bubbles.js`
@@ -1273,7 +1273,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
 //     lifecycle / movement / poses / role palette / name labels; index.html
 //     loads it after seats+bubbles and before app.js; app.js keeps only the
 //     wiring (init dep injection + bridges + loop tick), zero inline agent
-//     logic left. roster stays in app.js (T1.6b scope).
+//     logic left. roster extracted to roster.js in T1.6b (section 21).
 {
   const af = `${PKG}/dashboard/web/agents.js`
   if (!existsSync(P(af))) bad(`missing ${af}`)
@@ -1411,11 +1411,99 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       if (psrc.includes(needle)) ok(`app.js bridges ${label}`)
       else bad(`app.js must bridge ${label}`)
     }
-    if (/function syncAgentsToRoster\(/.test(psrc)) ok('roster wiring stays in app.js (T1.6b scope)')
-    else bad('syncAgentsToRoster must stay in app.js until T1.6b')
+    if (/function syncAgentsToRoster\(/.test(psrc)) bad('syncAgentsToRoster must move to roster.js (T1.6b)')
+    else ok('app.js no longer inlines syncAgentsToRoster (moved to roster.js, t_b57ddad0)')
     if (/function crewNameFor\(/.test(psrc) && /function loadCrew\(/.test(psrc))
-      ok('crew name/assignment loaders stay in app.js (roster-adjacent, T1.6b scope)')
-    else bad('crewNameFor/loadCrew must stay in app.js until T1.6b')
+      ok('crew name/assignment loaders stay in app.js (roster-adjacent, out of OL.roster)')
+    else bad('crewNameFor/loadCrew must stay in app.js (out of OL.roster)')
+  }
+}
+
+// 21) roster module (t_b57ddad0) — roster.js (OL.roster) owns the live roster
+//     sync (bridge.roster diff/spawn/despawn) + the roster strip DOM + the
+//     message log (live session feed render/push/bubbles); index.html loads it
+//     after agents.js and before app.js; app.js keeps only the wiring (init
+//     dep injection + bridges + 5s tick), zero inline roster/log code left.
+//     crew name/assignment loaders stay in app.js (section 20 check).
+{
+  const rf = `${PKG}/dashboard/web/roster.js`
+  if (!existsSync(P(rf))) bad(`missing ${rf}`)
+  else {
+    try { execFileSync('node', ['--check', P(rf)], { stdio: 'pipe' }); ok(`node --check ${rf}`) }
+    catch (e) { bad(`node --check ${rf}: ${(e.stderr || e.message).toString().trim()}`) }
+    const rsrc = readFileSync(P(rf), 'utf8')
+    if (/window\.OL = window\.OL \|\| \{\};/.test(rsrc) && /OL\.roster = \(function \(\)/.test(rsrc))
+      ok('roster.js is an OL.roster IIFE on the OL namespace')
+    else bad('roster.js must attach OL.roster as an IIFE (T1.1 module pattern)')
+    for (const [needle, label] of [
+      ['function init', 'init (roster + feed dependency injection)'],
+      ['function syncAgentsToRoster', 'syncAgentsToRoster (live roster diff)'],
+      ['function buildRoster', 'buildRoster (roster strip DOM)'],
+      ['function updateRosterStates', 'updateRosterStates (per-frame state refresh)'],
+      ['function updateRosterSelection', 'updateRosterSelection (selection sync)'],
+      ['function buildAgentEmptyRoster', 'buildAgentEmptyRoster (empty-state picker)'],
+      ['let messages = []', 'messages feed store'],
+      ['function syncMessagesFromSource', 'syncMessagesFromSource (adapter poll)'],
+      ['function agentColor', 'agentColor (feed dot colour)'],
+      ['function renderMessages', 'renderMessages (message log DOM)'],
+      ['function pushMessage', 'pushMessage (capped feed push)'],
+      ['function updateLiveBubbles', 'updateLiveBubbles (feed bubbles)'],
+      ['function tick', 'tick (5s feed poll + render + bubbles)'],
+    ]) {
+      if (rsrc.includes(needle)) ok(`roster.js defines ${label}`)
+      else bad(`roster.js missing ${label}`)
+    }
+  }
+  const ih = `${PKG}/dashboard/web/index.html`
+  const html = existsSync(P(ih)) ? readFileSync(P(ih), 'utf8') : ''
+  const iApp = html.indexOf('src="app.js"')
+  const iAg = html.indexOf('src="agents.js"')
+  const iRoster = html.indexOf('src="roster.js"')
+  if (iRoster > -1 && iApp > -1 && iRoster < iApp) ok('index.html loads roster.js before app.js')
+  else bad('index.html must load roster.js (OL.roster) before app.js')
+  if (iRoster > -1 && iAg > -1 && iAg < iRoster) ok('index.html loads agents.js before roster.js')
+  else bad('index.html must load agents.js before roster.js (T1.6a order)')
+  const pf = `${PKG}/dashboard/web/app.js`
+  if (existsSync(P(pf))) {
+    const psrc = readFileSync(P(pf), 'utf8')
+    for (const [needle, label] of [
+      ['function syncAgentsToRoster(', 'syncAgentsToRoster'],
+      ['function buildRoster(', 'buildRoster'],
+      ['function updateRosterStates(', 'updateRosterStates'],
+      ['function updateRosterSelection(', 'updateRosterSelection'],
+      ['function buildAgentEmptyRoster(', 'buildAgentEmptyRoster'],
+      ['function syncMessagesFromSource(', 'syncMessagesFromSource'],
+      ['function agentColor(', 'agentColor'],
+      ['function renderMessages(', 'renderMessages'],
+      ['function updateLiveBubbles(', 'updateLiveBubbles'],
+      ['let messages =', 'messages feed store'],
+    ]) {
+      if (!psrc.includes(needle)) ok(`app.js no longer inlines ${label}`)
+      else bad(`app.js must not inline ${label} (moved to roster.js, t_b57ddad0)`)
+    }
+    if (/OL\.roster\.init\(\{/.test(psrc) && /const agents = OL\.agents\.agents;/.test(psrc))
+      ok('app.js injects deps into OL.roster (shares the OL.agents agents array)')
+    else bad('app.js must call OL.roster.init({...}) with the shared agents array')
+    for (const [needle, label] of [
+      ['focusAgent: OL.camera.focusAgent', 'camera focus dep'],
+      ['setBubble: OL.bubbles.setBubble', 'bubbles setBubble dep'],
+    ]) {
+      if (psrc.includes(needle)) ok(`app.js injects ${label} into OL.roster`)
+      else bad(`app.js must inject ${label} into OL.roster (no duplicated logic)`)
+    }
+    for (const [needle, label] of [
+      ['const syncAgentsToRoster = OL.roster.syncAgentsToRoster', 'syncAgentsToRoster bridge'],
+      ['const buildRoster = OL.roster.buildRoster', 'buildRoster bridge'],
+      ['const updateRosterStates = OL.roster.updateRosterStates', 'updateRosterStates bridge'],
+      ['const updateRosterSelection = OL.roster.updateRosterSelection', 'updateRosterSelection bridge'],
+      ['const buildAgentEmptyRoster = OL.roster.buildAgentEmptyRoster', 'buildAgentEmptyRoster bridge'],
+      ['const renderMessages = OL.roster.renderMessages', 'renderMessages bridge'],
+      ['const pushMessage = OL.roster.pushMessage', 'pushMessage bridge'],
+      ['setInterval(() => OL.roster.tick(), 5000);', '5s feed tick'],
+    ]) {
+      if (psrc.includes(needle)) ok(`app.js bridges ${label}`)
+      else bad(`app.js must bridge ${label}`)
+    }
   }
 }
 
