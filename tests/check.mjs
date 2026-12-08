@@ -37,6 +37,9 @@
  *   and sit-anchor logic; bubbles.js (OL.bubbles) owns agent-anchored chat/
  *   thinking bubbles; both load before app.js; app.js keeps only the wiring
  *   (init dep injection + bridges + boot) (section 19, t_4dc00318)
+ * - agents module: agents.js (OL.agents) owns agent lifecycle / movement /
+ *   poses / role palette / name labels; loads after seats+bubbles, before
+ *   app.js; app.js keeps only the wiring (section 20, t_6c25ea5a)
  *
  * Usage: node tests/check.mjs
  */
@@ -53,7 +56,7 @@ const ok = (m) => console.log(`ok - ${m}`)
 const bad = (m) => { console.error(`FAIL - ${m}`); fail++ }
 
 // 1) syntax — app files are plain scripts; the desktop host is ESM
-for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js`, `${PKG}/dashboard/web/source.js`]) {
+for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js`, `${PKG}/dashboard/web/agents.js`, `${PKG}/dashboard/web/source.js`]) {
   if (!existsSync(P(f))) { bad(`missing ${f}`); continue }
   try { execFileSync('node', ['--check', P(f)], { stdio: 'pipe' }); ok(`node --check ${f}`) }
   catch (e) { bad(`node --check ${f}: ${(e.stderr || e.message).toString().trim()}`) }
@@ -276,6 +279,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   if (!existsSync(P(app))) bad(`missing ${app}`)
   else {
     const src = readFileSync(P(app), 'utf8')
+    const ags = existsSync(P('dashboard/web/agents.js')) ? readFileSync(P('dashboard/web/agents.js'), 'utf8') : ''
     if (src.includes("case 'tool.end':")) ok('app.js handles tool.end events')
     else bad('app.js missing tool.end case')
     for (const [needle, label] of [
@@ -298,14 +302,14 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     else bad('app.js tool routing must use OfficeObjects.objectForTool')
     if (src.includes('nearestFreeInstance(objKey')) ok('app.js picks instances via nearestFreeInstance')
     else bad('app.js must pick instances via OfficeObjects.nearestFreeInstance')
-    if (src.includes("goal.kind === 'tool'")) ok('app.js arriveAtGoal has a tool branch')
-    else bad('app.js arriveAtGoal missing tool branch')
-    if (/setState\(goal\.id, 'interacting'\)/.test(src)) ok('app.js drives instance state on arrival')
-    else bad("app.js must setState(id, 'interacting') when the agent arrives")
+    if (ags.includes("goal.kind === 'tool'")) ok('agents.js arriveAtGoal has a tool branch')
+    else bad('agents.js arriveAtGoal missing tool branch (moved from app.js, t_6c25ea5a)')
+    if (/setState\(goal\.id, 'interacting'\)/.test(ags)) ok('agents.js drives instance state on arrival')
+    else bad("agents.js must setState(id, 'interacting') when the agent arrives")
     if (src.includes('toolClaims.has(id)')) ok('app.js enforces one agent per instance (claim guard)')
     else bad('app.js must guard instance claims (first wins)')
-    if (src.includes('if (agent.toolInst) releaseToolClaim(agent, true);')) ok('app.js releases the claim on interacting expiry')
-    else bad('app.js must release tool claims when the interacting hold expires')
+    if (ags.includes('if (agent.toolInst) releaseToolClaim(agent, true);')) ok('agents.js releases the claim on interacting expiry')
+    else bad('agents.js must release tool claims when the interacting hold expires')
   }
   // the simulated fixture must exercise the same routed path
   const fx = `${PKG}/dashboard/web/fixtures/hermes-sample.json`
@@ -332,23 +336,24 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   if (!existsSync(P(app))) bad(`missing ${app}`)
   else {
     const asrc = readFileSync(P(app), 'utf8')
+    const ags = existsSync(P('dashboard/web/agents.js')) ? readFileSync(P('dashboard/web/agents.js'), 'utf8') : ''
     for (const [needle, label] of [
       ['function doorGoalFor', 'doorGoalFor'],
       ['function scheduleDoorClose', 'scheduleDoorClose'],
       ['function updateDoorClosers', 'updateDoorClosers'],
       ["goal.kind === 'door'", 'arriveAtGoal door branch'],
     ]) {
-      if (asrc.includes(needle)) ok(`app.js defines ${label}`)
-      else bad(`app.js missing ${label}`)
+      if (ags.includes(needle)) ok(`agents.js defines ${label}`)
+      else bad(`agents.js missing ${label} (moved from app.js, t_6c25ea5a)`)
     }
-    if (asrc.includes("nearestFreeInstance('door'")) ok("app.js door visits pick idle doors via nearestFreeInstance('door')")
-    else bad("app.js doorGoalFor must use nearestFreeInstance('door')")
-    if (/doorCooldown/.test(asrc)) ok('app.js spaces door visits (per-agent cooldown)')
-    else bad('app.js must cooldown door visits')
+    if (ags.includes("nearestFreeInstance('door'")) ok("agents.js door visits pick idle doors via nearestFreeInstance('door')")
+    else bad("agents.js doorGoalFor must use nearestFreeInstance('door')")
+    if (/doorCooldown/.test(ags)) ok('agents.js spaces door visits (per-agent cooldown)')
+    else bad('agents.js must cooldown door visits')
     if (/updateDoorClosers\(dt\)/.test(asrc)) ok('app.js main loop drives door closers')
     else bad('app.js loop() must call updateDoorClosers(dt)')
-    if (/scheduleDoorClose\(agent\.doorInst/.test(asrc)) ok('app.js closes the door when the visitor leaves')
-    else bad('app.js must schedule the door close on visitor departure')
+    if (/scheduleDoorClose\(agent\.doorInst/.test(ags)) ok('agents.js closes the door when the visitor leaves')
+    else bad('agents.js must schedule the door close on visitor departure')
     if (asrc.includes('fromA.doorInst != null') && asrc.includes("fromA.walkGoal.kind === 'door'")) {
       ok('app.js protects door visitors from chat retarget (card E)')
     } else bad('app.js message.delta must not retarget agents walking to/at the door')
@@ -691,7 +696,8 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ok('seatCellFor skips cells claimed by other agents')
     else bad('seatCellFor must skip cells claimed by other agents (t_969857e7)')
     // spawn placement avoids stacking two agents on one cell
-    if (/nearestFreeUnclaimed\(nominal\.cx, nominal\.cz\)/.test(src))
+    const ags = existsSync(P('dashboard/web/agents.js')) ? readFileSync(P('dashboard/web/agents.js'), 'utf8') : ''
+    if (/nearestFreeUnclaimed\(nominal\.cx, nominal\.cz\)/.test(ags))
       ok('spawnAgent places agents on nearest free UNCLAIMED cell')
     else bad('spawnAgent must use nearestFreeUnclaimed (no same-spot spawns)')
     // seated agents are anchored to their chair — never pushed by separation
@@ -721,6 +727,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     const src = readFileSync(P(f), 'utf8')
     const ssrc = existsSync(P('dashboard/web/seats.js')) ? readFileSync(P('dashboard/web/seats.js'), 'utf8') : ''
     const psrc = existsSync(P('dashboard/web/pathfinding.js')) ? readFileSync(P('dashboard/web/pathfinding.js'), 'utf8') : ''
+    const agsrc = existsSync(P('dashboard/web/agents.js')) ? readFileSync(P('dashboard/web/agents.js'), 'utf8') : ''
     // (a) seat pose resolver exists and derives the surface from catalog fit data
     const mPose = ssrc.match(/function seatPoseFor\([\s\S]*?\n  \}/)
     if (!mPose) bad('seats.js missing seatPoseFor() helper')
@@ -743,8 +750,8 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       else bad('seats.js seatSurfaceFor must use MODEL_BY_TYPE / SEAT_SURFACE_LOCAL (no re-inlined catalog)')
     }
     // (b) arriveAtGoal seat branch snaps to the pose and flags seatSnap
-    const mArr = src.match(/function arriveAtGoal\([\s\S]*?\n  \}/)
-    if (!mArr) bad('app.js missing arriveAtGoal()')
+    const mArr = agsrc.match(/function arriveAtGoal\([\s\S]*?\n  \}/)
+    if (!mArr) bad('agents.js missing arriveAtGoal()')
     else {
       const body = mArr[0]
       if (/goal\.kind === 'seat'/.test(body) && /OL\.seats\.arriveSeat\(agent, goal\)/.test(body))
@@ -779,7 +786,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ok('separateAgents exempts seatSnap agents alongside seated')
     else bad('separateAgents must skip seatSnap agents (not only state seated)')
     // (e) leaving the seat releases the snap: startWalk, goToSeat, updateAgent
-    const mWalk = src.match(/function startWalk\([\s\S]*?\n  \}/)
+    const mWalk = agsrc.match(/function startWalk\([\s\S]*?\n  \}/)
     if (mWalk && /releaseSeatSnap\(agent\)/.test(mWalk[0]))
       ok('startWalk releases the seat snap')
     else bad('startWalk must call releaseSeatSnap (task calls pull agents off seats)')
@@ -787,18 +794,18 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     if (mGo && /releaseSeatSnap\(agent\)/.test(mGo[0]))
       ok('seats.js goToSeat releases the seat snap (re-seat from another chair)')
     else bad('seats.js goToSeat must call releaseSeatSnap before re-routing')
-    if (/OL\.seats\.standUpOnSeatLoss\(agent\)/.test(src))
+    if (/OL\.seats\.standUpOnSeatLoss\(agent\)/.test(agsrc))
       ok("updateAgent's seated branch releases the snap via OL.seats.standUpOnSeatLoss")
     else bad("updateAgent's seated branch must call OL.seats.standUpOnSeatLoss on seat loss")
     const mLoss = ssrc.match(/function standUpOnSeatLoss\([\s\S]*?\n  \}/)
     if (mLoss && /releaseSeatSnap\(agent\)/.test(mLoss[0]) && /cellToWorld\(agent\.cx, agent\.cz\)/.test(mLoss[0]))
       ok('standUpOnSeatLoss releases the snap and re-grounds the mesh')
     else bad('standUpOnSeatLoss must releaseSeatSnap and re-ground the mesh on the agent cell')
-    if (/agent\.seatSnap && !\(agent\.state === 'seated'/.test(src))
+    if (/agent\.seatSnap && !\(agent\.state === 'seated'/.test(agsrc))
       ok('updateAgent invariant releases seatSnap outside seated / lobby-rest states')
     else bad('updateAgent must release seatSnap whenever the agent is no longer seated/resting')
     // (f) crew animation: seatStand agents stay idle, seated agents sit
-    const mCrew = src.match(/function crewActionFor\([\s\S]*?\n  \}/)
+    const mCrew = agsrc.match(/function crewActionFor\([\s\S]*?\n  \}/)
     if (mCrew && /agent\.seatStand\) return 'idle'/.test(mCrew[0]))
       ok('crewActionFor keeps pod-desk seatStand agents idle')
     else bad("crewActionFor must return 'idle' for seatStand agents")
@@ -1048,6 +1055,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   const af = `${PKG}/dashboard/web/app.js`
   if (existsSync(P(af))) {
     const asrc = readFileSync(P(af), 'utf8')
+    const agsrc = existsSync(P('dashboard/web/agents.js')) ? readFileSync(P('dashboard/web/agents.js'), 'utf8') : ''
     for (const [needle, label] of [
       ['function breakFollow(', 'breakFollow'],
       ['function updateCameraAnim(', 'updateCameraAnim'],
@@ -1094,11 +1102,11 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     }
     if (/OL\.camera\.tick\(dt\)/.test(asrc)) ok('main loop ticks camera anim + damping via OL.camera.tick(dt)')
     else bad('main loop must call OL.camera.tick(dt) (updateCameraAnim + applyDamping moved out)')
-    if (/if \(OL\.camera\.follow === a\) OL\.camera\.setFollow\(null\)/.test(asrc)
+    if (/if \(OL\.camera\.follow === a\) OL\.camera\.setFollow\(null\)/.test(agsrc)
         && /if \(selectedAgent\) OL\.camera\.setFollow\(followToggle\.checked \? selectedAgent : null\)/.test(asrc)
         && /followToggle\.checked = !!OL\.camera\.follow/.test(asrc))
       ok('follow arming/disarming + toggle sync route through OL.camera accessors')
-    else bad('despawnAgent/follow-toggle/syncFollowToggle must route through OL.camera follow/setFollow')
+    else bad('despawnAgent (agents.js) / follow-toggle / syncFollowToggle must route through OL.camera follow/setFollow')
     if (/OL\.camera\.follow !== null/.test(asrc)
         && /OL\.camera\.camFocused \? OL\.camera\.prevPreset : OL\.camera\.currentPreset/.test(asrc)
         && /OL\.camera\.camFocused = false/.test(asrc))
@@ -1116,6 +1124,11 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
 //     owns the agent-anchored chat/thinking bubble billboards + declutter;
 //     index.html loads both before app.js; app.js keeps only the wiring (init
 //     dep injection + bridges + boot), with zero inline seat/bubble code left.
+// 20) agents module (t_6c25ea5a) — agents.js (OL.agents) owns the agent
+//     lifecycle / movement / poses / role palette / name labels; index.html
+//     loads it after seats+bubbles and before app.js; app.js keeps only the
+//     wiring (init dep injection + bridges + loop tick), zero inline agent
+//     logic left. roster stays in app.js (T1.6b scope).
 {
   const sf = `${PKG}/dashboard/web/seats.js`
   const bf = `${PKG}/dashboard/web/bubbles.js`
@@ -1253,6 +1266,156 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     }
     if (/seats: \(\) => Object\.assign\(\{\}, OL\.seats\.seats\)/.test(asrc)) ok('debug bridge seats snapshot delegates to OL.seats.seats')
     else bad('debug bridge seats getter must read OL.seats.seats')
+  }
+}
+
+// 20) agents module (t_6c25ea5a) — agents.js (OL.agents) owns the agent
+//     lifecycle / movement / poses / role palette / name labels; index.html
+//     loads it after seats+bubbles and before app.js; app.js keeps only the
+//     wiring (init dep injection + bridges + loop tick), zero inline agent
+//     logic left. roster stays in app.js (T1.6b scope).
+{
+  const af = `${PKG}/dashboard/web/agents.js`
+  if (!existsSync(P(af))) bad(`missing ${af}`)
+  else {
+    try { execFileSync('node', ['--check', P(af)], { stdio: 'pipe' }); ok(`node --check ${af}`) }
+    catch (e) { bad(`node --check ${af}: ${(e.stderr || e.message).toString().trim()}`) }
+    const asrc = readFileSync(P(af), 'utf8')
+    if (/window\.OL = window\.OL \|\| \{\};/.test(asrc) && /OL\.agents = \(function \(\)/.test(asrc))
+      ok('agents.js is an OL.agents IIFE on the OL namespace')
+    else bad('agents.js must attach OL.agents as an IIFE (T1.1 module pattern)')
+    for (const [needle, label] of [
+      ['function init', 'init (scene + movement + seat/bubble/camera dependency injection)'],
+      ['const agents = []', 'agents store'],
+      ['const ROLE_COLORS = {', 'role palette'],
+      ['function roleKey', 'roleKey (palette key)'],
+      ['function roleColorFor', 'roleColorFor (palette lookup)'],
+      ['const CHAT_LINES = [', 'chat lines'],
+      ['function makeAgentMesh', 'makeAgentMesh (agent mesh)'],
+      ['function makeNameLabel', 'makeNameLabel (3D name label)'],
+      ['function makeRoleRing', 'makeRoleRing (role ring)'],
+      ['function crewActionFor', 'crewActionFor (crew pose selector)'],
+      ['function updateCrewAnim', 'updateCrewAnim (crew animation)'],
+      ['function applyCrewModel', 'applyCrewModel (crew model swap)'],
+      ['function labelEntry', 'labelEntry (shared label factory)'],
+      ['function updateAgentIdentity', 'updateAgentIdentity (label/role sync)'],
+      ['function spawnAgent', 'spawnAgent'],
+      ['function despawnAgent', 'despawnAgent'],
+      ['function popBlockedAgents', 'popBlockedAgents (blocked spawn pop)'],
+      ['function startWalk', 'startWalk (walk initiation)'],
+      ['function arriveAtGoal', 'arriveAtGoal (arrival handling)'],
+      ['function repathAgent', 'repathAgent (repathing)'],
+      ['function intentFor', 'intentFor (idle intent selection)'],
+      ['const DOOR_VISIT_CHANCE', 'door visit chance'],
+      ['function doorGoalFor', 'doorGoalFor'],
+      ['function scheduleDoorClose', 'scheduleDoorClose'],
+      ['function updateDoorClosers', 'updateDoorClosers'],
+      ['function ambientChat', 'ambientChat'],
+      ['function lerpAngle', 'lerpAngle'],
+      ['function cellTouchingItem', 'cellTouchingItem (occupant probe)'],
+      ['const WRITING_RE', 'WRITING_RE (writing-task regex)'],
+    ]) {
+      if (asrc.includes(needle)) ok(`agents.js defines ${label}`)
+      else bad(`agents.js missing ${label}`)
+    }
+    if (/window\.OfficeRolePalette = ROLE_COLORS/.test(asrc))
+      ok('agents.js still publishes window.OfficeRolePalette (source.js dep)')
+    else bad('agents.js must keep publishing window.OfficeRolePalette')
+    for (const [needle, label] of [
+      ['OL.bubbles.setBubble(', 'bubbles setBubble dep'],
+      ['OL.bubbles.tickBubbles(', 'bubbles tick dep'],
+      ['OL.bubbles.removeAgentBubbles(', 'bubbles removal dep'],
+      ['OL.seats.seatGoalFor(', 'seats seatGoalFor dep'],
+      ['OL.seats.seatCellFor(', 'seats seatCellFor dep'],
+      ['OL.seats.arriveSeat(', 'seats arriveSeat dep'],
+      ['OL.seats.snapLoungeSofa(', 'seats snapLoungeSofa dep'],
+      ['OL.seats.releaseSeatSnap(', 'seats releaseSeatSnap dep'],
+      ['OL.seats.standUpOnSeatLoss(', 'seats standUpOnSeatLoss dep'],
+      ['OL.seats.SEAT_WALK_MUL', 'seats SEAT_WALK_MUL dep'],
+      ['OL.camera.follow', 'camera follow dep'],
+      ['nearestFreeUnclaimed(', 'pathfinding nearestFreeUnclaimed dep'],
+    ]) {
+      if (asrc.includes(needle)) ok(`agents.js coordinates via ${label}`)
+      else bad(`agents.js must use ${label} (no duplicated logic)`)
+    }
+  }
+  const ih = `${PKG}/dashboard/web/index.html`
+  const html = existsSync(P(ih)) ? readFileSync(P(ih), 'utf8') : ''
+  const iApp = html.indexOf('src="app.js"')
+  const iAg = html.indexOf('src="agents.js"')
+  const iSeats = html.indexOf('src="seats.js"')
+  const iBub = html.indexOf('src="bubbles.js"')
+  if (iAg > -1 && iApp > -1 && iAg < iApp) ok('index.html loads agents.js before app.js')
+  else bad('index.html must load agents.js (OL.agents) before app.js')
+  if (iAg > -1 && iSeats > -1 && iSeats < iAg) ok('index.html loads seats.js before agents.js')
+  else bad('index.html must load seats.js before agents.js (T1.5 order)')
+  if (iAg > -1 && iBub > -1 && iBub < iAg) ok('index.html loads bubbles.js before agents.js')
+  else bad('index.html must load bubbles.js before agents.js (T1.5 order)')
+  const pf = `${PKG}/dashboard/web/app.js`
+  if (existsSync(P(pf))) {
+    const psrc = readFileSync(P(pf), 'utf8')
+    for (const [needle, label] of [
+      ['function spawnAgent(', 'spawnAgent'],
+      ['function despawnAgent(', 'despawnAgent'],
+      ['function popBlockedAgents(', 'popBlockedAgents'],
+      ['function makeAgentMesh(', 'makeAgentMesh'],
+      ['function updateAgent(', 'updateAgent'],
+      ['function updateAgentIdentity(', 'updateAgentIdentity'],
+      ['function arriveAtGoal(', 'arriveAtGoal'],
+      ['function startWalk(', 'startWalk'],
+      ['function intentFor(', 'intentFor'],
+      ['function repathAgent(', 'repathAgent'],
+      ['function doorGoalFor(', 'doorGoalFor'],
+      ['function scheduleDoorClose(', 'scheduleDoorClose'],
+      ['function updateDoorClosers(', 'updateDoorClosers'],
+      ['function ambientChat(', 'ambientChat'],
+      ['function lerpAngle(', 'lerpAngle'],
+      ['function makeNameLabel(', 'makeNameLabel'],
+      ['function makeRoleRing(', 'makeRoleRing'],
+      ['function crewActionFor(', 'crewActionFor'],
+      ['function updateCrewAnim(', 'updateCrewAnim'],
+      ['function applyCrewModel(', 'applyCrewModel'],
+      ['function labelEntry(', 'labelEntry'],
+      ['function cellTouchingItem(', 'cellTouchingItem'],
+      ['const ROLE_COLORS = {', 'role palette'],
+      ['const CHAT_LINES = [', 'chat lines'],
+      ['const DOOR_VISIT_CHANCE', 'door visit chance'],
+      ['const WRITING_RE = /', 'WRITING_RE'],
+    ]) {
+      if (!psrc.includes(needle)) ok(`app.js no longer inlines ${label}`)
+      else bad(`app.js must not inline ${label} (moved to agents.js, t_6c25ea5a)`)
+    }
+    if (/OL\.agents\.init\(\{/.test(psrc) && /const agents = OL\.agents\.agents;/.test(psrc)
+        && /OL\.pathfinding\.setAgents\(agents\);/.test(psrc))
+      ok('app.js injects deps into OL.agents and shares the agents array with OL.pathfinding')
+    else bad('app.js must call OL.agents.init({...}), share OL.agents.agents and pass it to OL.pathfinding.setAgents')
+    for (const [needle, label] of [
+      ['const agents = OL.agents.agents', 'agents array'],
+      ['const roleKey = OL.agents.roleKey', 'roleKey bridge'],
+      ['const ROLE_COLORS = OL.agents.ROLE_COLORS', 'role palette bridge'],
+      ['const roleColorFor = OL.agents.roleColorFor', 'roleColorFor bridge'],
+      ['const labelEntry = OL.agents.labelEntry', 'labelEntry bridge'],
+      ['const spawnAgent = OL.agents.spawnAgent', 'spawnAgent bridge'],
+      ['const despawnAgent = OL.agents.despawnAgent', 'despawnAgent bridge'],
+      ['const popBlockedAgents = OL.agents.popBlockedAgents', 'popBlockedAgents bridge'],
+      ['const updateAgent = OL.agents.updateAgent', 'updateAgent bridge'],
+      ['const updateAgentIdentity = OL.agents.updateAgentIdentity', 'updateAgentIdentity bridge'],
+      ['const startWalk = OL.agents.startWalk', 'startWalk bridge'],
+      ['const arriveAtGoal = OL.agents.arriveAtGoal', 'arriveAtGoal bridge'],
+      ['const doorGoalFor = OL.agents.doorGoalFor', 'doorGoalFor bridge'],
+      ['const ambientChat = OL.agents.ambientChat', 'ambientChat bridge'],
+      ['const updateDoorClosers = OL.agents.updateDoorClosers', 'updateDoorClosers bridge'],
+      ['const cellTouchingItem = OL.agents.cellTouchingItem', 'cellTouchingItem bridge'],
+      ['const applyCrewModel = OL.agents.applyCrewModel', 'applyCrewModel bridge'],
+    ]) {
+      if (psrc.includes(needle)) ok(`app.js bridges ${label}`)
+      else bad(`app.js must bridge ${label}`)
+    }
+    if (/function syncAgentsToRoster\(/.test(psrc)) ok('roster wiring stays in app.js (T1.6b scope)')
+    else bad('syncAgentsToRoster must stay in app.js until T1.6b')
+    if (/function crewNameFor\(/.test(psrc) && /function loadCrew\(/.test(psrc))
+      ok('crew name/assignment loaders stay in app.js (roster-adjacent, T1.6b scope)')
+    else bad('crewNameFor/loadCrew must stay in app.js until T1.6b')
   }
 }
 
