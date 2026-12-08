@@ -404,16 +404,19 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     else bad('index.html must load objects.js before app.js')
   }
   const asrc = readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8')
-  for (const fn of ['renderObjectsPanel', 'validateObjectConfig', 'applyObjectsDraft', 'setObjectsView', 'noteToolName', 'observedToolOptions', 'copyObjectsJson']) {
-    if (asrc.includes(`function ${fn}`)) ok(`app.js defines ${fn}`)
-    else bad(`app.js missing ${fn} (objects editor)`)
+  const uisrc = readFileSync(P(`${PKG}/dashboard/web/ui.js`), 'utf8')
+  for (const fn of ['renderObjectsPanel', 'validateObjectConfig', 'applyObjectsDraft', 'setObjectsView', 'observedToolOptions', 'copyObjectsJson']) {
+    if (uisrc.includes(`function ${fn}`)) ok(`ui.js defines ${fn}`)
+    else bad(`ui.js missing ${fn} (objects editor)`)
   }
+  if (asrc.includes('function noteToolName')) ok('app.js defines noteToolName (event tool tracking)')
+  else bad('app.js missing noteToolName (event tool tracking)')
   if (asrc.includes("t.tagName === 'SELECT'")) ok('app.js inTextField covers SELECT (editor inputs keep typing)')
   else bad('inTextField must treat SELECT as a text field')
   if (asrc.includes('noteToolName(d.tool)')) ok('app.js feeds tool.start names into the editor dropdown')
   else bad('tool.start must call noteToolName')
-  if (asrc.includes('configOverrideKey')) ok('app.js reads the override key via the objects.js API')
-  else bad('app.js must use the configOverrideKey API (no duplicated key literal)')
+  if (uisrc.includes('configOverrideKey')) ok('ui.js reads the override key via the objects.js API')
+  else bad('ui.js must use the configOverrideKey API (no duplicated key literal)')
   const osrc = readFileSync(P(`${PKG}/dashboard/web/objects.js`), 'utf8')
   if (osrc.includes('configOverrideKey: () => OVERRIDE_KEY')) ok('objects.js exposes configOverrideKey')
   else bad('objects.js must expose configOverrideKey')
@@ -476,6 +479,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   const appF = P('dashboard/web/app.js')
   if (existsSync(appF)) {
     const src = readFileSync(appF, 'utf8')
+    const uisrc = readFileSync(P(`${PKG}/dashboard/web/ui.js`), 'utf8')
     for (const [needle, label] of [
       ['function agentKeyFor', 'agentKeyFor (single-source assignment key)'],
       ['function crewAssignmentFor', 'crewAssignmentFor (overlay-over-file lookup)'],
@@ -495,8 +499,8 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ok('crewNameFor resolves assignment → CREW_CAST[roleKey] → CREW_NAMES[i % len]')
     else bad('crewNameFor must resolve assignment → CREW_CAST[roleKey] → CREW_NAMES[i % len] in one place')
     // dropdown options come from the catalog scan, never a hardcoded list
-    if (/crewSel\.replaceChildren/.test(src) && /crewKnownNames\(\)/.test(src) && /Default \(role/.test(src))
-      ok('roster/settings picker is catalog-driven with a leading "Default (role)" entry')
+    if (/crewSel\.replaceChildren/.test(uisrc) && /crewKnownNames\(\)/.test(uisrc) && /Default \(role/.test(uisrc))
+      ok('roster/settings picker (ui.js) is catalog-driven with a leading "Default (role)" entry')
     else bad('roster/settings picker must build options from crewKnownNames() with a Default (role) entry')
     // assignments are validated against the catalog at load (unknown names fall through)
     if (/crewCatalogNames\.indexOf\(assigned\) >= 0/.test(src))
@@ -519,7 +523,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       if (src.includes(needle)) ok(`app.js defines ${label}`)
       else bad(`app.js missing ${label}`)
     }
-    if (/crewSel\.onchange[\s\S]{0,600}queueCrewSave\(\)/.test(src))
+    if (/crewSel\.onchange[\s\S]{0,600}queueCrewSave\(\)/.test(uisrc))
       ok('dropdown change queues the debounced save (no per-change direct write)')
     else bad('crewSel.onchange must call queueCrewSave() (debounced write)')
     // the persisted document keeps the full {version:1, assignments} shape
@@ -628,6 +632,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     const asrc = readFileSync(P(app), 'utf8')
     const camf = `${PKG}/dashboard/web/camera.js`
     const csrc = existsSync(P(camf)) ? readFileSync(P(camf), 'utf8') : ''
+    const uisrc = readFileSync(P(`${PKG}/dashboard/web/ui.js`), 'utf8')
     // (a) the helper exists and actually frees the camera + syncs the toggle UI
     const defM = csrc.match(/function breakFollow\(\) \{([\s\S]*?)\n  \}/)
     if (!defM) bad('camera.js missing breakFollow() helper')
@@ -661,8 +666,8 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     else bad('camera.js focusAgent must keep arming followAgent when follow=true')
     if (/\} else if \(followAgent\) \{/.test(csrc)) ok('camera.js render loop still re-seats the camera on the followed agent')
     else bad('camera.js updateCameraAnim must keep its followAgent re-seat branch')
-    if (/followToggle\.checked \? selectedAgent : null/.test(asrc)) ok('app.js follow toggle still arms/disarms follow directly')
-    else bad('app.js follow-toggle change handler must be intact')
+    if (/followToggle\.checked \? selectedAgent : null/.test(uisrc)) ok('ui.js follow toggle still arms/disarms follow directly')
+    else bad('ui.js follow-toggle change handler must be intact')
   }
 }
 
@@ -1056,6 +1061,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   if (existsSync(P(af))) {
     const asrc = readFileSync(P(af), 'utf8')
     const agsrc = existsSync(P('dashboard/web/agents.js')) ? readFileSync(P('dashboard/web/agents.js'), 'utf8') : ''
+    const uisrc = existsSync(P('dashboard/web/ui.js')) ? readFileSync(P('dashboard/web/ui.js'), 'utf8') : ''
     for (const [needle, label] of [
       ['function breakFollow(', 'breakFollow'],
       ['function updateCameraAnim(', 'updateCameraAnim'],
@@ -1103,13 +1109,13 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     if (/OL\.camera\.tick\(dt\)/.test(asrc)) ok('main loop ticks camera anim + damping via OL.camera.tick(dt)')
     else bad('main loop must call OL.camera.tick(dt) (updateCameraAnim + applyDamping moved out)')
     if (/if \(OL\.camera\.follow === a\) OL\.camera\.setFollow\(null\)/.test(agsrc)
-        && /if \(selectedAgent\) OL\.camera\.setFollow\(followToggle\.checked \? selectedAgent : null\)/.test(asrc)
-        && /followToggle\.checked = !!OL\.camera\.follow/.test(asrc))
+        && /if \(selectedAgent\) OL\.camera\.setFollow\(followToggle\.checked \? selectedAgent : null\)/.test(uisrc)
+        && /followToggle\.checked = !!OL\.camera\.follow/.test(uisrc))
       ok('follow arming/disarming + toggle sync route through OL.camera accessors')
     else bad('despawnAgent (agents.js) / follow-toggle / syncFollowToggle must route through OL.camera follow/setFollow')
-    if (/OL\.camera\.follow !== null/.test(asrc)
-        && /OL\.camera\.camFocused \? OL\.camera\.prevPreset : OL\.camera\.currentPreset/.test(asrc)
-        && /OL\.camera\.camFocused = false/.test(asrc))
+    if (/OL\.camera\.follow !== null/.test(uisrc)
+        && /OL\.camera\.camFocused \? OL\.camera\.prevPreset : OL\.camera\.currentPreset/.test(uisrc)
+        && /OL\.camera\.camFocused = false/.test(uisrc))
       ok('handleEscape reads/writes camera focus + preset state via OL.camera accessors')
     else bad('handleEscape must use OL.camera follow/camFocused/currentPreset/prevPreset accessors')
     if (/camState: OL\.camera\.camState/.test(asrc) && /setCamera: OL\.camera\.setCamera,/.test(asrc)
@@ -1504,6 +1510,156 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       if (psrc.includes(needle)) ok(`app.js bridges ${label}`)
       else bad(`app.js must bridge ${label}`)
     }
+  }
+}
+
+// 22) T1.7a — ui.js extraction: panel / design-catalog / objects-editor /
+//     status UI lives in dashboard/web/ui.js as OL.ui (loaded after roster.js,
+//     before app.js); app.js keeps the wiring + bridges only.
+{
+  const uif = `${PKG}/dashboard/web/ui.js`
+  if (!existsSync(P(uif))) bad(`missing ${uif}`)
+  else {
+    try { execFileSync('node', ['--check', P(uif)], { stdio: 'pipe' }); ok(`node --check ${uif}`) }
+    catch (e) { bad(`node --check ${uif}: ${(e.stderr || e.message).toString().trim()}`) }
+    const uisrc = readFileSync(P(uif), 'utf8')
+    const asrc = readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8')
+    const html = readFileSync(P(`${PKG}/dashboard/web/index.html`), 'utf8')
+    if (uisrc.includes('window.OL = window.OL || {};') && uisrc.includes('OL.ui = (function ()'))
+      ok('ui.js is an OL.ui IIFE on the OL namespace')
+    else bad('ui.js must attach OL.ui as an IIFE (T1 module pattern)')
+    for (const [needle, label] of [
+      ['function init(d)', 'init (dependency injection)'],
+      ['function boot()', 'boot (listener + timer wiring)'],
+      ['function openMenu(', 'openMenu'],
+      ['function closeMenu(', 'closeMenu'],
+      ['function refreshMenu(', 'refreshMenu (agent rail)'],
+      ['function renderItemInspector(', 'renderItemInspector'],
+      ['function openItemInspector(', 'openItemInspector'],
+      ['function itemTypeLabel(', 'itemTypeLabel'],
+      ['function renderKanban(', 'renderKanban'],
+      ['function renderTaskDetail(', 'renderTaskDetail'],
+      ['function toggleKanban(', 'toggleKanban'],
+      ['function toggleMessages(', 'toggleMessages'],
+      ['function handleEscape(', 'handleEscape'],
+      ['function handleRailNavKey(', 'handleRailNavKey (rail keyboard nav)'],
+      ['function toggleShortcuts(', 'toggleShortcuts'],
+      ['function syncFollowToggle(', 'syncFollowToggle'],
+      ['function renderStatusSub(', 'renderStatusSub'],
+      ['function updateClock(', 'updateClock'],
+      ['function renderPluginStatus(', 'renderPluginStatus'],
+      ['function handleApiStatus(', 'handleApiStatus'],
+      ['function setObjectsView(', 'setObjectsView'],
+      ['function validateObjectConfig(', 'validateObjectConfig'],
+      ['function applyObjectsDraft(', 'applyObjectsDraft'],
+      ['function copyObjectsJson(', 'copyObjectsJson'],
+      ['function observedToolOptions(', 'observedToolOptions'],
+      ['function renderObjectsPanel(', 'renderObjectsPanel'],
+      ['function catalogCategories(', 'catalogCategories'],
+      ['function renderModelList(', 'renderModelList'],
+      ['function clickModel(', 'clickModel'],
+      ['function maybeCoach(', 'maybeCoach'],
+      ['function railNavRows(', 'railNavRows'],
+      ['function syncRailNav(', 'syncRailNav'],
+      ['function railOn(', 'railOn'],
+      ['function escHtml(', 'escHtml'],
+      ['function getSelectedAgent(', 'getSelectedAgent accessor'],
+      ['function setSelectedAgent(', 'setSelectedAgent accessor'],
+      ['function getRailOpen(', 'getRailOpen accessor'],
+      ['function getRailTab(', 'getRailTab accessor'],
+      ['function getRailNavIndex(', 'getRailNavIndex accessor'],
+      ['function getObjectsView(', 'getObjectsView accessor'],
+      ['function getObjectsDraftRaw(', 'getObjectsDraftRaw accessor'],
+      ['const KANBAN_COLS =', 'KANBAN_COLS'],
+    ]) {
+      if (uisrc.includes(needle)) ok(`ui.js defines ${label}`)
+      else bad(`ui.js must define ${label}`)
+    }
+    for (const needle of [
+      'function openMenu(', 'function closeMenu(', 'function refreshMenu(',
+      'function renderItemInspector(', 'function openItemInspector(', 'function itemTypeLabel(',
+      'function renderKanban(', 'function renderTaskDetail(', 'function toggleKanban(',
+      'function toggleMessages(', 'function handleEscape(', 'function toggleShortcuts(',
+      'function syncFollowToggle(', 'function renderStatusSub(', 'function updateClock(',
+      'function renderPluginStatus(', 'function handleApiStatus(', 'function setObjectsView(',
+      'function validateObjectConfig(', 'function applyObjectsDraft(', 'function copyObjectsJson(',
+      'function observedToolOptions(', 'function renderObjectsPanel(', 'function catalogCategories(',
+      'function renderModelList(', 'function clickModel(', 'function maybeCoach(',
+      'function escHtml(', 'function sendTalkInstruction(', 'function fmtElapsed(',
+      'let selectedAgent', 'let inspectedItemId', 'let railOpen', 'let railTab',
+      'let railNavIndex', 'let shortcutsOpen', 'let coachVisible', 'let activeCategory',
+      'let catalogSearch', 'let objectsView', 'let objectsDraft', 'const KANBAN_COLS = [',
+    ]) {
+      if (!asrc.includes(needle)) ok(`app.js no longer inlines ${needle}`)
+      else bad(`app.js must not inline ${needle} (moved to ui.js)`)
+    }
+    for (const [needle, label] of [
+      ['OL.ui.init({', 'OL.ui dependency injection'],
+      ['getKanbanTasks: () => kanbanTasks', 'kanbanTasks getter injection'],
+      ['getSysopName: () => SYSOP_NAME', 'SYSOP_NAME getter injection'],
+      ['getHandoffAnim: () => handoffAnim', 'handoffAnim getter injection'],
+      ['getCrewUserAssignments: () => crewUserAssignments', 'crewUserAssignments getter injection'],
+      ['isDesignMode: () => designMode', 'designMode getter injection'],
+      ['setPendingType: (t) => { pendingType = t; }', 'pendingType setter injection'],
+      ['setPendingRot: (r) => { pendingRot = r; }', 'pendingRot setter injection'],
+      ['seenTools: () => seenToolNames', 'seenToolNames getter injection'],
+      ['const openMenu = OL.ui.openMenu', 'openMenu bridge'],
+      ['const refreshMenu = OL.ui.refreshMenu', 'refreshMenu bridge'],
+      ['const renderItemInspector = OL.ui.renderItemInspector', 'renderItemInspector bridge'],
+      ['const renderKanban = OL.ui.renderKanban', 'renderKanban bridge'],
+      ['const toggleKanban = OL.ui.toggleKanban', 'toggleKanban bridge'],
+      ['const toggleMessages = OL.ui.toggleMessages', 'toggleMessages bridge'],
+      ['const handleEscape = OL.ui.handleEscape', 'handleEscape bridge'],
+      ['const handleRailNavKey = OL.ui.handleRailNavKey', 'handleRailNavKey bridge'],
+      ['const syncFollowToggle = OL.ui.syncFollowToggle', 'syncFollowToggle bridge'],
+      ['const renderStatusSub = OL.ui.renderStatusSub', 'renderStatusSub bridge'],
+      ['const updateClock = OL.ui.updateClock', 'updateClock bridge'],
+      ['const renderPluginStatus = OL.ui.renderPluginStatus', 'renderPluginStatus bridge'],
+      ['const handleApiStatus = OL.ui.handleApiStatus', 'handleApiStatus bridge'],
+      ['const openItemInspector = OL.ui.openItemInspector', 'openItemInspector bridge'],
+      ['const itemTypeLabel = OL.ui.itemTypeLabel', 'itemTypeLabel bridge'],
+      ['const setObjectsView = OL.ui.setObjectsView', 'setObjectsView bridge'],
+      ['const validateObjectConfig = OL.ui.validateObjectConfig', 'validateObjectConfig bridge'],
+      ['const applyObjectsDraft = OL.ui.applyObjectsDraft', 'applyObjectsDraft bridge'],
+      ['const maybeCoach = OL.ui.maybeCoach', 'maybeCoach bridge'],
+      ['const railNavRows = OL.ui.railNavRows', 'railNavRows bridge'],
+      ['const syncRailNav = OL.ui.syncRailNav', 'syncRailNav bridge'],
+      ['const railOn = OL.ui.railOn', 'railOn bridge'],
+      ['const KANBAN_COLS = OL.ui.KANBAN_COLS', 'KANBAN_COLS bridge'],
+      ['const getSelectedAgent = OL.ui.getSelectedAgent', 'getSelectedAgent bridge'],
+      ['const setSelectedAgent = OL.ui.setSelectedAgent', 'setSelectedAgent bridge'],
+      ['const getRailOpen = OL.ui.getRailOpen', 'getRailOpen bridge'],
+      ['const getRailTab = OL.ui.getRailTab', 'getRailTab bridge'],
+      ['const getRailNavIndex = OL.ui.getRailNavIndex', 'getRailNavIndex bridge'],
+      ['const getObjectsView = OL.ui.getObjectsView', 'getObjectsView bridge'],
+      ['const getObjectsDraftRaw = OL.ui.getObjectsDraftRaw', 'getObjectsDraftRaw bridge'],
+      ['getSelectedAgent: OL.ui.getSelectedAgent', 'agents.init uses the ui accessor'],
+      ['if (handleRailNavKey(e)) return;', 'keydown delegates rail nav to ui.js'],
+      ['OL.ui.boot();', 'bootstrap calls OL.ui.boot()'],
+    ]) {
+      if (asrc.includes(needle)) ok(`app.js ${label}`)
+      else bad(`app.js must ${label}`)
+    }
+    for (const needle of [
+      'getSelectedAgent: () => selectedAgent', 'getRailOpen: () => railOpen',
+      'railOpen: () => railOpen', 'railTab: () => railTab', 'railNavIndex: () => railNavIndex',
+      'objectsView: () => objectsView',
+    ]) {
+      if (!asrc.includes(needle)) ok(`app.js no longer closes over ${needle}`)
+      else bad(`app.js must route ${needle} through the ui.js accessors`)
+    }
+    for (const needle of ['function crewAssignmentFor(', 'let crewUserAssignments', 'function loadCrew(']) {
+      if (asrc.includes(needle)) ok(`app.js keeps ${needle}`)
+      else bad(`app.js must keep ${needle} (crew logic stays)`)
+    }
+    if (uisrc.includes('function noteToolName')) bad('ui.js must not define noteToolName (event handling stays in app.js)')
+    else ok('ui.js leaves noteToolName in app.js')
+    const iRoster = html.indexOf('<script src="roster.js"></script>')
+    const iUi = html.indexOf('<script src="ui.js"></script>')
+    const iApp = html.indexOf('<script src="app.js"></script>')
+    if (iUi !== -1 && iRoster !== -1 && iApp !== -1 && iRoster < iUi && iUi < iApp)
+      ok('index.html loads ui.js after roster.js and before app.js')
+    else bad('index.html must load ui.js between roster.js and app.js')
   }
 }
 
