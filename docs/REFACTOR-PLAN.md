@@ -94,7 +94,10 @@ web/
   `OL.pathfinding.Separation` — claim registry (`isCellClaimed`/`nearestFreeUnclaimed`),
   seated/seatSnap exclusion (`excludes`), per-frame pass (`apply`) + furniture-safe `nudge`.
 - `BubbleAnchor` — every bubble is bound to an agent ref + offset, updated per frame;
-  occlusion raycast shared.
+  occlusion raycast shared. Landed in T2.3 (t_9c0163d6): `OL.bubbles.BubbleAnchor` —
+  `bind(target, offsetY)` stamps every bubble record with an entity-referenceable target
+  (future: user persona), `worldPos()` resolves anchors per frame, and wall occlusion runs
+  as one shared per-frame pass (`anchorPass` → `visibleAt`), never per bubble.
 - `CameraMode` — `orbit` vs `follow`; any user pointer/drag input flips follow→orbit
   automatically (formalizes the camera-lock fix).
 - `ObjectInteraction` — tools→objects routing with a first-wins claim contract.

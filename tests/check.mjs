@@ -1820,5 +1820,67 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   else bad('loop() must keep separateAgents() right after the updateAgent forEach')
 }
 
+// 26) T2.3 — BubbleAnchor contract (t_9c0163d6): every bubble is bound to an
+//     entity target + offset — OL.bubbles.BubbleAnchor.bind(target, offsetY)
+//     is stamped on every record in setBubble — and anchors resolve per frame
+//     through BubbleAnchor.worldPos inside the single shared anchorPass()
+//     (one wall raycast per anchor per frame via visibleAt, never per bubble).
+//     Records without a resolvable anchor are hidden, never placed, so floating
+//     bubbles cannot recur. Formalizes t_8f11daaf.
+{
+  const bf = `${PKG}/dashboard/web/bubbles.js`
+  if (!existsSync(P(bf))) bad(`missing ${bf}`)
+  else {
+    const bsrc = readFileSync(P(bf), 'utf8')
+    const mAnch = bsrc.match(/const BubbleAnchor = \{[\s\S]*?\n  \};/)
+    if (!mAnch) bad('bubbles.js missing the BubbleAnchor contract')
+    else {
+      for (const needle of ['LIFT: BUBBLE_LIFT', 'bind(target, offsetY)', 'worldPos(anchor, out)']) {
+        if (mAnch[0].includes(needle)) ok(`BubbleAnchor interface exposes ${needle}`)
+        else bad(`BubbleAnchor must expose ${needle}`)
+      }
+      if (/anchor\.target\.label \|\| anchor\.target/.test(mAnch[0]))
+        ok('BubbleAnchor targets are entity-referenceable (label seam for future personas)')
+      else bad('BubbleAnchor must resolve via anchor.target (entity reference), not a copied position')
+      if (/out\.y \+= anchor\.offsetY/.test(mAnch[0]))
+        ok('BubbleAnchor.worldPos applies the bound offset per frame')
+      else bad('BubbleAnchor.worldPos must apply anchor.offsetY to the live target position')
+    }
+    if (/const BUBBLE_LIFT = 0\.58;/.test(bsrc)) ok('BubbleAnchor reference lift pinned at 0.58 world units')
+    else bad('BUBBLE_LIFT must stay 0.58 (the t_8f11daaf reference anchor lift)')
+    if (/BubbleAnchor: BubbleAnchor/.test(bsrc)) ok('OL.bubbles exports BubbleAnchor')
+    else bad('OL.bubbles must export BubbleAnchor')
+    const mSet = bsrc.match(/function setBubble\(agent[\s\S]*?\n  \}/)
+    if (mSet && /rec\.anchor = BubbleAnchor\.bind\(agent\);/.test(mSet[0]))
+      ok('setBubble binds every bubble record to its agent (anchor stamped on create + reuse)')
+    else bad('setBubble must stamp rec.anchor = BubbleAnchor.bind(agent) on every record')
+    const mPass = bsrc.match(/function anchorPass\(\) \{[\s\S]*?\n    \}/)
+    if (!mPass) bad('bubbles.js missing the shared anchorPass()')
+    else {
+      if (/row\.label = visibleAt\(a\.label\.position\);/.test(mPass[0]))
+        ok('anchorPass resolves label anchors per frame')
+      else bad('anchorPass must resolve label anchors via visibleAt')
+      if (/BubbleAnchor\.worldPos\(list\[0\]\.anchor, _anchorV\)/.test(mPass[0]) && /row\.bubble = visibleAt\(_anchorV\);/.test(mPass[0]))
+        ok('anchorPass resolves bubble anchors through the BubbleAnchor contract (once per agent)')
+      else bad('anchorPass must resolve bubble anchors via BubbleAnchor.worldPos, once per agent')
+      if (/if \(list\.length && list\[0\]\.anchor\)/.test(mPass[0]))
+        ok('unanchored bubble records get no anchor entry (hidden, never placed)')
+      else bad('anchorPass must gate bubble anchors on list[0].anchor (no floating bubbles)')
+    }
+    const nOccl = bsrc.split('occludedByWall(').length - 1
+    const nVis = bsrc.split('visibleAt(').length - 1
+    if (nOccl === 2 && nVis === 3)
+      ok('wall occlusion is shared: occludedByWall has one call site, visibleAt only inside anchorPass')
+    else bad(`occlusion must be shared: expected 2 occludedByWall( sites and 3 visibleAt( sites, got ${nOccl}/${nVis}`)
+    const mRel = bsrc.match(/function relayout\(\) \{[\s\S]*?\n    \}/)
+    if (mRel && /anchorPass\(\);/.test(mRel[0]) && /_anchorRows\.forEach/.test(mRel[0]))
+      ok('relayout() runs the shared anchorPass each frame and collects labels + bubbles from its rows')
+    else bad('relayout() must run anchorPass() and consume _anchorRows for both label and bubble collection')
+    if (/it\.px = it\.cx;\s*\n\s*it\.py = it\.cy;\s*\n\s*it\.placed = true;/.test(bsrc))
+      ok('bubble placement is pinned to the anchor screen position (no declutter slide)')
+    else bad('bubble placement must stay pinned to the anchor (it.px = it.cx / it.py = it.cy)')
+  }
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')

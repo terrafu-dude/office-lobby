@@ -88,6 +88,7 @@ OL.bubbles = (function () {
       rec = { div: makeBubble(), text: '', kind: 'thinking', timer: 0 };
       agent.bubbles.push(rec);
     }
+    rec.anchor = BubbleAnchor.bind(agent);
     rec.text = text;
     rec.kind = kind;
     rec.live = !!live;
@@ -129,6 +130,20 @@ OL.bubbles = (function () {
     agent.bubbles = [];
   }
 
+  const BUBBLE_LIFT = 0.58;
+  const BubbleAnchor = {
+    LIFT: BUBBLE_LIFT,
+    bind(target, offsetY) {
+      return { target: target, offsetY: offsetY == null ? BUBBLE_LIFT : offsetY };
+    },
+    worldPos(anchor, out) {
+      const src = anchor.target.label || anchor.target;
+      out.copy(src.position);
+      out.y += anchor.offsetY;
+      return out;
+    },
+  };
+
   const _projV = new THREE.Vector3();
 
   // ---------- Bubble & label layout (shared 2D declutter) ----------
@@ -167,13 +182,28 @@ OL.bubbles = (function () {
   const updateBubbles = (() => {
     const L = { x: 0, y: 0, z: 0, viewZ: 0 };
     const _items = [];
-    function visibleAnchor(worldPos) {
+    const _anchorRows = [];
+    const _anchorV = new THREE.Vector3();
+    function visibleAt(worldPos) {
       projForLayout(worldPos, L);
-      if (L.viewZ > 0.02) return null;                                  // behind camera
-      if (L.z < -1 || L.z > 1 || L.x < 0 || L.x > window.innerWidth || L.y < 0 || L.y > window.innerHeight) return null; // off-frustum -> hide, not clamp
-      if (getRailOpen() && L.x > window.innerWidth - RAIL_W) return null;    // anchor behind the open rail
-      if (occludedByWall(worldPos)) return null;                        // behind a wall
+      if (L.viewZ > 0.02) return null;
+      if (L.z < -1 || L.z > 1 || L.x < 0 || L.x > window.innerWidth || L.y < 0 || L.y > window.innerHeight) return null;
+      if (getRailOpen() && L.x > window.innerWidth - RAIL_W) return null;
+      if (occludedByWall(worldPos)) return null;
       return { x: L.x, y: L.y };
+    }
+    function anchorPass() {
+      _anchorRows.length = 0;
+      agents.forEach(a => {
+        const list = (a.bubbles || []).filter(b => b.timer > 0);
+        const row = { a: a, list: list, label: null, bubble: null };
+        _anchorRows.push(row);
+        row.label = visibleAt(a.label.position);
+        if (list.length && list[0].anchor) {
+          BubbleAnchor.worldPos(list[0].anchor, _anchorV);
+          row.bubble = visibleAt(_anchorV);
+        }
+      });
     }
     // world-Y -> screen px gradient at a label's depth (sprite up axis).
     function labelLiftGrad(label) {
@@ -209,9 +239,11 @@ OL.bubbles = (function () {
       camera.updateProjectionMatrix();
       _items.length = 0;
       const placed = [];
+      anchorPass();
       // ---- collect labels ----
-      agents.forEach(a => {
-        const anc = visibleAnchor(a.label.position);
+      _anchorRows.forEach(row => {
+        const a = row.a;
+        const anc = row.label;
         const sel = a === getSelectedAgent();
         const d = a._labelDist;
         // distance fade (28 u hard, 16–28 ramp)
@@ -233,13 +265,13 @@ OL.bubbles = (function () {
         _items.push(li);
       });
       // ---- collect bubbles ----
-      agents.forEach(a => {
-        const list = (a.bubbles || []).filter(b => b.timer > 0);
+      _anchorRows.forEach(row => {
+        const a = row.a;
+        const list = row.list;
         // Project the label-top anchor ONCE per agent; stack each bubble's base
         // directly above the previous one in px (measured box heights + gap) so
         // stacked bubbles never fight each other for slots.
-        _projV.copy(a.label.position); _projV.y += 0.58;
-        const anc = visibleAnchor(_projV);
+        const anc = row.bubble;
         const d = a._labelDist;
         let op = 1;
         if (d > LABEL_FAR) op = 0; else if (d > LABEL_NEAR) op = 1 - (d - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR);
@@ -347,6 +379,7 @@ OL.bubbles = (function () {
 
   return {
     init: init,
+    BubbleAnchor: BubbleAnchor,
     makeBubble: makeBubble,
     clampBubbleText: clampBubbleText,
     setBubble: setBubble,
