@@ -2144,5 +2144,87 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   else bad('crew option sorting must be cached (crewSortedKnown)')
 }
 
+// 30) T3.2 — catalog lazy-load + dispose unused GLBs (t_287de362). The
+//     blocking boot-time art probe is gone; the manifest is the only sync
+//     fetch, model loads are async + deduped in flight, and every placed
+//     item owns (and disposes) its per-instance resources — placeholder
+//     boxes, screen tints — while shared catalog meshes stay in the cache.
+//     Crew GLBs are parse-cached with a retain/release ref count; the last
+//     release disposes their geometry/material/texture and evicts the cache.
+//     Pure optimization — every contract in sections 1–29 still holds.
+{
+  const csrc = readFileSync(P(`${PKG}/dashboard/web/catalog.js`), 'utf8')
+  // (a) lazy boot: no synchronous art probe, manifest is the only sync XHR
+  if (/probeCatalogArt/.test(csrc)) bad('catalog.js must drop the blocking probeCatalogArt boot probe')
+  else ok('catalog.js has no blocking boot-time art probe')
+  const syncOpens = csrc.match(/\.open\('GET',[^)]*,\s*false\)/g) || []
+  if (syncOpens.length === 1 && /catalog\.json/.test(syncOpens[0]))
+    ok('catalog.json is the only synchronous fetch (models load lazily)')
+  else bad(`catalog.js must have exactly one sync fetch (the manifest), found ${syncOpens.length}`)
+  // (b) art-missing fallback now hangs off the lazy load failure
+  if (/if \(!mesh\) \{ CATALOG_ART_OK = false; noteArtMissing\(\); return; \}/.test(csrc) && /function noteArtMissing\(\)/.test(csrc))
+    ok('the placeholder fallback fires when a lazy model load fails (noteArtMissing, warn-once)')
+  else bad('buildModelItem must set CATALOG_ART_OK=false + noteArtMissing() on load failure')
+  // (c) in-flight dedupe: N items of one type share ONE request; failures retry
+  if (/if \(MODEL_PENDING\[entry\.obj\]\) return MODEL_PENDING\[entry\.obj\]/.test(csrc) &&
+      /MODEL_PENDING\[entry\.obj\] = pending/.test(csrc) &&
+      (csrc.match(/delete MODEL_PENDING\[entry\.obj\]/g) || []).length === 2 &&
+      /if \(MODEL_CACHE\[entry\.obj\]\) return Promise\.resolve\(MODEL_CACHE\[entry\.obj\]\)/.test(csrc))
+    ok('loadModel dedupes in-flight requests per model type and clears the cache-hit path')
+  else bad('loadModel must dedupe via MODEL_PENDING (delete on both settle paths) + cache fast path')
+  // (d) per-instance resources are tagged, shared catalog meshes are not
+  for (const needle of [
+    'INSTANCE_DISPOSABLE.add(body.geometry)', 'INSTANCE_DISPOSABLE.add(bodyMat)',
+    'INSTANCE_DISPOSABLE.add(cap.geometry)', 'INSTANCE_DISPOSABLE.add(capMat)',
+    'INSTANCE_DISPOSABLE.add(tinted)',
+  ]) {
+    if (csrc.includes(needle)) ok(`catalog.js tags ${needle}`)
+    else bad(`catalog.js must ${needle} (placeholder + screen-tint resources are instance-owned)`)
+  }
+  // (e) disposeInstance exists, is exported, and ONLY disposes tagged resources
+  const mDI = csrc.match(/function disposeInstance\(root\) \{[\s\S]*?\n  \}/)
+  if (!mDI) bad('catalog.js missing disposeInstance')
+  else if (/disposeInstance: disposeInstance/.test(csrc) &&
+           /if \(o\.geometry && INSTANCE_DISPOSABLE\.has\(o\.geometry\)\) o\.geometry\.dispose\(\)/.test(mDI[0]) &&
+           !/o\.geometry\.dispose\(\)/.test(mDI[0].replace(/if \(o\.geometry && INSTANCE_DISPOSABLE\.has\(o\.geometry\)\) o\.geometry\.dispose\(\)/, '')))
+    ok('disposeInstance disposes only INSTANCE_DISPOSABLE-tagged resources (shared meshes survive)')
+  else bad('disposeInstance must be exported and guard every dispose on INSTANCE_DISPOSABLE.has()')
+  // (f) the placeholder is disposed when the real model swaps it in
+  if (/ph\.parent\.remove\(ph\);\s*\n\s*disposeInstance\(ph\)/.test(csrc))
+    ok('the placeholder group is disposed at model-swap time (no leak when art exists)')
+  else bad('buildModelItem must disposeInstance(ph) after removing the placeholder')
+  // (g) crew.js: parse cache + ref-counted retain/release
+  const crsrc = readFileSync(P(`${PKG}/dashboard/web/crew.js`), 'utf8')
+  if (/var LOADED = \{\}/.test(crsrc) && /if \(hit\) return Promise\.resolve\(hit\.model\)/.test(crsrc) &&
+      /LOADED\[url\] = \{ model: model, refs: 0 \}/.test(crsrc))
+    ok('Crew.load parses once per URL and hands the cached model to later loads')
+  else bad('Crew.load must cache parsed models in LOADED (hit -> resolve the cached model)')
+  if (/global\.Crew = \{ load: load, retain: retain, release: release, parseGLB: parseGLB \}/.test(crsrc))
+    ok('Crew exports retain/release alongside load/parseGLB')
+  else bad('Crew must export retain + release')
+  if (/entry\.refs--;\s*\n\s*if \(entry\.refs <= 0\) \{\s*\n\s*delete LOADED\[url\];\s*\n\s*disposeModel\(model\)/.test(crsrc))
+    ok('Crew.release evicts the cache entry and disposes the model only at refs <= 0')
+  else bad('Crew.release must decrement refs and dispose + evict only when the count hits zero')
+  if (/function disposeModel\(model\)/.test(crsrc) && /o\.geometry\.dispose\(\)/.test(crsrc) &&
+      /m\.map && m\.map\.dispose/.test(crsrc) && /m\.dispose\(\)/.test(crsrc))
+    ok('Crew disposal frees geometry, material and texture (the GLB payload)')
+  else bad('disposeModel must dispose geometry + material + map')
+  // (h) app.js: applied crew models are retained; swaps release the previous model
+  const asrc3 = readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8')
+  if (/if \(target === name && !a\.crew && applyCrewModel\(a, model, name\)\) window\.Crew\.retain\(model\)/.test(asrc3))
+    ok('loadCrew retains each model it applies to an agent')
+  else bad('loadCrew must window.Crew.retain(model) on every successful apply')
+  if (/const prev = agent\.crewModel/.test(asrc3) && /if \(prev === model\) return;/.test(asrc3) &&
+      /window\.Crew\.retain\(model\);\s*\n\s*if \(prev\) window\.Crew\.release\(prev\)/.test(asrc3))
+    ok('applyAgentCrew retains the new model and releases the previous one on a swap')
+  else bad('applyAgentCrew must retain the applied model and release the previous crewModel')
+  // (i) world.js: furniture removal disposes the item's instance resources
+  const wsrc = readFileSync(P(`${PKG}/dashboard/web/world.js`), 'utf8')
+  const mRFG = wsrc.match(/function removeFurnitureGroup\(id\) \{[\s\S]*?\n  \}/)
+  if (mRFG && /OL\.catalog\.disposeInstance\(rec\.group\)/.test(mRFG[0]))
+    ok('removeFurnitureGroup disposes the removed item\'s instance resources')
+  else bad('removeFurnitureGroup must call OL.catalog.disposeInstance(rec.group)')
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')

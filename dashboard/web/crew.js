@@ -10,7 +10,9 @@
  *
  * Public API (window.Crew):
  *   Crew.load(url)  -> Promise<{ scene, clips, height }>
- *   Crew.preload(urls) -> Promise<{[url]: {scene, clips, height}|null}>
+ *   Crew.retain(model) / Crew.release(model) — ref-counted lifetime: the
+ *   parse cache hands the same model to every user; releasing the last one
+ *   disposes its geometry/material/texture and evicts the cache entry.
  */
 (function (global) {
   'use strict';
@@ -173,12 +175,16 @@
     return clips;
   }
 
+  var LOADED = {};
+
   // NOTE: the dashboard only serves an allowlist of suffixes (.json but not
   // .glb/.bin). The crew files are shipped *as* `.json` with their GLB bytes
   // untouched — this loader reads the response as an ArrayBuffer, so the
   // content type/extension is irrelevant to parsing.
   function load(url) {
     if (!THREE_OK) return Promise.reject(new Error('THREE not loaded'));
+    var hit = LOADED[url];
+    if (hit) return Promise.resolve(hit.model);
     // no-store: a cached 404 (art not built yet) must not stick after the
     // importer has run and the files exist.
     return fetch(url, { cache: 'no-store' })
@@ -208,10 +214,50 @@
           var scene = buildScene(gltf, bin, material);
           var clips = buildClips(gltf, bin);
           var box = new THREE.Box3().setFromObject(scene);
-          return { scene: scene, clips: clips, height: box.max.y - box.min.y, size: box.getSize(new THREE.Vector3()) };
+          var model = { scene: scene, clips: clips, height: box.max.y - box.min.y, size: box.getSize(new THREE.Vector3()) };
+          LOADED[url] = { model: model, refs: 0 };
+          return model;
         });
       });
   }
 
-  global.Crew = { load: load, parseGLB: parseGLB };
+  function retain(model) {
+    for (var url in LOADED) {
+      if (LOADED[url].model === model) { LOADED[url].refs++; return true; }
+    }
+    return false;
+  }
+
+  function release(model) {
+    for (var url in LOADED) {
+      var entry = LOADED[url];
+      if (entry.model !== model) continue;
+      entry.refs--;
+      if (entry.refs <= 0) {
+        delete LOADED[url];
+        disposeModel(model);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function disposeModel(model) {
+    if (!model || !model.scene) return;
+    model.scene.traverse(function (o) {
+      if (!o.isMesh) return;
+      if (o.geometry) o.geometry.dispose();
+      var m = o.material;
+      if (Array.isArray(m)) {
+        for (var i = 0; i < m.length; i++) disposeMaterial(m[i]);
+      } else if (m) disposeMaterial(m);
+    });
+  }
+
+  function disposeMaterial(m) {
+    if (m.map && m.map.dispose) m.map.dispose();
+    m.dispose();
+  }
+
+  global.Crew = { load: load, retain: retain, release: release, parseGLB: parseGLB };
 })(window);

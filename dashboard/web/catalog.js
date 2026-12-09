@@ -19,20 +19,13 @@ OL.catalog = (function () {
     } catch (e) { console.warn('[catalog] unavailable: ' + e.message); }
     return null;
   })();
-  // The furniture art ships in this repo (CC0 Voxel Foundry originals). Probe
-  // once at boot: if the art files are ever missing, every model renders as a
-  // blocky placeholder sized from its measured footprint.
   let CATALOG_ART_OK = null;
-  (function probeCatalogArt() {
-    try {
-      if (!CATALOG || !CATALOG.models || !CATALOG.models.length) { CATALOG_ART_OK = false; return; }
-      const xhr = new XMLHttpRequest();
-      xhr.open('GET', CATALOG_BASE + CATALOG.models[0].obj, false);
-      xhr.send(null);
-      CATALOG_ART_OK = xhr.status >= 200 && xhr.status < 300;
-    } catch (e) { CATALOG_ART_OK = false; }
-    if (!CATALOG_ART_OK) console.info('[catalog] art missing — rendering placeholders (check assets/catalog/)');
-  })();
+  let ART_MISSING_WARNED = false;
+  function noteArtMissing() {
+    if (ART_MISSING_WARNED) return;
+    ART_MISSING_WARNED = true;
+    console.info('[catalog] art missing — rendering placeholders (check assets/catalog/)');
+  }
 
   // Role-tinted blocks: same silhouette as the model's measured size so the
   // layout still reads (rooms, desks, pods) without the catalog art.
@@ -53,10 +46,14 @@ OL.catalog = (function () {
     const body = new THREE.Mesh(new THREE.BoxGeometry(s[0] * 0.9, h, s[2] * 0.9), bodyMat);
     body.position.y = h / 2;
     body.castShadow = true; body.receiveShadow = true;
+    INSTANCE_DISPOSABLE.add(body.geometry);
+    INSTANCE_DISPOSABLE.add(bodyMat);
     g.add(body);
     const cap = new THREE.Mesh(new THREE.BoxGeometry(s[0] * 0.94, 0.05, s[2] * 0.94), capMat);
     cap.position.y = h + 0.025;
     cap.castShadow = true;
+    INSTANCE_DISPOSABLE.add(cap.geometry);
+    INSTANCE_DISPOSABLE.add(capMat);
     g.add(cap);
     g.userData.placeholder = true;
     return g;
@@ -64,6 +61,8 @@ OL.catalog = (function () {
 
   const MODEL_BY_TYPE = {};   // 'm:<id>' -> catalog entry
   const MODEL_CACHE = {};     // obj path -> THREE.Mesh (shared geometry/material)
+  const MODEL_PENDING = {};
+  const INSTANCE_DISPOSABLE = new WeakSet();
 
   // Minimal OBJ -> BufferGeometry (positions/uv/normals, fan-triangulated faces).
   // Voxel packs are flat-shaded and single-material, so this is enough and avoids
@@ -104,11 +103,13 @@ OL.catalog = (function () {
   }
 
   function loadModel(entry) {
-    return new Promise((resolve) => {
-      if (MODEL_CACHE[entry.obj]) return resolve(MODEL_CACHE[entry.obj]);
+    if (MODEL_CACHE[entry.obj]) return Promise.resolve(MODEL_CACHE[entry.obj]);
+    if (MODEL_PENDING[entry.obj]) return MODEL_PENDING[entry.obj];
+    const pending = new Promise((resolve) => {
       const xhr = new XMLHttpRequest();
       xhr.open('GET', CATALOG_BASE + entry.obj, true);
       xhr.onload = () => {
+        delete MODEL_PENDING[entry.obj];
         if (xhr.status < 200 || xhr.status >= 300) return resolve(null);
         try {
           const tex = new THREE.TextureLoader().load(CATALOG_BASE + entry.tex);
@@ -124,9 +125,11 @@ OL.catalog = (function () {
           resolve(mesh);
         } catch (e) { console.warn('[catalog] parse failed ' + entry.obj + ': ' + e.message); resolve(null); }
       };
-      xhr.onerror = () => resolve(null);
+      xhr.onerror = () => { delete MODEL_PENDING[entry.obj]; resolve(null); };
       xhr.send(null);
     });
+    MODEL_PENDING[entry.obj] = pending;
+    return pending;
   }
 
   function buildModelItem(item) {
@@ -147,9 +150,10 @@ OL.catalog = (function () {
     g.add(ph);
     if (CATALOG_ART_OK === false) return g;
     loadModel(entry).then((mesh) => {
-      if (!mesh) { CATALOG_ART_OK = false; return; }
+      if (!mesh) { CATALOG_ART_OK = false; noteArtMissing(); return; }
       if (!ph.parent) return;
       ph.parent.remove(ph);
+      disposeInstance(ph);
       const real = mesh.clone(true);
       real.traverse(o => { o.userData.itemId = item.id; });   // must re-tag: itemId was set on the placeholder only
       tintScreens(real, item.type);                            // subtle emissive so screens read as screens
@@ -171,7 +175,23 @@ OL.catalog = (function () {
         const tinted = m.clone();
         tinted.emissive = new THREE.Color(0x1f4a78);
         tinted.emissiveIntensity = 0.5;
+        INSTANCE_DISPOSABLE.add(tinted);
         o.material = tinted;
+      }
+    });
+  }
+
+  function disposeInstance(root) {
+    if (!root || typeof root.traverse !== 'function') return;
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      if (o.geometry && INSTANCE_DISPOSABLE.has(o.geometry)) o.geometry.dispose();
+      const m = o.material;
+      if (m && INSTANCE_DISPOSABLE.has(m)) m.dispose();
+      else if (Array.isArray(m)) {
+        for (let i = 0; i < m.length; i++) {
+          if (m[i] && INSTANCE_DISPOSABLE.has(m[i])) m[i].dispose();
+        }
       }
     });
   }
@@ -206,6 +226,7 @@ OL.catalog = (function () {
     modelCache: MODEL_CACHE,
     buildPlaceholder: buildPlaceholder,
     buildModelItem: buildModelItem,
+    disposeInstance: disposeInstance,
     registerTypes: registerTypes,
   };
 })();

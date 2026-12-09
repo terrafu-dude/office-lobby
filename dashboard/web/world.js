@@ -557,6 +557,7 @@ OL.world = (function () {
     if (!rec) return;
     scene.remove(rec.group);
     if (window.OfficeObjects) window.OfficeObjects.unregisterInstance(id);
+    OL.catalog.disposeInstance(rec.group);
     furnitureGroups.delete(id);
   }
 

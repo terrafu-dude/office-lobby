@@ -308,7 +308,7 @@
         window.Crew.load(CREW_DIR + name + '.json').then(model => {
           agents.forEach((a, i) => {
             const target = crewNameFor(a, i);
-            if (target === name && !a.crew) applyCrewModel(a, model, name);
+            if (target === name && !a.crew && applyCrewModel(a, model, name)) window.Crew.retain(model);
           });
         }).catch(err => console.warn('[crew] ' + name + ' failed to load:', err && err.message));
       });
@@ -323,8 +323,12 @@
     const i = agents.indexOf(agent);
     const name = crewNameFor(agent, i < 0 ? 0 : i);
     if (agent.crew && agent.crewModelName === name) return;
+    const prev = agent.crewModel;
     window.Crew.load(CREW_DIR + name + '.json').then(model => {
-      applyCrewModel(agent, model, name);
+      if (!applyCrewModel(agent, model, name)) return;
+      if (prev === model) return;
+      window.Crew.retain(model);
+      if (prev) window.Crew.release(prev);
     }).catch(err => console.warn('[crew] ' + name + ' failed to load:', err && err.message));
   }
 
