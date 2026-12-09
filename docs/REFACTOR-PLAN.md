@@ -88,6 +88,7 @@ web/
 **Designed-in feature contracts (the "design it in" part):**
 - `AgentBehavior` — pluggable state (idle/roam/sit/seek) with explicit enter/update/exit;
   sitting resolves a **seat anchor** (chair/sofa slot) so poses always land on the seat.
+  Landed in T2.1 (t_5e3ab562) — contract detail in `docs/AGENT-BEHAVIOR.md`.
 - `Separation` — steering/min-distance pass so no two agents overlap (formalizes the
   t_969857e7 fix as a designed-in system, not a patch).
 - `BubbleAnchor` — every bubble is bound to an agent ref + offset, updated per frame;

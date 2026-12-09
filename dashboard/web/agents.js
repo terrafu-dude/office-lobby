@@ -409,65 +409,25 @@ OL.agents = (function () {
       OL.seats.arriveSeat(agent, goal);
       return;
     }
-    if (goal.kind === 'door') {
-      // Objects E pilot: pause at the door while it swings open. The close is
-      // scheduled from updateAgent the moment the agent leaves this state.
-      agent.state = 'interacting';
-      agent.stateTimer = 1.6 + Math.random() * 1.8;
-      agent.task = 'at the door';
-      agent.doorInst = goal.id != null ? goal.id : null;
-      if (goal.id != null && window.OfficeObjects && window.OfficeObjects.stateOf(goal.id) != null) {
-        window.OfficeObjects.setState(goal.id, 'interacting');   // door_open
-        doorVisitOf.set(goal.id, agent.def.name);
-      }
-      OL.bubbles.setBubble(agent, '🚪 door', 'chat', 2.2);
+    if (goal.kind === 'rest' && goal.id === 'lobby') {
+      setBehavior(agent, 'seek', goal);
+      OL.seats.snapLoungeSofa(agent);
       return;
     }
-    if (goal.kind === 'tool') {
-      // Objects D: arrived at a bound office object (computer, …). The claim
-      // was taken at tool.start; drive the instance state machine now
-      // (interacting → auto active after the config duration = tool running).
-      agent.state = 'interacting';
-      agent.stateTimer = 30 + Math.random() * 30;   // held until tool.end; expiry is the safety net
-      agent.task = goal.label || 'using tool';
-      if (window.OfficeObjects && goal.id != null && window.OfficeObjects.stateOf(goal.id) != null) {
-        window.OfficeObjects.setState(goal.id, 'interacting');
-      }
-      OL.bubbles.setBubble(agent, '▸ ' + (goal.label || 'tool'), 'tool', 3);
-      return;
-    }
-    if (goal.kind === 'work') {
-      agent.state = 'interacting';
-      agent.stateTimer = 25 + Math.random() * 25;
-      agent.task = (goal.task && goal.task.title) || 'working…';
-      OL.bubbles.setBubble(agent, agent.task, 'thinking', 3);
-    } else if (goal.kind === 'talk') {
-      agent.state = 'interacting';
-      agent.stateTimer = 6 + Math.random() * 8;
-      agent.task = goal.label || 'talking';
-      OL.bubbles.setBubble(agent, '💬 ' + (goal.label || 'chatting'), 'chat', 3);
-    } else {
-      agent.state = 'interacting';
-      agent.stateTimer = 15 + Math.random() * 25;
-      agent.task = 'relaxing';
-      if (goal.id === 'lobby') {
-        OL.seats.snapLoungeSofa(agent);
-      }
-      OL.bubbles.setBubble(agent, '☕ relaxing', 'chat', 2.4);
-    }
+    setBehavior(agent, 'seek', goal);
   }
 
   function startWalk(agent) {
     const goal = agent.pendingGoal || intentFor(agent);
     agent.pendingGoal = null;
     OL.seats.releaseSeatSnap(agent);
-    if (!goal) { agent.state = 'idle'; agent.stateTimer = 1; return; }
+    if (!goal) { setBehavior(agent, 'idle'); agent.stateTimer = 1; return; }
     const path = pathFor(agent, goal);
     if (!path || path.length < 2) { arriveAtGoal(agent, goal); return; }
     agent.path = path; agent.pathIndex = 1; // path includes start
     agent.walkGoal = { cx: goal.cx, cz: goal.cz, id: goal.id, label: goal.label, kind: goal.kind };
     agent.navVersion = OL.pathfinding.navVersion;
-    agent.state = 'walking';
+    setBehavior(agent, 'roam');
     agent.intent = goal;
     agent.interactTarget = { id: goal.id, label: goal.label };
   }
@@ -478,7 +438,7 @@ OL.agents = (function () {
   // Falls back to the nearest reachable cell and never walks through a wall.
   function repathAgent(agent) {
     const goal = agent.walkGoal;
-    if (!goal) { agent.state = 'idle'; agent.stateTimer = 0.5; return; }
+    if (!goal) { setBehavior(agent, 'idle'); agent.stateTimer = 0.5; return; }
     // If furniture appeared underneath the agent, pop it out to the nearest free cell.
     if (isBlocked(agent.cx, agent.cz)) {
       const nf = nearestFree(agent.cx, agent.cz);
@@ -493,10 +453,155 @@ OL.agents = (function () {
     agent.navVersion = OL.pathfinding.navVersion;
     if (agent.path.length < 2) arriveAtGoal(agent, goal);
     else {
-      agent.state = 'walking';
+      setBehavior(agent, 'roam');
       agent.intent = goal;
       agent.interactTarget = { id: goal.id, label: goal.label };
     }
+  }
+
+  const AgentBehavior = {
+    idle: {
+      state: 'idle',
+      enter(agent) { },
+      update(agent, dt) {
+        if (agent.stateTimer <= 0) startWalk(agent);
+      },
+      exit(agent) { },
+    },
+    roam: {
+      state: 'walking',
+      enter(agent) { },
+      update(agent, dt) {
+        if (agent.navVersion !== OL.pathfinding.navVersion ||
+            (agent.path[agent.pathIndex] && isBlocked(agent.path[agent.pathIndex].cx, agent.path[agent.pathIndex].cz)) ||
+            isBlocked(agent.cx, agent.cz)) {
+          repathAgent(agent);
+          agent.bobPhase += dt * 8;
+          if (agent.state !== 'walking') return;
+        }
+        if (agent.pathIndex >= agent.path.length) {
+          const last = agent.path[agent.path.length - 1];
+          agent.cx = last.cx; agent.cz = last.cz;
+          arriveAtGoal(agent, agent.intent);
+          return;
+        }
+        const target = agent.path[agent.pathIndex];
+        const { x: tx, z: tz } = cellToWorld(target.cx, target.cz);
+        const pos = agent.mesh.position;
+        const dx = tx - pos.x, dz = tz - pos.z;
+        const dist = Math.hypot(dx, dz);
+        const step = agent.speed * (agent.intent && agent.intent.kind === 'seat' ? OL.seats.SEAT_WALK_MUL : 1) * dt;
+        if (dist <= step) {
+          pos.x = tx; pos.z = tz;
+          agent.cx = target.cx; agent.cz = target.cz;
+          agent.pathIndex++;
+        } else {
+          pos.x += (dx / dist) * step;
+          pos.z += (dz / dist) * step;
+          const targetRot = Math.atan2(dx, dz);
+          agent.mesh.rotation.y = lerpAngle(agent.mesh.rotation.y, targetRot, Math.min(1, dt * 10));
+        }
+        if (!agent.crew) agent.mesh.position.y = Math.abs(Math.sin(agent.bobPhase)) * 0.08;
+      },
+      exit(agent) { },
+    },
+    seek: {
+      state: 'interacting',
+      enter(agent, goal) {
+        if (goal.kind === 'door') {
+          agent.stateTimer = 1.6 + Math.random() * 1.8;
+          agent.task = 'at the door';
+          agent.doorInst = goal.id != null ? goal.id : null;
+          if (goal.id != null && window.OfficeObjects && window.OfficeObjects.stateOf(goal.id) != null) {
+            window.OfficeObjects.setState(goal.id, 'interacting');
+            doorVisitOf.set(goal.id, agent.def.name);
+          }
+          OL.bubbles.setBubble(agent, '🚪 door', 'chat', 2.2);
+          return;
+        }
+        if (goal.kind === 'tool') {
+          agent.stateTimer = 30 + Math.random() * 30;
+          agent.task = goal.label || 'using tool';
+          if (window.OfficeObjects && goal.id != null && window.OfficeObjects.stateOf(goal.id) != null) {
+            window.OfficeObjects.setState(goal.id, 'interacting');
+          }
+          OL.bubbles.setBubble(agent, '▸ ' + (goal.label || 'tool'), 'tool', 3);
+          return;
+        }
+        if (goal.kind === 'work') {
+          agent.stateTimer = 25 + Math.random() * 25;
+          agent.task = (goal.task && goal.task.title) || 'working…';
+          OL.bubbles.setBubble(agent, agent.task, 'thinking', 3);
+          return;
+        }
+        if (goal.kind === 'talk') {
+          agent.stateTimer = 6 + Math.random() * 8;
+          agent.task = goal.label || 'talking';
+          OL.bubbles.setBubble(agent, '💬 ' + (goal.label || 'chatting'), 'chat', 3);
+          return;
+        }
+        agent.stateTimer = 15 + Math.random() * 25;
+        agent.task = 'relaxing';
+        OL.bubbles.setBubble(agent, '☕ relaxing', 'chat', 2.4);
+      },
+      update(agent, dt) {
+        if (agent.stateTimer <= 0) {
+          if (agent.toolInst) releaseToolClaim(agent, true);
+          setBehavior(agent, 'idle');
+          agent.stateTimer = 0.8 + Math.random() * 1.5;
+          agent.interactTarget = null;
+          agent.intent = null;
+          agent.task = '—';
+        }
+      },
+      exit(agent) { },
+    },
+    sit: {
+      state: 'seated',
+      enter(agent, goal) { },
+      update(agent, dt) {
+        if (!OL.seats.seatItemForAgent(agent)) {
+          OL.seats.standUpOnSeatLoss(agent);
+        }
+      },
+      exit(agent) {
+        OL.seats.releaseSeatSnap(agent);
+      },
+      hold(agent) {
+        if (agent.seatSnap && !(agent.state === 'seated' ||
+            (agent.state === 'interacting' && agent.intent && agent.intent.id === 'lobby'))) {
+          OL.seats.releaseSeatSnap(agent);
+        }
+      },
+    },
+    think: {
+      state: 'thinking',
+      enter(agent) { },
+      update(agent, dt) {
+        if (agent.stateTimer <= 0) { setBehavior(agent, 'idle'); agent.stateTimer = 0.5; }
+      },
+      exit(agent) { },
+    },
+  };
+
+  const BEHAVIOR_BY_STATE = {
+    idle: 'idle',
+    walking: 'roam',
+    interacting: 'seek',
+    seated: 'sit',
+    thinking: 'think',
+  };
+
+  function behaviorFor(agent) {
+    return AgentBehavior[BEHAVIOR_BY_STATE[agent.state]];
+  }
+
+  function setBehavior(agent, name, ctx) {
+    const prev = behaviorFor(agent);
+    const next = AgentBehavior[name] || AgentBehavior.idle;
+    if (prev && prev !== next) prev.exit(agent);
+    agent.state = next.state;
+    next.enter(agent, ctx);
   }
 
   function updateAgent(agent, dt) {
@@ -533,80 +638,10 @@ OL.agents = (function () {
     agent.bobPhase += dt * 8;
     updateCrewAnim(agent, dt);
 
-    switch (agent.state) {
-      case 'idle':
-        if (agent.stateTimer <= 0) startWalk(agent);
-        break;
-      case 'walking': {
-        // Recompute the cached path when the layout changed under us, or the
-        // next waypoint is now blocked (furniture placed on the route).
-        if (agent.navVersion !== OL.pathfinding.navVersion ||
-            (agent.path[agent.pathIndex] && isBlocked(agent.path[agent.pathIndex].cx, agent.path[agent.pathIndex].cz)) ||
-            isBlocked(agent.cx, agent.cz)) {
-          repathAgent(agent);
-          agent.bobPhase += dt * 8;
-          if (agent.state !== 'walking') break; // repath may have arrived/idled
-        }
-        if (agent.pathIndex >= agent.path.length) {
-          // arrived
-          const last = agent.path[agent.path.length - 1];
-          agent.cx = last.cx; agent.cz = last.cz;
-          arriveAtGoal(agent, agent.intent);
-          break;
-        }
-        const target = agent.path[agent.pathIndex];
-        const { x: tx, z: tz } = cellToWorld(target.cx, target.cz);
-        const pos = agent.mesh.position;
-        const dx = tx - pos.x, dz = tz - pos.z;
-        const dist = Math.hypot(dx, dz);
-        const step = agent.speed * (agent.intent && agent.intent.kind === 'seat' ? OL.seats.SEAT_WALK_MUL : 1) * dt;
-        if (dist <= step) {
-          pos.x = tx; pos.z = tz;
-          agent.cx = target.cx; agent.cz = target.cz;
-          agent.pathIndex++;
-        } else {
-          pos.x += (dx / dist) * step;
-          pos.z += (dz / dist) * step;
-          // face movement dir
-          const targetRot = Math.atan2(dx, dz);
-          agent.mesh.rotation.y = lerpAngle(agent.mesh.rotation.y, targetRot, Math.min(1, dt * 10));
-        }
-        // bob while walking (procedural stand-in only; the crew walk clip
-        // already animates the body)
-        if (!agent.crew) agent.mesh.position.y = Math.abs(Math.sin(agent.bobPhase)) * 0.08;
-        break;
-      }
-      case 'interacting':
-        if (agent.stateTimer <= 0) {
-          // Objects D: safety net — if a tool call never got its tool.end,
-          // release the instance (claim + idle) when the hold expires.
-          if (agent.toolInst) releaseToolClaim(agent, true);
-          agent.state = 'idle';
-          agent.stateTimer = 0.8 + Math.random() * 1.5;
-          agent.interactTarget = null;
-          agent.intent = null;
-          agent.task = '—';
-        }
-        break;
-      case 'seated':
-        // Hold the seat. Stand up and roam when the seat mapping is gone
-        // (reassigned to another agent, released, or the chair deleted).
-        // Walking to a task overrides this state elsewhere (startWalk sets
-        // 'walking'), so a task call sends the agent off the chair; when the
-        // task ends and the agent is idle again, intentFor returns it here.
-        if (!OL.seats.seatItemForAgent(agent)) {
-          OL.seats.standUpOnSeatLoss(agent);
-        }
-        break;
-      case 'thinking':
-        if (agent.stateTimer <= 0) { agent.state = 'idle'; agent.stateTimer = 0.5; }
-        break;
-    }
+    const behavior = behaviorFor(agent);
+    if (behavior) behavior.update(agent, dt);
 
-    if (agent.seatSnap && !(agent.state === 'seated' ||
-        (agent.state === 'interacting' && agent.intent && agent.intent.id === 'lobby'))) {
-      OL.seats.releaseSeatSnap(agent);
-    }
+    AgentBehavior.sit.hold(agent);
 
     // context stat drifts slowly
     if (Math.random() < dt * 0.05) {
@@ -659,5 +694,8 @@ OL.agents = (function () {
     startWalk,
     updateAgent,
     ambientChat,
+    AgentBehavior,
+    behaviorFor,
+    setBehavior,
   };
 })();

@@ -1713,5 +1713,58 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   else bad('index.html must load core.js, then world.js, then app.js')
 }
 
+// 24) AgentBehavior contract (t_5e3ab562) — agent states are an explicit
+//     behavior registry (idle/roam/seek/sit + legacy think) with explicit
+//     enter/update/exit; updateAgent dispatches through behaviorFor and the
+//     seat-snap invariant lives in AgentBehavior.sit.hold. Seat anchoring
+//     flows through the contract: OL.seats resolves/applies anchors (section
+//     15 pins), the sit behavior owns the seated lifecycle. Formalizes 25f5a4f.
+{
+  const af = `${PKG}/dashboard/web/agents.js`
+  if (!existsSync(P(af))) bad(`missing ${af}`)
+  else {
+    const asrc = readFileSync(P(af), 'utf8')
+    const mReg = asrc.match(/const AgentBehavior = \{[\s\S]*?\n  \};/)
+    if (!mReg) bad('agents.js missing the AgentBehavior registry')
+    else {
+      for (const name of ['idle', 'roam', 'seek', 'sit']) {
+        const mB = mReg[0].match(new RegExp(`\\n    ${name}: \\{[\\s\\S]*?\\n    \\},`))
+        if (!mB) { bad(`AgentBehavior missing the ${name} behavior`); continue }
+        if (/enter\(agent/.test(mB[0]) && /update\(agent, dt\)/.test(mB[0]) && /exit\(agent\)/.test(mB[0]))
+          ok(`AgentBehavior.${name} defines explicit enter/update/exit`)
+        else bad(`AgentBehavior.${name} must define enter/update/exit`)
+      }
+      if (/hold\(agent\)/.test(mReg[0]))
+        ok('AgentBehavior.sit exposes hold(agent) (per-frame seat-snap invariant)')
+      else bad('AgentBehavior.sit must own the seat-snap invariant as hold(agent)')
+      if (/OL\.seats\.standUpOnSeatLoss\(agent\)/.test(mReg[0]) && /OL\.seats\.releaseSeatSnap\(agent\)/.test(mReg[0]))
+        ok('the sit behavior delegates the seat lifecycle to OL.seats (anchor contract)')
+      else bad('AgentBehavior.sit must delegate seat loss/release to OL.seats')
+    }
+    const mMap = asrc.match(/const BEHAVIOR_BY_STATE = \{[\s\S]*?\n  \};/)
+    if (mMap && /idle: 'idle'/.test(mMap[0]) && /walking: 'roam'/.test(mMap[0]) && /interacting: 'seek'/.test(mMap[0]) && /seated: 'sit'/.test(mMap[0]) && /thinking: 'think'/.test(mMap[0]))
+      ok('BEHAVIOR_BY_STATE maps every state value to a behavior')
+    else bad('BEHAVIOR_BY_STATE must map idle/walking/interacting/seated/thinking')
+    const mSet = asrc.match(/function setBehavior\([\s\S]*?\n  \}/)
+    if (mSet && /prev\.exit\(agent\)/.test(mSet[0]) && /agent\.state = next\.state/.test(mSet[0]) && /next\.enter\(agent, ctx\)/.test(mSet[0]))
+      ok('setBehavior transitions exit(prev) → state assign → enter(next)')
+    else bad('setBehavior must run exit(prev), assign agent.state, enter(next)')
+    if (/const behavior = behaviorFor\(agent\);\n    if \(behavior\) behavior\.update\(agent, dt\);/.test(asrc) && /AgentBehavior\.sit\.hold\(agent\);/.test(asrc))
+      ok('updateAgent dispatches via behaviorFor(agent).update + AgentBehavior.sit.hold')
+    else bad('updateAgent must dispatch behaviorFor(agent).update(agent, dt) and call AgentBehavior.sit.hold(agent)')
+    if (!/switch \(agent\.state\)/.test(asrc))
+      ok('updateAgent keeps no ad-hoc state switch (registry dispatch)')
+    else bad('updateAgent must not keep an ad-hoc switch (agent.state)')
+    const mArr = asrc.match(/function arriveAtGoal\([\s\S]*?\n  \}/)
+    if (mArr && /setBehavior\(agent, 'seek', goal\)/.test(mArr[0]))
+      ok("arriveAtGoal routes non-seat goals through setBehavior(agent, 'seek', goal)")
+    else bad("arriveAtGoal must route non-seat goals through setBehavior(agent, 'seek', goal)")
+    for (const name of ['AgentBehavior', 'behaviorFor', 'setBehavior']) {
+      if (new RegExp(`^\\s{4}${name},$`, 'm').test(asrc)) ok(`OL.agents exports ${name}`)
+      else bad(`OL.agents must export ${name}`)
+    }
+  }
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')
