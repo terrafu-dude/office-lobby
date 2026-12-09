@@ -99,7 +99,14 @@ web/
   (future: user persona), `worldPos()` resolves anchors per frame, and wall occlusion runs
   as one shared per-frame pass (`anchorPass` → `visibleAt`), never per bubble.
 - `CameraMode` — `orbit` vs `follow`; any user pointer/drag input flips follow→orbit
-  automatically (formalizes the camera-lock fix).
+  automatically (formalizes the camera-lock fix). Landed in T2.4 (t_551e7484):
+  `OL.camera.CameraMode` — frozen `orbit`/`follow` states with a derived `mode`
+  accessor (follow state is the single source of truth, no drift); `setMode` /
+  `setFollow` are the only arming entries and always sync the FOLLOW toggle;
+  `breakFollow` is the single follow→orbit transition — every user gesture path
+  (drag, wheel, keyboard pan/rotate/zoom) plus preset/focus/QA-pose releases
+  route through it, each interrupting before any early return, so no gesture can
+  leave the camera stuck in follow.
 - `ObjectInteraction` — tools→objects routing with a first-wins claim contract.
 
 **Forward-compatibility (future features — see `docs/FUTURE-FEATURES.md`, NOT current scope):**

@@ -1882,5 +1882,77 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   }
 }
 
+// 27) T2.4 — CameraMode contract (t_551e7484): explicit orbit/follow states in
+//     OL.camera with automatic input-interrupt. The follow state is the single
+//     source of truth (derived `mode` accessor); `setMode`/`setFollow` are the
+//     only arming entries and always sync the FOLLOW toggle; `breakFollow` is
+//     the single follow→orbit transition — every user gesture path (drag, wheel,
+//     keyboard pan/rotate/zoom) plus preset/focus/QA-pose releases route through
+//     it, and each interrupts BEFORE any early return, so no gesture can leave
+//     the camera stuck in follow. Formalizes t_d4dfeb5d (section 13).
+{
+  const camf = `${PKG}/dashboard/web/camera.js`
+  if (!existsSync(P(camf))) bad(`missing ${camf}`)
+  else {
+    const csrc = readFileSync(P(camf), 'utf8')
+    // (a) the mode state space is explicit and frozen
+    if (/const CameraMode = Object\.freeze\(\{ ORBIT: 'orbit', FOLLOW: 'follow' \}\);/.test(csrc))
+      ok('camera.js CameraMode is a frozen { ORBIT: "orbit", FOLLOW: "follow" } enum')
+    else bad("camera.js must define const CameraMode = Object.freeze({ ORBIT: 'orbit', FOLLOW: 'follow' })")
+    // (b) mode is derived from follow state — no second state variable to drift
+    if (/get mode\(\) \{ return followAgent \? CameraMode\.FOLLOW : CameraMode\.ORBIT; \}/.test(csrc))
+      ok('camera.js mode accessor derives orbit/follow from followAgent (single source of truth)')
+    else bad('camera.js must expose a derived mode getter: followAgent ? CameraMode.FOLLOW : CameraMode.ORBIT')
+    // (c) setMode is the named transition entry
+    const mSet = csrc.match(/function setMode\(mode, agent\) \{([\s\S]*?)\n  \}/)
+    if (!mSet) bad('camera.js missing setMode(mode, agent) transition')
+    else {
+      const body = mSet[1]
+      if (/if \(mode === CameraMode\.FOLLOW\) \{/.test(body) && /if \(!agent\) return;/.test(body)
+          && /followAgent = agent;/.test(body) && /syncFollowToggle\(\);/.test(body))
+        ok('setMode(FOLLOW, agent) arms follow and syncs the toggle; null agent is a no-op')
+      else bad('setMode FOLLOW must early-return on null agent, then arm followAgent + syncFollowToggle()')
+      if (/\} else if \(mode === CameraMode\.ORBIT\) \{\s*breakFollow\(\);\s*\}/.test(body))
+        ok('setMode(ORBIT) delegates to breakFollow (one interrupt transition)')
+      else bad('setMode ORBIT must delegate to breakFollow()')
+    }
+    // (d) single release site: the only followAgent = null assignment lives in breakFollow
+    const nNull = csrc.split('\n    followAgent = null;').length - 1
+    if (nNull === 1) ok('follow release is consolidated: exactly one followAgent = null assignment (breakFollow)')
+    else bad(`expected exactly 1 'followAgent = null;' assignment site (breakFollow), got ${nNull}`)
+    // (e) arming is limited to the selection path (focusAgent) + the contract (setMode)
+    const nArm = csrc.split('followAgent = agent').length - 1
+    if (nArm === 2) ok('follow arming is limited to focusAgent + setMode (2 sites)')
+    else bad(`expected 2 'followAgent = agent' sites (focusAgent + setMode), got ${nArm}`)
+    // (f) wheel interrupts BEFORE the radius-clamp early return — a no-op zoom at
+    //     the distance limits still flips follow→orbit (no stuck-follow path)
+    if (/function zoomAtPointer\(e\) \{\s*breakFollow\(\);/.test(csrc))
+      ok('camera.js wheel zoom interrupts before any early return (clamped no-op zoom still frees the camera)')
+    else bad('zoomAtPointer must call breakFollow() as its first statement, before the clamp return')
+    // (g) programmatic releases route through the contract too
+    for (const [fn, sig] of [
+      ['setCameraPreset', /function setCameraPreset\(n\) \{[\s\S]*?\n    breakFollow\(\);/],
+      ['focusObject', /function focusObject\(pos, back\) \{[\s\S]*?\n    breakFollow\(\);/],
+      ['setCamera', /function setCamera\(theta, phi, radius, target\) \{[\s\S]*?\n    breakFollow\(\);/],
+    ]) {
+      if (sig.test(csrc)) ok(`camera.js ${fn} releases follow via breakFollow`)
+      else bad(`camera.js ${fn} must release follow via breakFollow()`)
+    }
+    // (h) setFollow routes through the mode contract — toggle/Escape/despawn all stay in sync
+    if (/setFollow: function \(agent\) \{ setMode\(agent \? CameraMode\.FOLLOW : CameraMode\.ORBIT, agent\); \}/.test(csrc))
+      ok('setFollow delegates to setMode (every follow change syncs the FOLLOW toggle)')
+    else bad('setFollow must be: setMode(agent ? CameraMode.FOLLOW : CameraMode.ORBIT, agent)')
+    // (i) the contract is exported for app.js/tests
+    const mRet = csrc.match(/return \{([\s\S]*?)\n  \};\n\}\)\(\);/)
+    if (mRet && /CameraMode,/.test(mRet[1]) && /setMode,/.test(mRet[1]) && /get mode\(\)/.test(mRet[1]))
+      ok('OL.camera exports CameraMode + setMode + the mode accessor')
+    else bad('OL.camera must export CameraMode, setMode and the mode getter')
+    // (j) the follow re-seat still drives the render loop (contract must not orphan it)
+    if (/\} else if \(followAgent\) \{/.test(csrc) && /if \(!camAnim && !followAgent\) applyDamping\(\);/.test(csrc))
+      ok('render loop still re-seats on the followed agent and gates damping on follow state')
+    else bad('updateCameraAnim/tick must keep the followAgent re-seat + damping gate')
+  }
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')

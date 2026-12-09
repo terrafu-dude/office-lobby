@@ -105,6 +105,7 @@ OL.camera = (function () {
 
   // Camera presets + smooth tween + optional agent follow.
   // 1 Iso (default framing), 2 Top-down, 3 Eye-level, 4 North wall.
+  const CameraMode = Object.freeze({ ORBIT: 'orbit', FOLLOW: 'follow' });
   let followAgent = null;
   let currentPreset = 1;         // last preset applied
   let camFocused = false;        // Escape should restore the pre-focus preset
@@ -149,8 +150,7 @@ OL.camera = (function () {
     // named framing, so Escape should snap to THIS preset's predecessor rather
     // than resurrecting whatever focus was mid-flight.
     camFocused = false;
-    followAgent = null;
-    syncFollowToggle();
+    breakFollow();
     currentPreset = n;
     prevPreset = n;
     tweenTo(p, 0.45);
@@ -160,8 +160,7 @@ OL.camera = (function () {
   function focusObject(pos, back) {
     if (!pos) return;
     if (!camFocused) { prevPreset = currentPreset; camFocused = true; }
-    followAgent = null;
-    syncFollowToggle();
+    breakFollow();
     tweenTo({ theta: orbit.theta, phi: 0.5, radius: back || 8, target: [pos.x, 0.8, pos.z] }, 0.45);
   }
   function focusAgent(agent, follow) {
@@ -183,6 +182,15 @@ OL.camera = (function () {
     if (!followAgent) return;
     followAgent = null;
     syncFollowToggle();
+  }
+  function setMode(mode, agent) {
+    if (mode === CameraMode.FOLLOW) {
+      if (!agent) return;
+      followAgent = agent;
+      syncFollowToggle();
+    } else if (mode === CameraMode.ORBIT) {
+      breakFollow();
+    }
   }
   function updateCameraAnim(dt) {
     if (camAnim) {
@@ -240,10 +248,10 @@ OL.camera = (function () {
   }
   // Wheel: dolly towards the point under the cursor, radius clamped [4,45].
   function zoomAtPointer(e) {
+    breakFollow(); // wheel zoom is user camera input — free the camera
     const R = orbit.radius;
     const newR = Math.max(MIN_DIST, Math.min(MAX_DIST, R * Math.pow(0.95, -e.deltaY * 0.05)));
     if (Math.abs(newR - R) < 0.0001) return;
-    breakFollow(); // wheel zoom is user camera input — free the camera
     const targetY = orbit.target.y;
     const p = pointUnderCursor(e);
     if (p) {
@@ -345,7 +353,7 @@ OL.camera = (function () {
   }
   function setCamera(theta, phi, radius, target) {
     camAnim = null;
-    followAgent = null;
+    breakFollow();
     damp.theta = 0; damp.phi = 0; damp.tx = 0; damp.tz = 0;
     orbit.theta = theta;
     orbit.phi = phi;
@@ -370,8 +378,11 @@ OL.camera = (function () {
     setCamera,
     camState,
     tick,
-    setFollow: function (agent) { followAgent = agent; },
+    setFollow: function (agent) { setMode(agent ? CameraMode.FOLLOW : CameraMode.ORBIT, agent); },
     get follow() { return followAgent; },
+    get mode() { return followAgent ? CameraMode.FOLLOW : CameraMode.ORBIT; },
+    setMode,
+    CameraMode,
     get camFocused() { return camFocused; },
     set camFocused(v) { camFocused = v; },
     get currentPreset() { return currentPreset; },
