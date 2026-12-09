@@ -265,6 +265,48 @@
     return null;
   }
 
+  const claims = new Map();
+
+  function claimObject(instanceId, agentName, toolName) {
+    if (instanceId == null || typeof agentName !== 'string' || !agentName) return null;
+    const held = claims.get(instanceId);
+    if (held) {
+      if (held.agent !== agentName) return null;
+      return { id: instanceId, agent: held.agent, tool: held.tool };
+    }
+    const rec = { agent: agentName, tool: (typeof toolName === 'string' && toolName) ? toolName : null };
+    claims.set(instanceId, rec);
+    return { id: instanceId, agent: rec.agent, tool: rec.tool };
+  }
+
+  function releaseObject(instanceId, agentName) {
+    const held = claims.get(instanceId);
+    if (!held || held.agent !== agentName) return false;
+    claims.delete(instanceId);
+    return true;
+  }
+
+  function holderOfObject(instanceId) {
+    const held = claims.get(instanceId);
+    return held ? held.agent : null;
+  }
+
+  const claimView = {
+    has(instanceId) { return claims.has(instanceId); },
+    [Symbol.iterator]() {
+      const out = [];
+      claims.forEach((rec, id) => out.push([id, rec.agent]));
+      return out[Symbol.iterator]();
+    },
+  };
+
+  const ObjectInteraction = {
+    claim: claimObject,
+    release: releaseObject,
+    holderOf: holderOfObject,
+    view: claimView,
+  };
+
   // ---------- instances ----------
 
   // registerInstance(layoutItem, group) — the scene group is required to
@@ -830,6 +872,7 @@
     stateOf,
     objectForTool,
     nearestFreeInstance,
+    ObjectInteraction,
     tick,
     // card C: screen visuals
     modelReady,

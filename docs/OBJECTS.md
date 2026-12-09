@@ -136,7 +136,16 @@ and the PCs (role `null` in `catalog.json`) become interactables this way
 Binding API (D3): `configure(configObj)`, `registerInstance(layoutItem, group)`,
 `unregisterInstance(id)`, `setState(instanceId, state)`, `stateOf(instanceId)`,
 `objectForTool(toolName)`, `nearestFreeInstance(objKey, fromCell)`,
-`tick(dt)`.
+`ObjectInteraction`, `tick(dt)`.
+
+First-wins claim contract (T2.5): `ObjectInteraction.claim(instanceId, agentName,
+toolName)` is the only way to take an instance — returns `{id, agent, tool}`, or
+`null` when another agent holds it (first wins); `release(instanceId, agentName)`
+gives it back (holder-only); `holderOf(instanceId)` reads the current holder;
+`view` is a read-only `has()` + `[id, agentName]` iteration. app.js bridges the
+contract as its `toolClaims` registry — every tool→object route claims and
+releases through it (one claim gate in `routeToolStart`). Claims carry the tool
+that produced them: the seam a future tool→state rule engine consumes.
 
 Additive helpers (debug/QA): `objectKeyForItem(item)`, `labelFor(key)`,
 `list()` → `[{id, key, state, theta}]`, `config()` → live normalized config.

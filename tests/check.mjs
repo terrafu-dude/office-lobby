@@ -1954,5 +1954,100 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   }
 }
 
+// 28) T2.5 — ObjectInteraction contract (t_edb1835b): tool→object routing is
+//     arbitrated by a first-wins claim registry — claim() is the only way to
+//     take an object instance, release() the only way to give it back, and
+//     app.js bridges the registry as a read-only toolClaims view instead of a
+//     second writable Map. Claims carry the tool that produced them: the seam
+//     a future tool→state rule engine consumes (REFACTOR-PLAN §3). Formalizes
+//     the Objects D routing (sections 8/9) with no behavior change.
+{
+  const ofc = `${PKG}/dashboard/web/objects.js`
+  const apc = `${PKG}/dashboard/web/app.js`
+  if (!existsSync(P(ofc))) bad(`missing ${ofc}`)
+  else if (!existsSync(P(apc))) bad(`missing ${apc}`)
+  else {
+    const osrc = readFileSync(P(ofc), 'utf8')
+    const asrc = readFileSync(P(apc), 'utf8')
+    // (a) the contract is a named interface with claim/release/holderOf/view
+    const mOI = osrc.match(/const ObjectInteraction = \{([\s\S]*?)\n  \};/)
+    if (!mOI) bad('objects.js must define const ObjectInteraction = { ... }')
+    else {
+      const body = mOI[1]
+      if (/claim: claimObject,/.test(body) && /release: releaseObject,/.test(body)
+          && /holderOf: holderOfObject,/.test(body) && /view: claimView,/.test(body))
+        ok('objects.js ObjectInteraction exposes claim/release/holderOf/view')
+      else bad('ObjectInteraction must expose claim, release, holderOf and the read view')
+    }
+    // (b) first wins: a claim on an instance held by another agent is refused,
+    //     and the claim record carries the tool (rule-engine seam, plan §3)
+    const mClaim = osrc.match(/function claimObject\(instanceId, agentName, toolName\) \{([\s\S]*?)\n  \}/)
+    if (!mClaim) bad('objects.js missing claimObject(instanceId, agentName, toolName)')
+    else {
+      const body = mClaim[1]
+      if (/if \(held\.agent !== agentName\) return null;/.test(body))
+        ok('claim is first-wins: an instance held by another agent refuses the claim')
+      else bad('claimObject must return null when the instance is held by a different agent')
+      if (/\{ agent: agentName, tool:/.test(body))
+        ok('claims carry the tool that produced them (seam for a future tool→state rule engine)')
+      else bad('claim records must carry { agent, tool } — the rule-engine seam (plan §3)')
+    }
+    // (c) release is holder-only: nobody can give back an instance they don't hold
+    const mRel = osrc.match(/function releaseObject\(instanceId, agentName\) \{([\s\S]*?)\n  \}/)
+    if (!mRel) bad('objects.js missing releaseObject(instanceId, agentName)')
+    else if (!/if \(!held \|\| held\.agent !== agentName\) return false;/.test(mRel[1]))
+      bad('releaseObject must only release the holder: !held || held.agent !== agentName → false')
+    else ok('release is holder-only (a non-holder cannot release the claim)')
+    // (d) the registry is the single arbiter: exactly one write site each
+    const nSet = osrc.split('claims.set(').length - 1
+    const nDel = osrc.split('claims.delete(').length - 1
+    if (nSet === 1 && nDel === 1) ok('claim registry has exactly one claims.set and one claims.delete site (the contract)')
+    else bad(`expected exactly 1 claims.set + 1 claims.delete site in objects.js, got ${nSet}/${nDel}`)
+    // (e) the read view keeps the legacy toolClaims diagnostics shape
+    const mView = osrc.match(/const claimView = \{([\s\S]*?)\n  \};/)
+    if (!mView) bad('objects.js missing the claimView read view')
+    else if (/has\(instanceId\) \{ return claims\.has\(instanceId\); \}/.test(mView[1])
+        && /\[Symbol\.iterator\]\(\)/.test(mView[1]) && /out\.push\(\[id, rec\.agent\]\)/.test(mView[1]))
+      ok('claimView is read-only: has() + [id, agent] iteration (QA toolClaims shape preserved)')
+    else bad('claimView must expose has() and a [id, agentName] Symbol.iterator')
+    // (f) exported on window.OfficeObjects for app.js
+    const mExp = osrc.match(/window\.OfficeObjects = \{([\s\S]*?)\n  \};/)
+    if (mExp && /ObjectInteraction,/.test(mExp[1]))
+      ok('window.OfficeObjects exports ObjectInteraction')
+    else bad('window.OfficeObjects must export ObjectInteraction')
+    // (g) app.js bridges the contract; toolClaims is the read view, not a second registry
+    if (/const objectInteraction = \(window\.OfficeObjects && window\.OfficeObjects\.ObjectInteraction\) \|\| null;/.test(asrc)
+        && /const toolClaims = objectInteraction \? objectInteraction\.view : new Map\(\);/.test(asrc))
+      ok('app.js bridges ObjectInteraction and derives toolClaims from its read view')
+    else bad('app.js must bridge window.OfficeObjects.ObjectInteraction and derive toolClaims from view')
+    if (!/toolClaims\.set\(/.test(asrc) && !/toolClaims\.delete\(/.test(asrc) && !/toolClaims\.get\(/.test(asrc))
+      ok('app.js never writes or reads toolClaims directly — the contract is the only arbiter')
+    else bad('app.js must not call toolClaims.set/delete/get (route through ObjectInteraction)')
+    // (h) one claim gate in routeToolStart: the single routing path
+    const mRoute = asrc.match(/function routeToolStart\(a, d\) \{([\s\S]*?)\n  \}/)
+    if (!mRoute) bad('app.js missing routeToolStart(a, d)')
+    else {
+      const body = mRoute[1]
+      const nClaim = body.split('objectInteraction.claim(').length - 1
+      if (nClaim === 1 && /objectInteraction\.claim\(id, a\.def\.name, d\.tool\)/.test(body))
+        ok('routeToolStart claims exactly once through the contract (single routing path)')
+      else bad(`routeToolStart must contain exactly one objectInteraction.claim(id, a.def.name, d.tool) gate, got ${nClaim}`)
+      if (/if \(!claim\) return false;/.test(body) && /objectInteraction\.release\(id, a\.def\.name\);/.test(body))
+        ok('routeToolStart returns in-place when the contract refuses, and gives the claim back when unreachable')
+      else bad('routeToolStart must early-return on a refused claim and release it on the unreachable branch')
+    }
+    // (i) releases route through the contract (tool.end + hold expiry via releaseToolClaim)
+    const mRTC = asrc.match(/function releaseToolClaim\(agent, toIdle\) \{([\s\S]*?)\n  \}/)
+    if (!mRTC) bad('app.js missing releaseToolClaim(agent, toIdle)')
+    else if (/if \(objectInteraction\) objectInteraction\.release\(t\.id, agent\.def\.name\);/.test(mRTC[1]))
+      ok('releaseToolClaim releases through ObjectInteraction (holder-checked)')
+    else bad('releaseToolClaim must release via objectInteraction.release(t.id, agent.def.name)')
+    // (j) the QA diagnostics surface keeps its serialized shape
+    if (/toolClaims: \(\) => Object\.fromEntries\(toolClaims\)/.test(asrc))
+      ok('QA hook toolClaims() still serializes the registry as { instanceId: agentName }')
+    else bad('the __officeDebug.toolClaims hook must keep Object.fromEntries(toolClaims)')
+  }
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')

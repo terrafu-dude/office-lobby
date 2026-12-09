@@ -773,7 +773,8 @@
   // the same tool keeps the in-place message-rail behavior. tool.end releases
   // the instance back to idle and returns the agent to normal goal selection.
   // Tools with no bound object are untouched (in-place behavior only).
-  const toolClaims = new Map();   // instanceId -> agent name holding it
+  const objectInteraction = (window.OfficeObjects && window.OfficeObjects.ObjectInteraction) || null;
+  const toolClaims = objectInteraction ? objectInteraction.view : new Map();
 
   // card F: tool names seen via tool.start this session — the dropdown source
   // for the design-bar Objects editor (observed tools + currently bound tools).
@@ -791,7 +792,7 @@
     const t = agent && agent.toolInst;
     if (!t) return;
     agent.toolInst = null;
-    if (toolClaims.get(t.id) === agent.def.name) toolClaims.delete(t.id);
+    if (objectInteraction) objectInteraction.release(t.id, agent.def.name);
     if (toIdle && window.OfficeObjects && window.OfficeObjects.stateOf(t.id) != null) {
       window.OfficeObjects.setState(t.id, 'idle');
     }
@@ -817,12 +818,13 @@
     if (toolClaims.has(id)) return false;           // first wins → in place
     const item = itemById(Number(id));
     if (!item) return false;
+    const claim = objectInteraction && objectInteraction.claim(id, a.def.name, d.tool);
+    if (!claim) return false;
     const label = d.label || d.tool;
     const olabel = window.OfficeObjects.labelFor(objKey) || objKey;
 
     // Seated at the bound desk: stay seated, drive the object only.
     if (seatedAtInstance(a, id)) {
-      toolClaims.set(id, a.def.name);
       a.toolInst = { id, tool: d.tool, label, moved: false };
       if (window.OfficeObjects.stateOf(id) != null) window.OfficeObjects.setState(id, 'interacting');
       a.task = label;
@@ -836,14 +838,13 @@
     if (!p || p.length < 2) {
       if (p && p.length === 1) {
         // Already standing on an approach cell → arrive immediately.
-        toolClaims.set(id, a.def.name);
         a.toolInst = { id, tool: d.tool, label, moved: true };
         arriveAtGoal(a, { kind: 'tool', id, label, cx: a.cx, cz: a.cz });
         return true;
       }
+      objectInteraction.release(id, a.def.name);
       return false;                                 // unreachable → in place
     }
-    toolClaims.set(id, a.def.name);
     a.toolInst = { id, tool: d.tool, label, moved: true };
     a.path = p;
     a.pathIndex = 1;

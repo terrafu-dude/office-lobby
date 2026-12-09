@@ -108,6 +108,13 @@ web/
   route through it, each interrupting before any early return, so no gesture can
   leave the camera stuck in follow.
 - `ObjectInteraction` — tools→objects routing with a first-wins claim contract.
+  Landed in T2.5 (t_edb1835b): `OfficeObjects.ObjectInteraction` — the claim
+  registry is the single arbiter of object-instance ownership (`claim()` the only
+  way to take an instance, `release()` the only way to give it back; first wins,
+  holder-only release); app.js bridges it as a read-only `toolClaims` view and
+  every tool→object route claims/releases through the contract (one claim gate in
+  `routeToolStart`, unreachable routes give the claim back). Claims carry the
+  tool that produced them — the seam a future tool→state rule engine consumes.
 
 **Forward-compatibility (future features — see `docs/FUTURE-FEATURES.md`, NOT current scope):**
 Phase-2 contracts are shaped so later features slot in without re-architecting the core:
