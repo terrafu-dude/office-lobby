@@ -65,6 +65,7 @@
   const separateAgents = OL.pathfinding.separateAgents;
   const adjacentCells = OL.pathfinding.adjacentCells;
   const findPathToTarget = OL.pathfinding.findPathToTarget;
+  const separation = OL.pathfinding.Separation;
 
   let designMode = false;
   let selectedItemId = null;
@@ -329,7 +330,7 @@
   }
   OL.agents.init({
     scene, renderer, box, rotSize, paperMat: M.paper, cellToWorld,
-    isBlocked, nearestFree, nearestFreeUnclaimed, pathFor, findPathToTarget,
+    isBlocked, nearestFree, nearestFreeUnclaimed: separation.nearestFreeUnclaimed, pathFor, findPathToTarget,
     agentWork, doingFor, interactableById, itemById, releaseToolClaim,
     getSelectedAgent: OL.ui.getSelectedAgent,
     onDespawn: onAgentDespawn,
@@ -454,7 +455,7 @@
   OL.seats.init({
     agents, scene, ROLE_COLORS, FURNITURE_TYPES, MODEL_BY_TYPE,
     itemById, rotSize, cellToWorld, footprintCenter,
-    adjacentCells, isBlocked, cellClaimed, findPathToTarget,
+    adjacentCells, isBlocked, cellClaimed: separation.isCellClaimed, findPathToTarget,
     roleKey, interactableById, arriveAtGoal,
     renderItemInspector, refreshMenu, sfx, toast,
     setBubble: OL.bubbles.setBubble,

@@ -1766,5 +1766,59 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   }
 }
 
+// 25) T2.2 — Separation steering system (t_41e66aaf): the minimum-separation
+//     machinery is a named system — OL.pathfinding.Separation — with an
+//     explicit interface: minSep/passes constants, excludes() (seated/seatSnap
+//     agents are never pushed), the claim registry (isCellClaimed /
+//     nearestFreeUnclaimed), apply() (per-frame min-distance pass) and nudge()
+//     (furniture-safe move). Spawn placement and seat targeting source the
+//     registry from the interface; the reference pass keeps the shape pinned
+//     by sections 14/15. Formalizes t_969857e7.
+{
+  const pf = `${PKG}/dashboard/web/pathfinding.js`
+  if (!existsSync(P(pf))) bad(`missing ${pf}`)
+  else {
+    const psrc = readFileSync(P(pf), 'utf8')
+    const mSep = psrc.match(/const Separation = \{[\s\S]*?\n  \};/)
+    if (!mSep) bad('pathfinding.js missing the Separation system')
+    else {
+      for (const needle of [
+        'minSep: MIN_SEP',
+        'passes: SEP_PASSES',
+        'isCellClaimed: cellClaimed',
+        'nearestFreeUnclaimed: nearestFreeUnclaimed',
+        'apply: separateAgents',
+        'nudge: nudgeAgent',
+      ]) {
+        if (mSep[0].includes(needle)) ok(`Separation interface exposes ${needle}`)
+        else bad(`Separation must expose ${needle}`)
+      }
+      const mExc = mSep[0].match(/excludes\(agent\) \{[\s\S]*?\n    \}/)
+      if (mExc && /agent\.state === 'seated'/.test(mExc[0]) && /agent\.seatSnap/.test(mExc[0]))
+        ok('Separation.excludes(agent) names the seated/seatSnap exclusion rule')
+      else bad('Separation must expose excludes(agent) implementing the seated/seatSnap rule')
+    }
+    if (/Separation: Separation,/.test(psrc)) ok('OL.pathfinding exports Separation')
+    else bad('OL.pathfinding must export Separation')
+    const mPass = psrc.match(/function separateAgents\([\s\S]*?\n  \}/)
+    if (mPass && /a\.state === 'seated' \|\| b\.state === 'seated' \|\| a\.seatSnap \|\| b\.seatSnap/.test(mPass[0]))
+      ok('the per-frame pass honors the same seated/seatSnap exclusion as Separation.excludes')
+    else bad('separateAgents must keep the seated/seatSnap pair exclusion')
+  }
+  const asrc = readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8')
+  if (/const separation = OL\.pathfinding\.Separation;/.test(asrc))
+    ok('app.js bridges OL.pathfinding.Separation')
+  else bad('app.js must bridge const separation = OL.pathfinding.Separation')
+  if (/nearestFreeUnclaimed: separation\.nearestFreeUnclaimed/.test(asrc))
+    ok('spawn placement sources nearestFreeUnclaimed from the Separation interface')
+  else bad('OL.agents.init must pass nearestFreeUnclaimed: separation.nearestFreeUnclaimed')
+  if (/cellClaimed: separation\.isCellClaimed/.test(asrc))
+    ok('seat targeting sources the claim registry from the Separation interface')
+  else bad('OL.seats.init must pass cellClaimed: separation.isCellClaimed')
+  if (/agents\.forEach\(a => updateAgent\(a, dt\)\);\s*\n\s*separateAgents\(\)/.test(asrc))
+    ok('loop() still runs the separation pass after all agent movement')
+  else bad('loop() must keep separateAgents() right after the updateAgent forEach')
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')

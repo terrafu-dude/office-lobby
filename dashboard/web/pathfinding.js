@@ -256,6 +256,18 @@ OL.pathfinding = (function () {
     return true;
   }
 
+  const Separation = {
+    minSep: MIN_SEP,
+    passes: SEP_PASSES,
+    excludes(agent) {
+      return agent.state === 'seated' || !!agent.seatSnap;
+    },
+    isCellClaimed: cellClaimed,
+    nearestFreeUnclaimed: nearestFreeUnclaimed,
+    apply: separateAgents,
+    nudge: nudgeAgent,
+  };
+
   // Adjacent cell to a target (for interacting with blocked objects)
   function adjacentCells(cx, cz) {
     const out = [];
@@ -328,6 +340,7 @@ OL.pathfinding = (function () {
     nearestFreeUnclaimed: nearestFreeUnclaimed,
     cellClaimed: cellClaimed,
     separateAgents: separateAgents,
+    Separation: Separation,
     adjacentCells: adjacentCells,
     findPathToTarget: findPathToTarget,
   };

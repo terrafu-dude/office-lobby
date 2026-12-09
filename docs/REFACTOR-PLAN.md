@@ -90,7 +90,9 @@ web/
   sitting resolves a **seat anchor** (chair/sofa slot) so poses always land on the seat.
   Landed in T2.1 (t_5e3ab562) — contract detail in `docs/AGENT-BEHAVIOR.md`.
 - `Separation` — steering/min-distance pass so no two agents overlap (formalizes the
-  t_969857e7 fix as a designed-in system, not a patch).
+  t_969857e7 fix as a designed-in system, not a patch). Landed in T2.2 (t_41e66aaf):
+  `OL.pathfinding.Separation` — claim registry (`isCellClaimed`/`nearestFreeUnclaimed`),
+  seated/seatSnap exclusion (`excludes`), per-frame pass (`apply`) + furniture-safe `nudge`.
 - `BubbleAnchor` — every bubble is bound to an agent ref + offset, updated per frame;
   occlusion raycast shared.
 - `CameraMode` — `orbit` vs `follow`; any user pointer/drag input flips follow→orbit
