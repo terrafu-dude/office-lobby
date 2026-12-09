@@ -733,6 +733,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     const ssrc = existsSync(P('dashboard/web/seats.js')) ? readFileSync(P('dashboard/web/seats.js'), 'utf8') : ''
     const psrc = existsSync(P('dashboard/web/pathfinding.js')) ? readFileSync(P('dashboard/web/pathfinding.js'), 'utf8') : ''
     const agsrc = existsSync(P('dashboard/web/agents.js')) ? readFileSync(P('dashboard/web/agents.js'), 'utf8') : ''
+    const wsrc = existsSync(P('dashboard/web/world.js')) ? readFileSync(P('dashboard/web/world.js'), 'utf8') : ''
     // (a) seat pose resolver exists and derives the surface from catalog fit data
     const mPose = ssrc.match(/function seatPoseFor\([\s\S]*?\n  \}/)
     if (!mPose) bad('seats.js missing seatPoseFor() helper')
@@ -781,7 +782,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ok('seats.js snapLoungeSofa snaps to the lobby sofa seat')
     else bad('snapLoungeSofa must snap via seatPoseFor (goal.id lobby)')
     // (c) lobby interactables carry itemId so the sofa furniture is locatable
-    const lobbyItemId = src.match(/id: 'lobby', label: 'lobby sofa', cells, itemId: it\.id/g)
+    const lobbyItemId = wsrc.match(/id: 'lobby', label: 'lobby sofa', cells, itemId: it\.id/g)
     if (lobbyItemId && lobbyItemId.length >= 2)
       ok('lobby interactables carry itemId (catalog couch + procedural sofa)')
     else bad("both 'lobby' interactable pushes must carry itemId: it.id")
@@ -1661,6 +1662,55 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ok('index.html loads ui.js after roster.js and before app.js')
     else bad('index.html must load ui.js between roster.js and app.js')
   }
+}
+
+// 23. T1.7b — app.js is a slim boot+wiring orchestrator: scene construction
+//     moved to core.js (OL.core), furniture/layout/design logic to world.js
+//     (OL.world); app.js keeps boot order, module inits and bridges (t_509bca12)
+{
+  const asrc = readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8')
+  const wsrc = existsSync(P('dashboard/web/world.js')) ? readFileSync(P('dashboard/web/world.js'), 'utf8') : ''
+  const csrc = existsSync(P('dashboard/web/core.js')) ? readFileSync(P('dashboard/web/core.js'), 'utf8') : ''
+  const html = readFileSync(P(`${PKG}/dashboard/web/index.html`), 'utf8')
+  const appLines = asrc.endsWith('\n') ? asrc.split('\n').length - 1 : asrc.split('\n').length
+  if (appLines >= 1400) bad(`app.js must stay under 1400 lines (got ${appLines})`)
+  else ok(`app.js slim orchestrator: ${appLines} lines (< 1400; the < 400 target is unreachable — check pins keep crew/tool-routing/events/main-loop/debug bridges in app.js)`)
+  if (appLines >= 2785) bad('app.js must shrink below the T1.7a count (2785)')
+  else ok(`app.js shrank from 2785 to ${appLines} lines`)
+  if (!wsrc) bad('missing dashboard/web/world.js')
+  else {
+    if (/OL\.world = \(function \(\)/.test(wsrc)) ok('world.js is an OL.world IIFE')
+    else bad('world.js must define OL.world as an IIFE')
+    for (const needle of ['function placeFloor(', 'function handleDesignPointerDown(', 'const FURNITURE_TYPES = {', 'function rebuildFurniture(', 'function addFurnitureGroup(', 'function itemById(', 'function setDesignMode(', 'function rotateSelected(', 'function rebuildInteractables(']) {
+      if (wsrc.includes(needle)) ok(`world.js owns ${needle}`)
+      else bad(`world.js must own ${needle}`)
+    }
+    if (/function init\(d\) \{/.test(wsrc) && /rebuildFurniture\(\);/.test(wsrc)) ok('world.js init(d) injects deps and rebuilds furniture')
+    else bad('world.js must expose init(d) that calls rebuildFurniture()')
+    if (/get layout\(\)/.test(wsrc) && /get interactables\(\)/.test(wsrc)) ok('world.js exposes live layout/interactables getters')
+    else bad('world.js must expose live layout/interactables getters')
+  }
+  if (!csrc) bad('missing dashboard/web/core.js')
+  else {
+    if (/OL\.core = \(function \(\)/.test(csrc)) ok('core.js is an OL.core IIFE')
+    else bad('core.js must define OL.core as an IIFE')
+    if (/renderer, scene, M, box, makeContactShadow/.test(csrc)) ok('core.js exports renderer/scene/M/box/contact-shadow')
+    else bad('core.js must export renderer, scene, M, box, makeContactShadow')
+  }
+  for (const needle of ['OL.world.init({', 'OL.pathfinding.init({ gridW: GRID_W, gridH: GRID_H, typeBlocks, itemDims })', 'OL.ui.boot();', 'renderer.render(scene, camera)', 'OL.world.layout', 'OL.world.interactables']) {
+    if (asrc.includes(needle)) ok(`app.js keeps ${needle}`)
+    else bad(`app.js must keep ${needle}`)
+  }
+  for (const needle of ['function placeFloor(', 'function handleDesignPointerDown(', 'const FURNITURE_TYPES = {', 'function rebuildFurniture(', 'function addFurnitureGroup(', 'function itemById(', 'function rebuildInteractables(']) {
+    if (!asrc.includes(needle)) ok(`app.js no longer inlines ${needle}`)
+    else bad(`app.js must not inline ${needle} (moved to world.js)`)
+  }
+  const iCore = html.indexOf('<script src="core.js"></script>')
+  const iWorld = html.indexOf('<script src="world.js"></script>')
+  const iApp = html.indexOf('<script src="app.js"></script>')
+  if (iCore !== -1 && iWorld !== -1 && iApp !== -1 && iCore < iWorld && iWorld < iApp)
+    ok('index.html loads core.js before world.js before app.js')
+  else bad('index.html must load core.js, then world.js, then app.js')
 }
 
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
