@@ -71,11 +71,11 @@ OL.core = (function () {
     ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
     return new THREE.CanvasTexture(c);
   })();
+  const _shadowGeo = new THREE.PlaneGeometry(1, 1);
+  const _shadowMat = new THREE.MeshBasicMaterial({ map: CONTACT_SHADOW_TEX, transparent: true, opacity: 0.35, depthWrite: false });
   function makeContactShadow(w, d) {
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(Math.max(0.1, w), Math.max(0.1, d)),
-      new THREE.MeshBasicMaterial({ map: CONTACT_SHADOW_TEX, transparent: true, opacity: 0.35, depthWrite: false })
-    );
+    const mesh = new THREE.Mesh(_shadowGeo, _shadowMat);
+    mesh.scale.set(Math.max(0.1, w), Math.max(0.1, d), 1);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.y = 0.02;
     mesh.renderOrder = 2;

@@ -801,6 +801,16 @@ OL.ui = (function () {
     if (followToggle) followToggle.checked = !!OL.camera.follow;
   }
 
+  let _crewOptsSrc = null, _crewOptsSorted = null;
+  let _crewSelAgent = null, _crewSelCur = null, _crewSelRole = null;
+  function crewSortedKnown() {
+    const known = crewKnownNames();
+    if (known !== _crewOptsSrc) {
+      _crewOptsSrc = known;
+      _crewOptsSorted = known.slice().sort((x, y) => x.localeCompare(y));
+    }
+    return _crewOptsSorted;
+  }
   function refreshMenu() {
     const empty = document.getElementById('agent-empty');
     const details = document.getElementById('menu-details');
@@ -841,29 +851,33 @@ OL.ui = (function () {
     if (crewSel) {
       const cur = crewAssignmentFor(a);
       const known = crewKnownNames();
-      crewSel.replaceChildren();
-      const defOpt = document.createElement('option');
-      defOpt.value = '';
+      const sorted = crewSortedKnown();
       const roleDef = CREW_CAST[roleKey(a.def)];
-      defOpt.textContent = 'Default (role' + (roleDef ? ': ' + roleDef : '') + ')';
-      crewSel.appendChild(defOpt);
-      known.slice().sort((x, y) => x.localeCompare(y)).forEach(n => {
-        const o = document.createElement('option');
-        o.value = n;
-        o.textContent = n;
-        crewSel.appendChild(o);
-      });
+      if (_crewSelAgent !== a || _crewSelCur !== cur || _crewOptsSorted !== sorted || _crewSelRole !== roleDef) {
+        _crewSelAgent = a; _crewSelCur = cur; _crewSelRole = roleDef;
+        crewSel.replaceChildren();
+        const defOpt = document.createElement('option');
+        defOpt.value = '';
+        defOpt.textContent = 'Default (role' + (roleDef ? ': ' + roleDef : '') + ')';
+        crewSel.appendChild(defOpt);
+        for (let i = 0; i < sorted.length; i++) {
+          const o = document.createElement('option');
+          o.value = sorted[i];
+          o.textContent = sorted[i];
+          crewSel.appendChild(o);
+        }
+        crewSel.onchange = () => {
+          const key = agentKeyFor(a);
+          if (!key) return;
+          const v = crewSel.value;
+          if (v) getCrewUserAssignments()[key] = v;
+          else delete getCrewUserAssignments()[key];
+          queueCrewSave();         // debounced persistence write (coalesces rapid changes)
+          applyAgentCrew(a);          // live swap — the agent's crew changes now
+          refreshMenu();
+        };
+      }
       crewSel.value = cur && known.indexOf(cur) >= 0 ? cur : '';
-      crewSel.onchange = () => {
-        const key = agentKeyFor(a);
-        if (!key) return;
-        const v = crewSel.value;
-        if (v) getCrewUserAssignments()[key] = v;
-        else delete getCrewUserAssignments()[key];
-        queueCrewSave();         // debounced persistence write (coalesces rapid changes)
-        applyAgentCrew(a);          // live swap — the agent's crew changes now
-        refreshMenu();
-      };
     }
     el('menu-ctx').textContent = a.ctx + '%';
     el('menu-ctx-bar').style.width = a.ctx + '%';
@@ -913,8 +927,12 @@ OL.ui = (function () {
   }
 
   // ---------- Clock ----------
+  let _clockSec = -1;
   function updateClock() {
     const d = new Date();
+    const sec = d.getSeconds();
+    if (sec === _clockSec) return;
+    _clockSec = sec;
     el('clock').textContent = d.toLocaleTimeString();
   }
 
@@ -1104,15 +1122,17 @@ OL.ui = (function () {
   // agents in transit between spots (walking) are neither and fill out N.
   // The bridge word comes from source.js and "simulated" is printed ONLY when
   // the bridge is offline (never when connected).
+  let _ssSub = null, _ssN = -1, _ssW = -1, _ssI = -1, _ssU = -1, _ssR = -1, _ssSelf = null;
   function renderStatusSub() {
     const sub = document.getElementById('status-sub');
     if (!sub) return;
     const N = agents.length;
     let working = 0, idle = 0;
-    agents.forEach(a => {
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
       if (stateBucket(a.state, a) === 'working') working++;
       else idle++;
-    });
+    }
     const mode = (window.source && window.source.getMode) ? window.source.getMode() : 'simulated';
     // API-aware honesty: a cached roster behind a dead API is still offline,
     // and the suffix says WHY (timeout/unreachable/connecting/no profiles).
@@ -1128,18 +1148,22 @@ OL.ui = (function () {
       else if (hermes) s += ' · no profiles';
       else s += ' · simulated';
     }
-    sub.textContent = s;
+    if (s !== _ssSub) { _ssSub = s; sub.textContent = s; }
     // Top-bar pixel status chips
     const cN = document.getElementById('chip-count');
     const cW = document.getElementById('chip-working');
     const cI = document.getElementById('chip-idle');
     const cU = document.getElementById('chip-undo');
     const cS = document.getElementById('chip-self');
-    if (cN) cN.textContent = String(N);
-    if (cW) cW.textContent = String(working);
-    if (cI) cI.textContent = String(idle);
-    if (cU) cU.textContent = '\u21b6 ' + undoStack.length + ' \u21b7 ' + redoStack.length;
-    if (cS) cS.textContent = (window.source && window.source.selfName) ? 'P1 ' + window.source.selfName() : 'P1';
+    if (N !== _ssN) { _ssN = N; if (cN) cN.textContent = String(N); }
+    if (working !== _ssW) { _ssW = working; if (cW) cW.textContent = String(working); }
+    if (idle !== _ssI) { _ssI = idle; if (cI) cI.textContent = String(idle); }
+    if (undoStack.length !== _ssU || redoStack.length !== _ssR) {
+      _ssU = undoStack.length; _ssR = redoStack.length;
+      if (cU) cU.textContent = '\u21b6 ' + _ssU + ' \u21b7 ' + _ssR;
+    }
+    const self = (window.source && window.source.selfName) ? 'P1 ' + window.source.selfName() : 'P1';
+    if (self !== _ssSelf) { _ssSelf = self; if (cS) cS.textContent = self; }
   }
 
 

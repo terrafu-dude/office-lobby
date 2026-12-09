@@ -13,9 +13,13 @@ OL.world = (function () {
   const pointer = new THREE.Vector2();
 
   let sfx = null, toast = null, agents = null, closeMenu = null, itemTypeLabel = null, getObjectsView = null;
-  let getPendingType = null, getPendingRot = null, setPendingRot = null, onDesignMode = null, onSelected = null;  function footprintCenter(item) {
-    const { w, h } = rotSize(item);
-    return { x: item.cx - halfW + w / 2, z: item.cz - halfH + h / 2 };
+  let getPendingType = null, getPendingRot = null, setPendingRot = null, onDesignMode = null, onSelected = null;  const _fpDims = { w: 0, h: 0 };
+  function footprintCenter(item, out) {
+    itemDimsInto(item.type, item.rot, _fpDims);
+    const o = out || { x: 0, z: 0 };
+    o.x = item.cx - halfW + _fpDims.w / 2;
+    o.z = item.cz - halfH + _fpDims.h / 2;
+    return o;
   }
   function cellsFree(type, cx, cz, ignoreId, rot) {
     const t = FURNITURE_TYPES[type];
@@ -273,13 +277,15 @@ OL.world = (function () {
   // Footprint dimensions of a furniture type at a rotation (swap w/h at
   // 90°/270°). Single source of truth for collision/bounds/ring and the
   // navigation grid. Exposed for integration with pathfinding.
-  function itemDims(type, rot) {
+  function itemDimsInto(type, rot, out) {
     const t = FURNITURE_TYPES[type];
     let w = t ? t.w : 1, h = t ? t.h : 1;
     const r = ((rot || 0) % 360 + 360) % 360;
     if (r === 90 || r === 270) { const tmp = w; w = h; h = tmp; }
-    return { w, h };
+    out.w = w; out.h = h;
+    return out;
   }
+  function itemDims(type, rot) { return itemDimsInto(type, rot, { w: 0, h: 0 }); }
   function rotSize(item) { return itemDims(item.type, item.rot); }
 
   const DEFAULT_LAYOUT = [
@@ -845,7 +851,10 @@ OL.world = (function () {
   const designBar = document.getElementById('design-bar');
   const designBtn = document.getElementById('design-btn');
 
-  function itemById(id) { return layout.find(i => i.id === id); }
+  function itemById(id) {
+    for (let i = 0; i < layout.length; i++) if (layout[i].id === id) return layout[i];
+    return undefined;
+  }
 
   function setSelectedItem(id) {
     selectedItemId = id;

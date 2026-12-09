@@ -113,14 +113,17 @@ OL.seats = (function () {
 
   // ---- Agent-coloured seat markers (disc + ring at the chair's base) ----
   const seatMarkerGroups = new Map();   // itemId -> THREE.Group
+  let _markerRingGeo = null, _markerDiscGeo = null;
   function makeSeatMarker(color) {
+    if (!_markerRingGeo) _markerRingGeo = new THREE.RingGeometry(0.42, 0.52, 32);
+    if (!_markerDiscGeo) _markerDiscGeo = new THREE.CircleGeometry(0.42, 32);
     const g = new THREE.Group();
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.42, 0.52, 32),
+      _markerRingGeo,
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false })
     );
     const disc = new THREE.Mesh(
-      new THREE.CircleGeometry(0.42, 32),
+      _markerDiscGeo,
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })
     );
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.045;
@@ -154,14 +157,16 @@ OL.seats = (function () {
   }
   // Reposition seat markers to their items each frame so discs follow dragged
   // or rotated chairs without needing an explicit sync call.
+  const _markerCenter = { x: 0, z: 0 };
+  function markerTick(g, id) {
+    const item = itemById(Number(id));
+    if (!item) return;
+    footprintCenter(item, _markerCenter);
+    g.position.set(_markerCenter.x, 0, _markerCenter.z);
+  }
   function updateSeatMarkers() {
     if (!seatMarkerGroups.size) return;
-    for (const [id, g] of seatMarkerGroups) {
-      const item = itemById(Number(id));
-      if (!item) continue;
-      const c = footprintCenter(item);
-      g.position.set(c.x, 0, c.z);
-    }
+    seatMarkerGroups.forEach(markerTick);
   }
 
   // Seat/stand cell for `it`: first free cell adjacent to the item's footprint,

@@ -207,9 +207,11 @@ OL.agents = (function () {
     sprite.renderOrder = 10;
     return sprite;
   }
+  let _roleRingGeo = null;
   function makeRoleRing(def) {
+    if (!_roleRingGeo) _roleRingGeo = new THREE.RingGeometry(0.48, 0.62, 40);
     const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.48, 0.62, 40),
+      _roleRingGeo,
       new THREE.MeshBasicMaterial({ color: roleColorFor(def), transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
     );
     mesh.rotation.x = -Math.PI / 2;
@@ -218,7 +220,8 @@ OL.agents = (function () {
     return mesh;
   }
   function updateAgentIdentity() {
-    agents.forEach(a => {
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
       const p = a.mesh.position;
       a.ring.position.set(p.x, 0.025, p.z);
       a.label.position.set(p.x, p.y + 1.92, p.z);   // base (unlifted) anchor
@@ -228,7 +231,7 @@ OL.agents = (function () {
       const sel = a === getSelectedAgent();
       a.ring.material.opacity = sel ? (0.75 + 0.25 * Math.abs(Math.sin(a.bobPhase))) : 0.9;
       a.ring.scale.setScalar(sel ? 1.4 : 1);
-    });
+    }
   }
 
   // Build ONE agent (mesh + name label + role ring + task paper) at the nearest

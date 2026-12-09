@@ -112,8 +112,22 @@
     } catch (e) { /* during boot the stores may not exist yet */ }
     return null;
   }
+  function agentHasWork(a) {
+    if (!a || !a.def) return false;
+    const name = a.def.name;
+    try {
+      if (typeof kanbanTasks !== 'undefined' && kanbanTasks) {
+        for (let i = 0; i < kanbanTasks.length; i++) {
+          const t = kanbanTasks[i];
+          if ((t.who === name || t.assignee === name) &&
+              (t.col === 'running' || t.col === 'ready' || t.status === 'running')) return true;
+        }
+      }
+    } catch (e) { }
+    return false;
+  }
   function stateBucket(state, agent) {
-    if (agent) return agentWork(agent) ? 'working' : 'idle';
+    if (agent) return agentHasWork(agent) ? 'working' : 'idle';
     if (state === 'walking' || state === 'interacting' || state === 'thinking') return 'working';
     return 'idle';   // idle, resting, seeking
   }
@@ -647,28 +661,44 @@
   // Task papers: agents carrying a live 'running'/'ready' task show a paper in
   // hand (suppressed for the two agents involved in an in-flight hand-off)
   let handoffAnim = null; // { task, fromAgent, toAgent, t, duration, fromPos:Vector3 }
+  const _carryFirst = new Map(), _carryCount = new Map();
+  function carryIndex() {
+    _carryFirst.clear();
+    _carryCount.clear();
+    for (let i = 0; i < kanbanTasks.length; i++) {
+      const t = kanbanTasks[i];
+      if (t.col !== 'running' && t.col !== 'ready') continue;
+      const n = t.who;
+      if (!_carryFirst.has(n)) { _carryFirst.set(n, t); _carryCount.set(n, 1); }
+      else _carryCount.set(n, _carryCount.get(n) + 1);
+    }
+  }
   function updateTaskPapers() {
-    agents.forEach(a => {
+    carryIndex();
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
       if (handoffAnim && (a === handoffAnim.fromAgent || a === handoffAnim.toAgent)) {
         a.paper.visible = false;
         if (a === handoffAnim.toAgent) a.carrying = handoffAnim.task.title; // shown after animation
         else a.carrying = null;
-        return;
+        continue;
       }
-      const t = carryingFor(a.def.name)[0];
+      const t = _carryFirst.get(a.def.name) || null;
       a.paper.visible = !!t;
       a.carrying = t ? t.title : null;
-    });
-    syncShadows();
+    }
+    syncShadows(_carryCount);
   }
 
   // ---------- Duplicate agents for multi-task workers ----------
   // An agent with N in-progress tasks gets (N-1) clones, each on a spare desk,
   // so parallel work is visible at a glance.
   const shadows = {};
-  function syncShadows() {
-    agents.forEach(a => {
-      const extra = Math.max(0, doingFor(a.def.name).length - 1);
+  function syncShadows(count) {
+    const desk = interactableById('desk');
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      const extra = Math.max(0, (count.get(a.def.name) || 0) - 1);
       const list = shadows[a.def.name] || (shadows[a.def.name] = []);
       while (list.length < extra) {
         const mesh = a.mesh.clone(true);
@@ -680,14 +710,13 @@
         const s = list.pop();
         if (s.mesh.parent) s.mesh.parent.remove(s.mesh);
       }
-      const desk = interactableById('desk');
-      list.forEach((s, idx) => {
-        if (!desk || !desk.cells.length) return;
-        const cell = desk.cells[(a.seatIndex + idx + 1) % desk.cells.length];
+      for (let k = 0; k < list.length; k++) {
+        if (!desk || !desk.cells.length) break;
+        const cell = desk.cells[(a.seatIndex + k + 1) % desk.cells.length];
         const w = cellToWorld(cell[0], cell[1]);
-        s.mesh.position.set(w.x, 0, w.z);
-      });
-    });
+        list[k].mesh.position.set(w.x, 0, w.z);
+      }
+    }
   }
 
   // ---------- Hand-off flow (Milestone 5) ----------
@@ -1081,7 +1110,7 @@
     const now = performance.now();
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    agents.forEach(a => updateAgent(a, dt));
+    for (let i = 0; i < agents.length; i++) updateAgent(agents[i], dt);
     separateAgents();   // hard minimum-separation pass (t_969857e7) — after all movement
     OL.camera.tick(dt);
     updateTaskPapers();

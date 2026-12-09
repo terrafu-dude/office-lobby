@@ -64,10 +64,12 @@ OL.roster = (function () {
   // ---------- Roster strip (role-coloured dot + name + state) ----------
   // Built once; states refresh every frame. Clicking an entry focuses the
   // agent and opens the Agent tab.
+  const rosterEls = new Map();
   function buildRoster() {
     const roster = document.getElementById('roster');
     if (!roster) return;
     roster.replaceChildren();
+    rosterEls.clear();
     agents.forEach(a => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -83,18 +85,19 @@ OL.roster = (function () {
       b.appendChild(dot); b.appendChild(nm); b.appendChild(st);
       b.addEventListener('click', () => { sfx('select'); openMenu(a); focusAgent(a, true); });
       roster.appendChild(b);
+      rosterEls.set(a.def.name, { b, st });
     });
   }
   function updateRosterStates() {
-    const roster = document.getElementById('roster');
-    if (!roster) return;
+    if (!rosterEls.size) return;
     const selected = getSelectedAgent();
-    agents.forEach(a => {
-      const b = roster.querySelector('.r-item[data-name="' + a.def.name + '"]');
-      if (!b) return;
-      b.querySelector('.st').textContent = stateBucket(a.state, a);
-      b.classList.toggle('selected', a === selected);
-    });
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      const els = rosterEls.get(a.def.name);
+      if (!els) continue;
+      els.st.textContent = stateBucket(a.state, a);
+      els.b.classList.toggle('selected', a === selected);
+    }
   }
   function updateRosterSelection() {
     const roster = document.getElementById('roster');

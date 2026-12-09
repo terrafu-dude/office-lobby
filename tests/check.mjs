@@ -691,7 +691,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       else bad(`pathfinding.js missing ${label} (t_969857e7)`)
     }
     // the separation pass runs after ALL agent movement, every frame
-    if (/agents\.forEach\(a => updateAgent\(a, dt\)\);\s*\n\s*separateAgents\(\)/.test(src))
+    if (/(?:for \(let i = 0; i < agents\.length; i\+\+\) updateAgent\(agents\[i\], dt\)|agents\.forEach\(a => updateAgent\(a, dt\)\));\s*\n\s*separateAgents\(\)/.test(src))
       ok('loop() runs separateAgents() after updateAgent for every agent')
     else bad('loop() must call separateAgents() right after the updateAgent forEach')
     // goal exclusivity: seat/stand targets skip cells claimed by other agents
@@ -1815,7 +1815,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   if (/cellClaimed: separation\.isCellClaimed/.test(asrc))
     ok('seat targeting sources the claim registry from the Separation interface')
   else bad('OL.seats.init must pass cellClaimed: separation.isCellClaimed')
-  if (/agents\.forEach\(a => updateAgent\(a, dt\)\);\s*\n\s*separateAgents\(\)/.test(asrc))
+  if (/(?:for \(let i = 0; i < agents\.length; i\+\+\) updateAgent\(agents\[i\], dt\)|agents\.forEach\(a => updateAgent\(a, dt\)\));\s*\n\s*separateAgents\(\)/.test(asrc))
     ok('loop() still runs the separation pass after all agent movement')
   else bad('loop() must keep separateAgents() right after the updateAgent forEach')
 }
@@ -1857,10 +1857,10 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     const mPass = bsrc.match(/function anchorPass\(\) \{[\s\S]*?\n    \}/)
     if (!mPass) bad('bubbles.js missing the shared anchorPass()')
     else {
-      if (/row\.label = visibleAt\(a\.label\.position\);/.test(mPass[0]))
+      if (/row\.label = visibleAt\(a\.label\.position/.test(mPass[0]))
         ok('anchorPass resolves label anchors per frame')
       else bad('anchorPass must resolve label anchors via visibleAt')
-      if (/BubbleAnchor\.worldPos\(list\[0\]\.anchor, _anchorV\)/.test(mPass[0]) && /row\.bubble = visibleAt\(_anchorV\);/.test(mPass[0]))
+      if (/BubbleAnchor\.worldPos\(list\[0\]\.anchor, _anchorV\)/.test(mPass[0]) && /row\.bubble = visibleAt\(_anchorV/.test(mPass[0]))
         ok('anchorPass resolves bubble anchors through the BubbleAnchor contract (once per agent)')
       else bad('anchorPass must resolve bubble anchors via BubbleAnchor.worldPos, once per agent')
       if (/if \(list\.length && list\[0\]\.anchor\)/.test(mPass[0]))
@@ -1873,7 +1873,7 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ok('wall occlusion is shared: occludedByWall has one call site, visibleAt only inside anchorPass')
     else bad(`occlusion must be shared: expected 2 occludedByWall( sites and 3 visibleAt( sites, got ${nOccl}/${nVis}`)
     const mRel = bsrc.match(/function relayout\(\) \{[\s\S]*?\n    \}/)
-    if (mRel && /anchorPass\(\);/.test(mRel[0]) && /_anchorRows\.forEach/.test(mRel[0]))
+    if (mRel && /anchorPass\(\);/.test(mRel[0]) && /_anchorRows\[i\]/.test(mRel[0]))
       ok('relayout() runs the shared anchorPass each frame and collects labels + bubbles from its rows')
     else bad('relayout() must run anchorPass() and consume _anchorRows for both label and bubble collection')
     if (/it\.px = it\.cx;\s*\n\s*it\.py = it\.cy;\s*\n\s*it\.placed = true;/.test(bsrc))
@@ -2047,6 +2047,101 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ok('QA hook toolClaims() still serializes the registry as { instanceId: agentName }')
     else bad('the __officeDebug.toolClaims hook must keep Object.fromEntries(toolClaims)')
   }
+}
+
+// 29) T3.1 — render-loop pass (t_8d0aec4c): per-frame allocations cached,
+//     materials + geometries shared. The hot pass runs allocation-free:
+//     shared geometry/material singletons (contact shadow, role ring, seat
+//     markers), pooled label/bubble layout items + collision rects, out-params
+//     instead of per-frame literals, element/option caches in the DOM, and
+//     change-gated writes. Pure optimization — every contract in sections
+//     1–28 still holds verbatim.
+{
+  // (a) core.js: contact shadows share ONE PlaneGeometry + ONE material
+  const csrc = readFileSync(P(`${PKG}/dashboard/web/core.js`), 'utf8')
+  const mCS = csrc.match(/function makeContactShadow\([\s\S]*?\n  \}/)
+  if (!mCS) bad('core.js missing makeContactShadow')
+  else if (!/new THREE\.(PlaneGeometry|MeshBasicMaterial)/.test(mCS[0]) && /_shadowGeo/.test(mCS[0]) && /_shadowMat/.test(mCS[0]))
+    ok('makeContactShadow reuses the shared shadow geometry + material (no per-call allocation)')
+  else bad('makeContactShadow must build its mesh from the shared _shadowGeo/_shadowMat singletons')
+  // (b) agents.js: role ring geometry shared across agents
+  const ags2 = readFileSync(P(`${PKG}/dashboard/web/agents.js`), 'utf8')
+  const mRR = ags2.match(/function makeRoleRing\(def\) \{[\s\S]*?\n  \}/)
+  if (!mRR) bad('agents.js missing makeRoleRing')
+  else if (/_roleRingGeo = new THREE\.RingGeometry/.test(mRR[0]) && mRR[0].split('new THREE.RingGeometry').length - 1 === 1 && /Mesh\(\s*_roleRingGeo/.test(mRR[0]))
+    ok('makeRoleRing reuses the shared _roleRingGeo (lazy singleton, no per-agent geometry allocation)')
+  else bad('makeRoleRing must reuse the cached _roleRingGeo')
+  // (c) seats.js: seat marker ring + disc geometries shared
+  const ssrc2 = readFileSync(P(`${PKG}/dashboard/web/seats.js`), 'utf8')
+  const mSM = ssrc2.match(/function makeSeatMarker\(color\) \{[\s\S]*?\n  \}/)
+  if (!mSM) bad('seats.js missing makeSeatMarker')
+  else if (/_markerRingGeo = new THREE\.RingGeometry/.test(mSM[0]) && /_markerDiscGeo = new THREE\.CircleGeometry/.test(mSM[0]) &&
+           mSM[0].split('new THREE.RingGeometry').length - 1 === 1 && mSM[0].split('new THREE.CircleGeometry').length - 1 === 1 &&
+           /Mesh\(\s*_markerRingGeo/.test(mSM[0]) && /Mesh\(\s*_markerDiscGeo/.test(mSM[0]))
+    ok('makeSeatMarker reuses the shared marker ring + disc geometries (lazy singletons)')
+  else bad('makeSeatMarker must reuse the cached _markerRingGeo/_markerDiscGeo')
+  // (d) world.js: footprint helpers take out-params; itemById scans inline
+  const wsrc = readFileSync(P(`${PKG}/dashboard/web/world.js`), 'utf8')
+  if (/function footprintCenter\(item, out\)/.test(wsrc) && /function itemDimsInto\(type, rot, out\)/.test(wsrc))
+    ok('world.js footprint helpers write into caller-supplied out objects')
+  else bad('footprintCenter/itemDimsInto must accept an out param (no per-call allocation)')
+  const mIB = wsrc.match(/function itemById\(id\) \{[\s\S]*?\n  \}/)
+  if (mIB && !/\.find\(/.test(mIB[0]))
+    ok('itemById scans layout with an indexed loop (no closure allocation per call)')
+  else bad('itemById must not allocate a closure per call (layout.find)')
+  // (e) bubbles.js: the layout hot pass is allocation-free
+  const bsrc = readFileSync(P(`${PKG}/dashboard/web/bubbles.js`), 'utf8')
+  const mVA = bsrc.match(/function visibleAt\(worldPos, out\) \{[\s\S]*?\n    \}/)
+  if (mVA && !/return \{/.test(mVA[0]) && /out\.x = L\.x/.test(mVA[0]))
+    ok('visibleAt writes into the caller-supplied out object (no per-frame {x,y} literal)')
+  else bad('visibleAt must take an out param and never return a fresh literal')
+  const mTB = bsrc.match(/function tickBubbles\(agent, dt\) \{[\s\S]*?\n  \}/)
+  if (mTB && !/\.map\(|\.\.\./.test(mTB[0]))
+    ok('tickBubbles tracks the bubble timer inline (no per-frame map/spread allocation)')
+  else bad('tickBubbles must not allocate per frame (.map / spread)')
+  const mAP = bsrc.match(/function anchorPass\(\) \{[\s\S]*?\n    \}/)
+  if (mAP && !/\.forEach\(|\.filter\(/.test(mAP[0]))
+    ok('anchorPass() reuses pooled anchor rows (no per-frame row/list allocation)')
+  else bad('anchorPass() must reuse pooled rows — no forEach/filter per frame')
+  const mRel2 = bsrc.match(/function relayout\(\) \{[\s\S]*?\n    \}/)
+  if (mRel2 && !/\.forEach\(|\.map\(|\.filter\(|new /.test(mRel2[0]))
+    ok('relayout() runs collect/place/apply with indexed loops and pools (no per-frame allocation)')
+  else bad('relayout() hot pass must be allocation-free (no forEach/map/filter/new)')
+  if (/function poolItem\(\)/.test(bsrc) && /function poolRect\(\)/.test(bsrc) && /_itemPool/.test(bsrc) && /_rectPool/.test(bsrc))
+    ok('label/bubble layout items + collision rects come from reusable pools')
+  else bad('the layout hot pass must pool its items and rects (_itemPool/_rectPool)')
+  // (f) app.js: task-paper pass builds one index per frame
+  const asrc2 = readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8')
+  const mUTP = asrc2.match(/function updateTaskPapers\(\) \{[\s\S]*?\n  \}/)
+  if (mUTP && /carryIndex\(\)/.test(mUTP[0]) && !/\.forEach\(/.test(mUTP[0]))
+    ok('updateTaskPapers builds one carry index per frame and walks agents with an indexed loop')
+  else bad('updateTaskPapers must use carryIndex() + an indexed loop (no per-agent carrier lookups)')
+  if (/_carryFirst = new Map\(\), _carryCount = new Map\(\)/.test(asrc2) && /_carryFirst\.clear\(\)/.test(asrc2) && /_carryCount\.clear\(\)/.test(asrc2))
+    ok('the carry index maps are hoisted and reused (clear + refill, no per-frame Map allocation)')
+  else bad('carryIndex must reuse hoisted _carryFirst/_carryCount maps via clear()')
+  const mSS = asrc2.match(/function syncShadows\(count\) \{[\s\S]*?\n  \}/)
+  if (mSS && /interactableById\('desk'\)/.test(mSS[0]) && /count\.get\(a\.def\.name\)/.test(mSS[0]))
+    ok('syncShadows resolves the desk once and reuses the passed carry-count map')
+  else bad('syncShadows must take the carry-count map and resolve the desk once')
+  // (g) roster.js: state refresh reuses the element map
+  const rsrc = readFileSync(P(`${PKG}/dashboard/web/roster.js`), 'utf8')
+  const mUR = rsrc.match(/function updateRosterStates\(\) \{[\s\S]*?\n  \}/)
+  if (mUR && /rosterEls/.test(mUR[0]) && !/querySelector\(/.test(mUR[0]))
+    ok('updateRosterStates reuses the roster element map (no per-frame querySelector)')
+  else bad('updateRosterStates must use the rosterEls map instead of per-frame querySelector')
+  // (h) ui.js: DOM writes gated on change; crew options sorted once per change
+  const usrc = readFileSync(P(`${PKG}/dashboard/web/ui.js`), 'utf8')
+  const mUC = usrc.match(/function updateClock\(\) \{[\s\S]*?\n  \}/)
+  if (mUC && /_clockSec/.test(mUC[0]))
+    ok('updateClock writes the DOM only when the second changes')
+  else bad('updateClock must gate textContent writes on the second changing')
+  const mRS = usrc.match(/function renderStatusSub\(\) \{[\s\S]*?\n  \}/)
+  if (mRS && /_ssSub/.test(mRS[0]) && !/\.forEach\(/.test(mRS[0]))
+    ok('renderStatusSub walks agents with an indexed loop and caches the status line')
+  else bad('renderStatusSub must cache its rendered strings and use an indexed loop')
+  if (/function crewSortedKnown\(\)/.test(usrc))
+    ok('the crew dropdown options are sorted once per roster change (crewSortedKnown cache)')
+  else bad('crew option sorting must be cached (crewSortedKnown)')
 }
 
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
