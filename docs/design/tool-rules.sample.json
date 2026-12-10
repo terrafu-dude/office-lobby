@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "desk-pc-seated-busy",
+      "tool": "terminal",
+      "object": "computer",
+      "on": "start",
+      "state": "active",
+      "when": { "agent_states": ["seated"] }
+    },
+    {
+      "id": "desk-pc-standing-typing",
+      "tool": "terminal",
+      "object": "computer",
+      "on": "start",
+      "state": "interacting"
+    },
+    {
+      "id": "printer-busy",
+      "tool": "print",
+      "object": "printer",
+      "on": "start",
+      "state": "active"
+    },
+    {
+      "id": "microwave-keep-warm",
+      "tool": "microwave",
+      "object": "microwave",
+      "on": "end",
+      "state": "active"
+    }
+  ]
+}
