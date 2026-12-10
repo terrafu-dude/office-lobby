@@ -2270,5 +2270,92 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   }
 }
 
+// 32) Walk-to command (t_b035f4c6) — a user click/target directs an agent:
+//     OL.agents.walkTo(agent, destination) takes a {cx,cz} cell (the shape the
+//     A* module expects) or an entity-referenceable target (a `cells` footprint,
+//     T2.3 convention — walks to the nearest adjacent approach cell). The agent
+//     transitions into the registered walking state via the behavior registry
+//     (setBehavior → roam → state 'walking'); the goal carries kind:'walk' so
+//     arriveAtGoal's walk branch clears it on arrival. Failures (unreachable /
+//     claimed / off-grid / invalid) return {ok:false, reason} and leave the
+//     agent in its prior state — strict A* (findPath, no fallbackPath), no
+//     retries. Destination exclusivity runs through the Separation claim
+//     registry (cellClaimed); a held tool claim is released on retarget (G8);
+//     seated agents stand via the seats seam. app.js wires empty-floor clicks
+//     (selected agent + ground-plane raycast → worldToCell → walkTo) and a
+//     __hermes QA hook; pathfinding.js exports the approach-cell helpers.
+{
+  const af = `${PKG}/dashboard/web/agents.js`
+  if (!existsSync(P(af))) bad(`missing ${af}`)
+  else {
+    const asrc = readFileSync(P(af), 'utf8')
+    const mWT = asrc.match(/function walkTo\(agent, destination\) \{[\s\S]*?\n  \}/)
+    if (mWT) ok('agents.js defines the walkTo command entry (walkTo)')
+    else bad('agents.js must define function walkTo(agent, destination)')
+    if (/^\s{4}walkTo,$/m.test(asrc)) ok('walkTo is exported from OL.agents')
+    else bad('OL.agents must export walkTo')
+    if (mWT) {
+      const wt = mWT[0]
+      if (/OL\.pathfinding\.findPath\(\{ cx: agent\.cx, cz: agent\.cz \}, c\)/.test(wt) && !/fallbackPath\(|pathFor\(/.test(wt))
+        ok('walkTo paths with strict A* (findPath) — no silent nearest-reachable degrade')
+      else bad('walkTo must path via OL.pathfinding.findPath without a fallbackPath/pathFor degrade')
+      if (/OL\.pathfinding\.cellClaimed\(c\.cx, c\.cz, agent\)/.test(wt))
+        ok('walkTo validates destinations against the Separation claim registry (goal exclusivity)')
+      else bad('walkTo must refuse claimed cells via OL.pathfinding.cellClaimed')
+      if (/candidates = OL\.pathfinding\.adjacentCells\(cx, cz\)/.test(wt))
+        ok('a blocked-cell destination resolves to adjacent approach cells')
+      else bad('walkTo must resolve blocked destinations via OL.pathfinding.adjacentCells')
+      if (/OL\.pathfinding\.adjacentCellsToTarget\(destination\)/.test(wt))
+        ok('entity-referenceable targets resolve to footprint approach cells (T2.3 convention)')
+      else bad('walkTo must resolve entity targets via OL.pathfinding.adjacentCellsToTarget')
+      if (/OL\.seats\.standUpOnSeatLoss\(agent\)/.test(wt))
+        ok('seated agents stand up through the seats seam before walking')
+      else bad('walkTo must stand seated agents up via OL.seats.standUpOnSeatLoss')
+      if (/agent\.walkGoal = \{[^}]*kind: 'walk' \}/.test(wt) && /setBehavior\(agent, 'roam'\)/.test(wt))
+        ok('the walk installs as a registered kind:walk goal through the behavior registry (roam → walking)')
+      else bad('walkTo must install walkGoal kind:walk and enter the walking state via setBehavior(roam)')
+      if (/return \{ ok: false, reason: '(unreachable|claimed|offgrid|no-destination|invalid-agent)' \}/.test(wt))
+        ok('failures return {ok:false, reason} (unreachable/claimed/offgrid/invalid) — no ad-hoc flags')
+      else bad('walkTo must report failures as {ok:false, reason: ...}')
+    }
+    const mSD = asrc.match(/function standDownFromWalk\(agent\) \{[\s\S]*?\n  \}/)
+    if (mSD && /if \(agent\.toolInst\) releaseToolClaim\(agent, true\)/.test(mSD[0]) && /agent\.pendingGoal = null/.test(mSD[0]))
+      ok('stand-down releases a held tool claim and clears pendingGoal (user command supersedes tool routing, G8)')
+    else bad('standDownFromWalk must releaseToolClaim(agent, true) and clear pendingGoal')
+    const mAG = asrc.match(/function arriveAtGoal\(agent, goal\) \{[\s\S]*?\n  \}/)
+    if (mAG && /if \(goal\.kind === 'walk'\)/.test(mAG[0]) && /agent\.walkGoal = null/.test(mAG[0]) && /setBehavior\(agent, 'idle'\)/.test(mAG[0]))
+      ok('arriveAtGoal clears the walk goal and returns the agent to idle on arrival')
+    else bad('arriveAtGoal must handle kind:walk goals — clear walkGoal and setBehavior(idle)')
+  }
+  const pf = `${PKG}/dashboard/web/pathfinding.js`
+  if (!existsSync(P(pf))) bad(`missing ${pf}`)
+  else {
+    const psrc = readFileSync(P(pf), 'utf8')
+    if (/adjacentCellsToTarget: adjacentCellsToTarget,/.test(psrc) && /targetCells: targetCells,/.test(psrc))
+      ok('pathfinding.js exports the approach-cell helpers (adjacentCellsToTarget, targetCells)')
+    else bad('pathfinding.js must export adjacentCellsToTarget + targetCells for walk-to targets')
+  }
+  const ap = `${PKG}/dashboard/web/app.js`
+  if (!existsSync(P(ap))) bad(`missing ${ap}`)
+  else {
+    const src = readFileSync(P(ap), 'utf8')
+    if (/const walkTo = OL\.agents\.walkTo;/.test(src) && /const worldToCell = OL\.core\.worldToCell;/.test(src))
+      ok('app.js bridges walkTo + worldToCell')
+    else bad('app.js must bridge OL.agents.walkTo and OL.core.worldToCell')
+    if (/const floorPlane = new THREE\.Plane\(new THREE\.Vector3\(0, 1, 0\), 0\);/.test(src) &&
+        /raycaster\.ray\.intersectPlane\(floorPlane, floorHit\)/.test(src) &&
+        /const cell = worldToCell\(floorHit\.x, floorHit\.z\);/.test(src) &&
+        /const res = walkTo\(sel, cell\);/.test(src))
+      ok('empty-floor clicks with a selected agent raycast the ground plane and issue walkTo(sel, cell)')
+    else bad('the pointerup handler must wire empty-floor clicks via floorPlane → worldToCell → walkTo(sel, cell)')
+    if (/WALKTO_FAIL_TEXT\[res\.reason\]/.test(src))
+      ok('a refused walk-to command shows a failure bubble (WALKTO_FAIL_TEXT)')
+    else bad('a failed walkTo must surface a bubble via WALKTO_FAIL_TEXT[res.reason]')
+    if (/walkTo: \(name, dest\) => \{/.test(src) && /interactableById\(Number\(dest\.itemId\)\) \|\| itemById\(Number\(dest\.itemId\)\)/.test(src))
+      ok('__hermes exposes a walkTo QA hook resolving cell or {itemId} targets')
+    else bad('__hermes must expose walkTo(name, dest) resolving {itemId} via interactableById/itemById')
+  }
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')

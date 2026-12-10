@@ -12,6 +12,7 @@
   const M = OL.core.M;
   const box = OL.core.box;
   const cellToWorld = OL.core.cellToWorld;
+  const worldToCell = OL.core.worldToCell;
 
   // Chunkier 3D: cap the pixel ratio at the pref (1 by default, 0.5 in "2x
   // pixels" mode) so 2x renders low and upscales with image-rendering:
@@ -366,6 +367,7 @@
   const updateAgentIdentity = OL.agents.updateAgentIdentity;
   const startWalk = OL.agents.startWalk;
   const arriveAtGoal = OL.agents.arriveAtGoal;
+  const walkTo = OL.agents.walkTo;
   const doorGoalFor = OL.agents.doorGoalFor;
   const ambientChat = OL.agents.ambientChat;
   const updateDoorClosers = OL.agents.updateDoorClosers;
@@ -508,6 +510,17 @@
   // ---------- Raycast click ----------
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
+  // Walk-to command (t_b035f4c6): a ground-plane raycast turns an empty-floor
+  // click into a grid cell. floorHit is scratch state reused per click.
+  const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const floorHit = new THREE.Vector3();
+  const WALKTO_FAIL_TEXT = {
+    unreachable: "🚫 can't get there",
+    claimed: '🚫 spot taken',
+    offgrid: '🚫 outside the office',
+    'no-destination': '🚫 nowhere to go',
+    'invalid-agent': '🚫',
+  };
   let downPos = null;
   renderer.domElement.addEventListener('pointerdown', e => {
     downPos = [e.clientX, e.clientY];
@@ -551,9 +564,25 @@
       if (best) { openMenu(best); return; }
     }
     // No agent hit: a furniture item opens the Item inspector (when not in
-    // design mode — design mode has its own pointerup).
+    // design mode — design mode has its own pointerup). Furniture clicks
+    // intentionally stay on the inspector — walk-to is floor-only.
     const furnitureId = findItemAtPointer(e);
     if (furnitureId !== null) { openItemInspector(furnitureId); return; }
+    // Empty floor (t_b035f4c6): with an agent selected this is a walk-to
+    // command — intersect the ground plane, convert to a grid cell and
+    // direct the selected agent there. The menu stays open so the walk state
+    // is visible live; a refused command (unreachable / claimed / off-grid)
+    // shows a short bubble on the agent. Without a selection the click keeps
+    // its old meaning: close the menu.
+    const sel = getSelectedAgent();
+    if (sel && raycaster.ray.intersectPlane(floorPlane, floorHit)) {
+      const cell = worldToCell(floorHit.x, floorHit.z);
+      const res = walkTo(sel, cell);
+      if (!res.ok) {
+        OL.bubbles.setBubble(sel, WALKTO_FAIL_TEXT[res.reason] || "🚫 can't go there", 'chat', 1.8);
+      }
+      return;
+    }
     closeMenu();
   });
   // Double-click an agent or a furniture item -> smooth tween to frame it.
@@ -1300,6 +1329,18 @@
         a.pendingGoal = g;
         startWalk(a);
         return g;
+      },
+      // Walk-to QA hook (t_b035f4c6): direct an agent to a cell {cx, cz} or an
+      // entity-referenceable target {itemId} (resolved to the interactable /
+      // layout item) — returns the walkTo result object ({ok, dest, path} or
+      // {ok:false, reason}), or null when the agent is unknown.
+      walkTo: (name, dest) => {
+        const a = agents.find(x => x.def.name === name) || agents.find(x => roleKey(x.def) === name);
+        if (!a) return null;
+        const d = (dest && dest.itemId != null)
+          ? (interactableById(Number(dest.itemId)) || itemById(Number(dest.itemId)))
+          : dest;
+        return walkTo(a, d);
       },
       // card F QA hooks: objects bindings editor
       setObjectsView,
