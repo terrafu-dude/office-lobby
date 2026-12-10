@@ -853,13 +853,41 @@
     if (!item) return false;
     const claim = objectInteraction && objectInteraction.claim(id, a.def.name, d.tool);
     if (!claim) return false;
+    // Feature #2 prototype (t_e7855b0f): rule-engine hook at the start gate
+    // (§5.1 — right after the claim succeeds, before pathfinding). evaluate()
+    // is pure and the flag ships OFF (§5.6), so ruleState stays null and
+    // every branch below takes today's default path unchanged.
+    let ruleState = null;
+    let ruleCurState = null;
+    try {
+      if (window.OfficeRules) {
+        ruleCurState = window.OfficeObjects.stateOf(id);
+        const ro = window.OfficeRules.evaluate({
+          phase: 'start', tool: d.tool,
+          callId: (d.call_id != null) ? d.call_id : null,
+          agent: a.def.name, agentState: a.state,
+          objectKey: objKey, instanceId: Number(id),
+          currentState: ruleCurState,
+          claimedBy: a.def.name
+        });
+        if (ro && ro.kind === 'transition') ruleState = ro.state;
+      }
+    } catch (err) {
+      console.warn('[rules] engine error (start gate): ' + ((err && err.message) ? err.message : err));
+    }
     const label = d.label || d.tool;
     const olabel = window.OfficeObjects.labelFor(objKey) || objKey;
 
     // Seated at the bound desk: stay seated, drive the object only.
     if (seatedAtInstance(a, id)) {
-      a.toolInst = { id, tool: d.tool, label, moved: false };
-      if (window.OfficeObjects.stateOf(id) != null) window.OfficeObjects.setState(id, 'interacting');
+      a.toolInst = { id, tool: d.tool, label, moved: false, ruleState };
+      // §5.4: the rule outcome replaces this branch's default 'interacting';
+      // a hold (rule state == current) applies nothing. Flag off → ruleState
+      // null → today's setState(id, 'interacting'), byte-for-byte.
+      if (window.OfficeObjects.stateOf(id) != null) {
+        if (ruleState == null) window.OfficeObjects.setState(id, 'interacting');
+        else if (ruleState !== ruleCurState) window.OfficeObjects.setState(id, ruleState);
+      }
       a.task = label;
       return true;
     }
@@ -871,14 +899,14 @@
     if (!p || p.length < 2) {
       if (p && p.length === 1) {
         // Already standing on an approach cell → arrive immediately.
-        a.toolInst = { id, tool: d.tool, label, moved: true };
+        a.toolInst = { id, tool: d.tool, label, moved: true, ruleState };
         arriveAtGoal(a, { kind: 'tool', id, label, cx: a.cx, cz: a.cz });
         return true;
       }
       objectInteraction.release(id, a.def.name);
       return false;                                 // unreachable → in place
     }
-    a.toolInst = { id, tool: d.tool, label, moved: true };
+    a.toolInst = { id, tool: d.tool, label, moved: true, ruleState };
     a.path = p;
     a.pathIndex = 1;
     a.navVersion = OL.pathfinding.navVersion;
@@ -896,7 +924,32 @@
     if (!a || !a.toolInst) return false;
     if (d.tool && a.toolInst.tool !== d.tool) return false;   // only the matching tool
     const t = a.toolInst;
-    releaseToolClaim(a, true);
+    // Feature #2 prototype (t_e7855b0f): end-phase rules are evaluated while
+    // the claim is still held (§5.5). A matching transition replaces today's
+    // release-to-idle; every other outcome (flag off included) is byte-for-byte
+    // today's behavior.
+    let ruleState = null;
+    try {
+      if (window.OfficeRules) {
+        const ro = window.OfficeRules.evaluate({
+          phase: 'end', tool: d.tool,
+          callId: (d.call_id != null) ? d.call_id : null,
+          agent: a.def.name, agentState: a.state,
+          objectKey: (window.OfficeObjects && window.OfficeObjects.objectForTool) ? window.OfficeObjects.objectForTool(t.tool) : null,
+          instanceId: Number(t.id),
+          currentState: window.OfficeObjects ? window.OfficeObjects.stateOf(t.id) : null,
+          claimedBy: a.def.name
+        });
+        if (ro && ro.kind === 'transition') ruleState = ro.state;
+      }
+    } catch (err) {
+      console.warn('[rules] engine error (end gate): ' + ((err && err.message) ? err.message : err));
+    }
+    releaseToolClaim(a, ruleState == null);
+    if (ruleState != null && window.OfficeObjects && window.OfficeObjects.stateOf(t.id) != null) {
+      const cur = window.OfficeObjects.stateOf(t.id);
+      if (ruleState !== cur) window.OfficeObjects.setState(t.id, ruleState);   // hold: equal → skip (§5.3)
+    }
     if (t.moved && (a.state === 'walking' || a.state === 'interacting')) {
       if (a.intent && a.intent.kind === 'tool') { a.intent = null; a.interactTarget = null; }
       a.state = 'idle';

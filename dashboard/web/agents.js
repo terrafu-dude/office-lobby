@@ -286,7 +286,7 @@ OL.agents = (function () {
       tasksToday: Math.floor(Math.random() * 6),
       task: '—',
       bobPhase: Math.random() * 10,
-      toolInst: null,       // Objects D: { id, tool, label, moved } office-object instance held by a tool call
+      toolInst: null,       // Objects D: { id, tool, label, moved, ruleState } office-object instance held by a tool call (ruleState: feature-#2 prototype stash, null unless a rule fired)
     };
     mesh.userData.agentIndex = i;
     return agent;
@@ -526,7 +526,12 @@ OL.agents = (function () {
           agent.stateTimer = 30 + Math.random() * 30;
           agent.task = goal.label || 'using tool';
           if (window.OfficeObjects && goal.id != null && window.OfficeObjects.stateOf(goal.id) != null) {
-            window.OfficeObjects.setState(goal.id, 'interacting');
+            // Feature #2 prototype (t_e7855b0f, spec §5.4): the start-gate rule
+            // outcome stashed on toolInst.ruleState at route time replaces
+            // today's default 'interacting' here. Flag off → undefined →
+            // 'interacting', byte-for-byte.
+            const rs = agent.toolInst ? agent.toolInst.ruleState : undefined;
+            window.OfficeObjects.setState(goal.id, rs != null ? rs : 'interacting');
           }
           OL.bubbles.setBubble(agent, '▸ ' + (goal.label || 'tool'), 'tool', 3);
           return;

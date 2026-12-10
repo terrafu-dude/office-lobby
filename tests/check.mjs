@@ -45,6 +45,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
+import vm from 'node:vm'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -2267,6 +2268,131 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     if (/function fadeOp\(d\)/.test(bsrc) && nFade === 2)
       ok('the label fade ramp is shared (fadeOp) by both collectors and the anchor cull')
     else bad('collectLabel + collectBubbles must share the fade ramp via fadeOp(d) (got ' + nFade + ' call sites)')
+  }
+}
+
+// 32) Feature #2 prototype — rule engine behind a feature flag (t_e7855b0f):
+//     dashboard/web/rules.js (window.OfficeRules) implements the frozen design
+//     spec (docs/design/future-features-2-rule-engine.md, commit 4da8ae6)
+//     against an injected, duck-typed state provider — no dependency on #1a's
+//     types or on OfficeObjects. The evaluation hook is wired into the existing
+//     routing gates (routeToolStart after claim, endToolCall before release)
+//     and the walk-branch application point (seek.enter), and every path is
+//     flag-gated: OfficeRules.enabled ships false, so with the flag off every
+//     gate takes today's default path byte-for-byte.
+{
+  const rf = `${PKG}/dashboard/web/rules.js`
+  const apc = `${PKG}/dashboard/web/app.js`
+  const agc = `${PKG}/dashboard/web/agents.js`
+  const ihx = `${PKG}/dashboard/web/index.html`
+  const sampleP = 'docs/design/tool-rules.sample.json'
+  if (!existsSync(P(rf))) bad(`missing ${rf}`)
+  else {
+    const rsrc = readFileSync(P(rf), 'utf8')
+    // (a) syntax
+    try { execFileSync('node', ['--check', P(rf)], { stdio: 'pipe' }); ok('rules.js passes node --check') }
+    catch (e) { bad('rules.js must pass node --check: ' + e.message) }
+    // (b) ships OFF by default (§5.6)
+    if (/enabled: false,/.test(rsrc)) ok('OfficeRules.enabled ships false (flag off by default, §5.6)')
+    else bad('rules.js must ship OfficeRules.enabled = false (prototype flag default off)')
+    // (c) no #1a / OfficeObjects coupling — the provider is injected, duck-typed (§7)
+    if (!/window\.OfficeObjects/.test(rsrc)) ok('rules.js never references window.OfficeObjects — no dependency on #1a or the concrete state model (§7)')
+    else bad('rules.js must not reference window.OfficeObjects — the state provider must be injected (design spec §7)')
+    if (/function setProvider\(/.test(rsrc) && /typeof p\.can_transition === 'function'/.test(rsrc)) ok('state provider seam: setProvider() duck-types the injected provider (§7)')
+    else bad('rules.js must expose setProvider() accepting any object with a can_transition function')
+    // (d) evaluate is pure: no set_state inside the engine itself — writing
+    //     stays with the routing layer (§5.3); only the TEST-ONLY memory
+    //     provider defines a set_state op.
+    const mEval = rsrc.match(/function evaluateInner\(ctx\) \{[\s\S]*?\n  \}/)
+    const mDecide = rsrc.match(/function decide\(r, ctx\) \{[\s\S]*?\n  \}/)
+    const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+    if (mEval && mDecide && !/set_state/.test(stripComments(mEval[0])) && !/set_state/.test(stripComments(mDecide[0])))
+      ok('evaluate/decide never call set_state — evaluation is pure (§5.3)')
+    else bad('evaluate/decide must not reference set_state (pure evaluation, §5.3)')
+    // (e) script order: after objects.js, before app.js (§8)
+    if (existsSync(P(ihx))) {
+      const hsrc = readFileSync(P(ihx), 'utf8')
+      const iObj = hsrc.indexOf('<script src="objects.js"></script>')
+      const iRules = hsrc.indexOf('<script src="rules.js"></script>')
+      const iApp = hsrc.indexOf('<script src="app.js"></script>')
+      if (iObj !== -1 && iRules > iObj && iApp > iRules) ok('index.html loads rules.js after objects.js and before app.js')
+      else bad('index.html must load rules.js between objects.js and app.js (§8)')
+    } else bad(`missing ${ihx}`)
+    // (f) runtime smoke in a bare vm (no OfficeObjects, no DOM, no XHR): the
+    //     sample table loads, flag-off is a silent noop, and an armed engine
+    //     fires the sample seated→active rule via the TEST-ONLY provider.
+    if (existsSync(P(sampleP))) {
+      const warns = []
+      const box = { console: { warn(m) { warns.push(String(m)); }, info() {}, error() {}, log() {} } }
+      box.window = box
+      vm.createContext(box)
+      try {
+        vm.runInContext(rsrc, box, { filename: 'rules.js' })
+        const RR = box.window.OfficeRules
+        const res = RR.configure(readFileSync(P(sampleP), 'utf8'))
+        if (res.status === 'loaded' && res.ruleCount === 4) ok('vm smoke: the sample rule table loads (4 rules)')
+        else bad('vm smoke: docs/design/tool-rules.sample.json must load as 4 rules (got ' + res.status + '/' + res.ruleCount + ')')
+        const off = RR.evaluate({ phase: 'start', tool: 'terminal', objectKey: 'computer', currentState: 'idle', agentState: 'seated' })
+        if (off.kind === 'noop' && off.reason === 'flag-off' && warns.length === 0) ok('vm smoke: flag-off evaluation is a silent noop (§5.6)')
+        else bad('vm smoke: with the flag off, evaluate must return a silent {noop, flag-off}')
+        RR.enabled = true
+        RR.setProvider(RR.createMemoryProvider({
+          instances: { 7: { objectKey: 'computer', state: 'idle' } },
+          vocabularies: { computer: ['idle', 'interacting', 'active'] },
+          edges: { computer: { idle: ['interacting', 'active'] } }
+        }))
+        const armed = RR.evaluate({ phase: 'start', tool: 'terminal', objectKey: 'computer', currentState: 'idle', agentState: 'seated' })
+        if (armed.kind === 'transition' && armed.state === 'active' && armed.ruleId === 'desk-pc-seated-busy') ok('vm smoke: armed engine fires the sample seated→active rule (§3.4)')
+        else bad('vm smoke: armed evaluation must fire desk-pc-seated-busy → active (got ' + JSON.stringify(armed) + ')')
+        if (box.OfficeObjects === undefined) ok('vm smoke: rules.js runs with no OfficeObjects and no DOM in scope')
+        else bad('vm smoke: rules.js must not require OfficeObjects/DOM at runtime')
+      } catch (e) { bad('vm smoke threw: ' + e.message) }
+    } else bad(`missing ${sampleP}`)
+  }
+  // (g) app.js gate wiring: start hook after the claim, end hook before the
+  //     release, both try/catch-wrapped (§5.1/§5.5/§6.3); the walk branch
+  //     stashes the outcome on toolInst.ruleState (§5.4).
+  if (!existsSync(P(apc))) bad(`missing ${apc}`)
+  else {
+    const asrc = readFileSync(P(apc), 'utf8')
+    const mRoute = asrc.match(/function routeToolStart\(a, d\) \{([\s\S]*?)\n  \}/)
+    if (!mRoute) bad('app.js missing routeToolStart(a, d)')
+    else {
+      const body = mRoute[1]
+      const iClaim = body.indexOf('if (!claim) return false;')
+      const iHook = body.indexOf('window.OfficeRules.evaluate(')
+      if (iClaim !== -1 && iHook > iClaim) ok('start gate: the rule hook runs after the claim succeeds (§5.1)')
+      else bad('routeToolStart must evaluate rules after the claim gate (§5.1)')
+      if (/let ruleState = null;/.test(body) && /if \(ro && ro\.kind === 'transition'\) ruleState = ro\.state;/.test(body)) ok('start gate: only a transition outcome changes the applied state')
+      else bad('routeToolStart must derive ruleState solely from a transition outcome')
+      if (/\{ id, tool: d\.tool, label, moved: false, ruleState \}/.test(body) && (body.match(/\{ id, tool: d\.tool, label, moved: true, ruleState \}/g) || []).length === 2) ok('start gate: the outcome is stashed on toolInst.ruleState on every branch (§5.4)')
+      else bad('toolInst records must carry ruleState on the seated and both walk-branch forms (§5.4)')
+      if (/if \(ruleState == null\) window\.OfficeObjects\.setState\(id, 'interacting'\);/.test(body)) ok("seated branch keeps today's interacting default when no rule fired (flag-off parity)")
+      else bad("the seated branch must fall back to setState(id, 'interacting') when ruleState is null")
+    }
+    const mEnd = asrc.match(/function endToolCall\(a, d\) \{([\s\S]*?)\n  \}/)
+    if (!mEnd) bad('app.js missing endToolCall(a, d)')
+    else {
+      const body = mEnd[1]
+      const iHook = body.indexOf('window.OfficeRules.evaluate(')
+      const iRel = body.indexOf('releaseToolClaim(a, ruleState == null);')
+      if (iHook !== -1 && iRel !== -1 && iHook < iRel) ok('end gate: rules are evaluated while the claim is still held, release follows (§5.5)')
+      else bad('endToolCall must evaluate before releasing, via releaseToolClaim(a, ruleState == null)')
+      if (/if \(ruleState != null && window\.OfficeObjects && window\.OfficeObjects\.stateOf\(t\.id\) != null\)/.test(body) && /if \(ruleState !== cur\) window\.OfficeObjects\.setState\(t\.id, ruleState\);/.test(body)) ok('end gate: a transition replaces the release-to-idle; a hold applies nothing (§5.3/§5.5)')
+      else bad('endToolCall must apply the rule state after release and skip holds')
+    }
+    const nCatch = (asrc.split('[rules] engine error (start gate)').length - 1) + (asrc.split('[rules] engine error (end gate)').length - 1)
+    if (nCatch === 2 && /catch \(err\) \{\n      console\.warn\('\[rules\] engine error/.test(asrc)) ok('both gates wrap evaluation in try/catch with a [rules] warning (§6.3)')
+    else bad('both rule hooks must be try/catch-wrapped, warning "[rules] engine error" (§6.3)')
+  }
+  // (h) agents.js: the walk-branch application point reads the stash (§5.4)
+  if (!existsSync(P(agc))) bad(`missing ${agc}`)
+  else {
+    const gsrc = readFileSync(P(agc), 'utf8')
+    if (/const rs = agent\.toolInst \? agent\.toolInst\.ruleState : undefined;/.test(gsrc)
+        && /window\.OfficeObjects\.setState\(goal\.id, rs != null \? rs : 'interacting'\);/.test(gsrc))
+      ok('seek.enter applies toolInst.ruleState ?? interacting at the arrival point (§5.4)')
+    else bad('agents.js seek.enter must apply agent.toolInst.ruleState with the interacting fallback (§5.4)')
   }
 }
 
