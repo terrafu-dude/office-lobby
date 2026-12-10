@@ -63,7 +63,7 @@ covers the pieces delivered by cards A (runtime) and B (config + validation
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `version` | number | yes | Must be `1`. Any other value → whole config rejected (built-in defaults kept). |
+| `version` | number | yes | `1` or `2` (v2 = states-as-data, see below). Any other value → whole config rejected (built-in defaults kept). |
 | `objects.<key>` | object | yes | One entry per object type. `<key>` is the instance/object identity used by the API and interactable ids (e.g. `computer`, `door`). |
 | `label` | string | yes | Human-readable name; used for interactable labels (`OfficeObjects.labelFor`). |
 | `match` | object | yes | Binds placed catalog items to this object. `catalogId` (preferred) matches layout item type `m:<catalogId>` exactly; `role` is the fallback for role-keyed items. An item matches at most one object (first key wins). |
@@ -72,7 +72,7 @@ covers the pieces delivered by cards A (runtime) and B (config + validation
 | `states.<s>.anim` | string | no | Animation recipe name (list below). Absent → `none`. Unknown names are a no-op with `console.warn` (warned once). |
 | `states.<s>.screen` | string | no | Screen visual state: `off` \| `idle` \| `typing` \| `busy`. Parsed, inert until card C. |
 | `states.<s>.duration` | number | no | Seconds. On `interacting`: one-shot travel time before auto-`active` (default 1.2 s). On hinge anims: tween duration (default 1.2 s). Must be a positive finite number when present. |
-| `states.<s>.loop` | boolean | no | Reserved. Parsed by the runtime but not consumed yet; do not rely on it. |
+| `states.<s>.loop` | boolean | no | v1: reserved (parsed, not consumed). v2: `true`/`false` overrides the state's frame-cycle loop flag; absent inherits the cycle's. |
 
 Invalid/absent config is non-fatal: `objects.js` falls back to an empty
 object set and the scene behaves exactly as before the epic.
@@ -92,6 +92,94 @@ object set and the scene behaves exactly as before the epic.
 `off` | `idle` | `typing` | `busy` — canvas-texture visuals are card C; the
 fields are validated and parsed today but render nothing yet.
 
+## Config schema v2 — states-as-data (t_f63e202a)
+
+v2 makes states first-class **data** on object types (prerequisite for
+FUTURE-FEATURES §1). v1 stays valid and migrates onto the same records —
+there is no second vocabulary, and the shipped `object-config.json` stays v1.
+
+```json
+{
+  "version": 2,
+  "objects": {
+    "microwave": {
+      "label": "microwave",
+      "match": { "catalogId": "Test/Microwave_01" },
+      "tools": [],
+      "initialState": "off",
+      "states": {
+        "off":     { "label": "Off" },
+        "heating": { "label": "Heating", "frameCycle": "heat_spin" },
+        "blink":   { "label": "Blink", "frames": ["b0.vox", "b1.vox"], "tickRate": 10 }
+      },
+      "frameCycles": {
+        "heat_spin": { "frames": ["s0.vox", "s1.vox", "s2.vox"], "fps": 10, "loop": true }
+      },
+      "transitions": {
+        "off":     [{ "on": "tool.start", "to": "heating" }],
+        "heating": [{ "on": "tool.end",   "to": "off" }]
+      }
+    }
+  }
+}
+```
+
+### v2 field reference (additions over v1)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `version` | number | `1` (legacy rules) or `2`. Anything else → config rejected. |
+| `objects.<key>.states` | object | **Open named map** — any state ids, declaration order preserved. v1 still requires the closed three (`idle`/`interacting`/`active`). An object with no `states` gets a synthesized default state (`idle`, flagged default). |
+| `states.<s>.label` | string | Human label; defaults to the state id. |
+| `states.<s>.isDefault` | boolean | Marks the default state (where release/`nearestFreeInstance` return to). Beats declaration order. |
+| `states.<s>.frames` | string[] | Ordered voxel frame refs, inline. Win over `frameCycle`. Frame refs are opaque strings today — the asset format (`.vox`/sprite/GLB clip) is a later card's decision. |
+| `states.<s>.frameCycle` | string | Name into the object's `frameCycles` registry. |
+| `states.<s>.tickRate` | number | Hz override for the state's cycle (wins over cycle `fps`; default 6 Hz). |
+| `states.<s>.loop` | boolean | `true`/`false` override; **absent/null inherits the cycle's `loop`** (v1 states never carry it). |
+| `objects.<key>.initialState` | string | Where instances start and what `defaultState` returns. Unknown name → falls back to the `isDefault` record, else the first declared state. |
+| `objects.<key>.frameCycles` | object | `{ <name>: { frames: string[], fps?: number, loop?: boolean } }`. Entries without a usable frame list are dropped (fail-soft). |
+| `objects.<key>.transitions` | object | `{ <fromState>: [{ on?: string, to: stateId }] }` (single object or array). Edges with unknown source/target are dropped (fail-soft). **No map = open model**: any declared state is reachable via `transition()`. |
+
+### Migration & compatibility rules
+
+- v1 configs load unchanged: each `idle`/`interacting`/`active` block becomes
+  an ObjectState record 1:1 (`anim`/`screen`/`duration` stay valid in both
+  versions), `idle` is flagged `isDefault`, `initialState` resolves to `idle`.
+  All pre-v2 behaviour (routing gate, one-shot `interacting`, screen coverage
+  rule, door semantics) is identical.
+- v1's closed-state rule and the screen-coverage rule (a screen declared on
+  any state must be declared on all) apply to v1 only; v2 checks every
+  declared state.
+- Instances register in their object's **default state** (v1/unconfigured →
+  `idle`, unchanged).
+- `setState` stays a direct set validated against the recipe's state list —
+  it is **not** edge-gated (existing callers, incl. the tool-routing chain,
+  are untouched). `ObjectInteraction.transition()` is the gated path.
+- The T2.5 claim/release contract is unchanged; states are orthogonal to
+  claims.
+
+### ObjectState records (the data model)
+
+Every state — legacy or v2 — normalizes to the same plain-JSON record:
+
+```json
+{ "id": "heating", "label": "Heating", "anim": "none", "duration": null,
+  "loop": null, "screen": null, "frames": null, "frameCycle": "heat_spin",
+  "tickRate": null, "isDefault": false }
+```
+
+No functions, no scene refs — records round-trip through `JSON.stringify`
+unchanged (`tests/object-states.test.mjs` §7).
+
+### Frame-cycle resolution
+
+`resolveFrame(key, stateId, elapsedMs)` / `resolveFrameIndex(...)` are pure:
+looping cycles wrap (`floor(t/tickMs) % n`), one-shot cycles clamp to the last
+frame, negative/missing elapsed clamps to frame 0. The runtime driver
+(`inst.fc`) accumulates elapsed time in `tick(dt)`; `frameOf(instanceId)`
+resolves the current frame ref. Swapping voxel frames into the scene is the
+voxel-editor card's job — this module owns the data and the clock only.
+
 ## State machine (D3)
 
 Per placed instance (every furniture group is registered; only config-matched
@@ -108,6 +196,10 @@ idle ──(setState / tool.start)──▶ interacting ──(duration elapses,
 - `setState(instanceId, state)` rejects unknown instances and invalid states.
 - Door semantics: `interacting`/`active` both play `door_open` (door swings
   open and stays open); `idle` plays `door_close` (door closes flush).
+- v2 objects run the machine **as data**: states are the recipe's open named
+  map, instances start in the default state, and `ObjectInteraction.transition()`
+  validates declared `transitions` edges (open model when none are declared).
+  See "Config schema v2" above.
 
 ## Tool routing semantics (D5)
 
@@ -146,6 +238,16 @@ gives it back (holder-only); `holderOf(instanceId)` reads the current holder;
 contract as its `toolClaims` registry — every tool→object route claims and
 releases through it (one claim gate in `routeToolStart`). Claims carry the tool
 that produced them: the seam a future tool→state rule engine consumes.
+
+States-as-data surface (t_f63e202a): `statesFor(key)` → ordered ObjectState
+records (`[]` for unknown keys); `defaultStateFor(key)` → the default state id;
+`frameCycleFor(key, stateId)` → `{frames, tickMs, loop}` playback data or
+`null`; `resolveFrame(key, stateId, elapsedMs)` / `resolveFrameIndex(...)` →
+current frame ref/index (pure, wrap/clamp); `frameOf(instanceId)` → the frame
+the instance's running cycle resolves to now. `ObjectInteraction` gains
+`states(instanceId)` (recipe states as records), `getState`, `setState`,
+`transition(instanceId, to)` (edge-gated when the recipe declares
+`transitions`; open model otherwise), `canTransition`, `defaultState`.
 
 Additive helpers (debug/QA): `objectKeyForItem(item)`, `labelFor(key)`,
 `list()` → `[{id, key, state, theta}]`, `config()` → live normalized config.
