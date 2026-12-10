@@ -16,11 +16,41 @@ animation** concept, and the catalog must anticipate **user-created** object typ
 hardcoded list). The `ObjectInteraction` contract should expose states as data.
 
 ## 2. Tool → world-state rules
+
+**Status: BLOCKED / HELD — not abandoned.** Do not start implementation. Feature #2 has a **hard
+dependency on #1a: the states-as-data object state-machine model** (named states + transitions
+carried as data on object recipes). A rule assigns a tool to a *state*; until states exist as data
+there is nothing for the rule engine to drive. This section stays on the roadmap — held, not
+cancelled — and the design is deliberately shaped to reuse the extension point below.
+
 Rules that **assign tools to desired game-world states** (e.g. "when tool X runs, object Y enters
 state Z"). A small rule engine layered on the existing tool→object bindings.
 
-*Refactor implication:* extend the binding/claim contract from "route to object" to "route to
-object **and drive a state**," with rules stored as configurable data.
+**Extension point being reused:** the **binding/claim contract (T2.5)** — the `ObjectInteraction`
+first-wins claim contract, landed in commit `8267f2f` (see `docs/OBJECTS.md`). Claims already carry
+the tool that produced them. #2 extends that seam from "route to object" to "route to object
+**and drive a state**," with rules stored as configurable data. No new routing path: every rule
+evaluation rides the existing claim/release gate.
+
+**Unblock criteria — all three must be true before #2 implementation starts:**
+- [ ] (a) **#1a merged with states-as-data** — the object state-machine model is on `main`.
+- [ ] (b) **State model exposes the operations the rule engine needs** — read an object's current
+      state, request a transition, and observe completion/rejection.
+- [ ] (c) **Rule table schema accepted** — the rule shape (trigger tool → target object type +
+      target state, plus guards) is reviewed and frozen as data.
+
+**Acceptance criteria for #2 itself (checkable by a reviewer with no prior context):**
+- [ ] Rules are stored as **configurable data** — adding a rule requires **no code change** (no new
+      branch, no recompile; data-only edit).
+- [ ] An **evaluation hook is invoked on tool execution** — the tool start/end path consults the
+      rule table; no rule lives only in a one-off call site.
+- [ ] **Invalid/unreachable transitions degrade to a logged no-op** — a rule targeting a state the
+      object cannot reach is logged and skipped; the tool call itself still succeeds.
+- [ ] **At least one end-to-end example rule is demonstrated** — a configured rule drives a real
+      tool→state transition in the running lobby, observable without reading the code.
+
+**Design doc:** `docs/STATES-AS-DATA.md` — *placeholder, pending; to be produced by the sibling
+spec task for #1a. Check this file for the linked design before starting #2.*
 
 ## 3. User persona + direct control
 The **real user** gets an in-world persona and can tell agents to **walk to specific places**.
