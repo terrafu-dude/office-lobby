@@ -237,13 +237,17 @@ OL.agents = (function () {
   // Build ONE agent (mesh + name label + role ring + task paper) at the nearest
   // free cell to its nominal start. Used at init AND by syncAgentsToRoster()
   // for live roster updates — spawning lives here, nowhere in the init block.
-  function spawnAgent(def, i) {
+  // `requested` (persona spawns only) asks for an exact cell; a blocked request
+  // degrades to the nominal aisle cell like any other spawn.
+  function spawnAgent(def, i, requested) {
     const mesh = makeAgentMesh(def);
     // Agents must never spawn inside furniture: pick the nearest free cell to
     // the nominal start so an idle agent is never in a blocked cell. Cells
     // another agent already holds are skipped too (t_969857e7) so two spawns
     // never stack on the same spot when nominal cells collide or are blocked.
-    const nominal = { cx: 6 + i * 3, cz: 8 };   // z=8 is the east-west aisle
+    const nominal = (requested && !isBlocked(requested.cx, requested.cz))
+      ? { cx: requested.cx, cz: requested.cz }
+      : { cx: 6 + i * 3, cz: 8 };   // z=8 is the east-west aisle
     const startCell = nearestFreeUnclaimed(nominal.cx, nominal.cz) ||
                         nearestFree(nominal.cx, nominal.cz) || nominal;
     const { x, z } = cellToWorld(startCell.cx, startCell.cz);
@@ -302,6 +306,27 @@ OL.agents = (function () {
     if (a.label.parent) a.label.parent.remove(a.label);
     if (a.ring.parent) a.ring.parent.remove(a.ring);
   }
+  // ---------- Persona (user) entity — slice A (t_ee0813ee) ----------
+  // A persona is a full agent record with def.persona = true, built through
+  // the SAME spawnAgent path: it occupies exactly one cell (cx/cz + mesh),
+  // joins the agents array that the claim registry (cellClaimed /
+  // nearestFreeUnclaimed), the per-frame separation pass and the bubble/label
+  // layout all iterate — so it participates in every pinned system with zero
+  // duplicated logic. Its movement/position state lives on the persona record
+  // itself, never on another agent. Spawn opts: { cell } requests an exact
+  // cell (the user's spot); a blocked or claimed request degrades to the
+  // nearest free unclaimed cell, same as any spawn.
+  function spawnPersona(def, opts) {
+    opts = opts || {};
+    const pdef = Object.assign({}, def || {}, { persona: true });
+    if (!pdef.name) pdef.name = 'You';
+    if (pdef.skin == null) pdef.skin = 0xeac086;   // neutral default skin tone
+    const agent = spawnAgent(pdef, agents.length, opts.cell || null);
+    agent.persona = true;
+    agents.push(agent);
+    return agent;
+  }
+
   // Safety net: no agent may stand inside furniture after a (re)spawn.
   function popBlockedAgents() {
     agents.forEach(a => {
@@ -380,6 +405,10 @@ OL.agents = (function () {
   const WRITING_RE = /writ|docs?|devlog|note|readme|draft|essay|prose|blog|script|report|spec/i;
 
   function intentFor(agent) {
+    // Persona (user) entities have no autonomous routing: they stand put and
+    // are moved only by explicit commands (pendingGoal / walk-to). No seat,
+    // sofa or door goals — the persona's position state is its own (slice A).
+    if (agent.def.persona) return null;
     const tasks = doingFor(agent.def.name);
     if (!tasks.length) {
       // an assigned seat is the idle destination (takes priority over the sofa)
@@ -684,6 +713,7 @@ OL.agents = (function () {
     makeAgentMesh,
     labelEntry,
     spawnAgent,
+    spawnPersona,
     despawnAgent,
     popBlockedAgents,
     applyCrewModel,

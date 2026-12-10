@@ -2270,5 +2270,67 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   }
 }
 
+// 32) Persona entity — slice A (t_ee0813ee): the user persona is a
+//     first-class agent record (def.persona = true) spawned through the SAME
+//     spawnAgent path, so cell occupancy, the claim registry (cellClaimed /
+//     nearestFreeUnclaimed), the per-frame separation pass and the bubble/label
+//     layout all include it with zero duplicated logic. Autonomous routing is
+//     excluded (intentFor returns null; seat assignment refuses personas), and
+//     a roster CHANGED diff never despawns it (spec gap G4). Formalizes the
+//     slice-A contracts of docs/specs/persona-walkto.md.
+{
+  const af = `${PKG}/dashboard/web/agents.js`
+  if (!existsSync(P(af))) bad(`missing ${af}`)
+  else {
+    const asrc = readFileSync(P(af), 'utf8')
+    // (a) spawnPersona exists, is exported, and delegates to spawnAgent
+    const mSP = asrc.match(/function spawnPersona\(def, opts\) \{[\s\S]*?\n  \}/)
+    if (!mSP) bad('agents.js missing spawnPersona(def, opts)')
+    else {
+      if (/spawnPersona,/.test(asrc)) ok('OL.agents exports spawnPersona')
+      else bad('OL.agents must export spawnPersona')
+      if (/const pdef = Object\.assign\(\{\}, def \|\| \{\}, \{ persona: true \}\);/.test(mSP[0]) &&
+          /const agent = spawnAgent\(pdef, agents\.length, opts\.cell \|\| null\);/.test(mSP[0]) &&
+          /agent\.persona = true;/.test(mSP[0]) && /agents\.push\(agent\);/.test(mSP[0]))
+        ok('spawnPersona stamps persona: true, spawns via the shared spawnAgent path and joins the agents array')
+      else bad('spawnPersona must stamp persona: true, call spawnAgent(pdef, agents.length, cell), set agent.persona and push onto agents')
+    }
+    // (b) spawnAgent accepts an exact requested cell (persona placement)
+    //     without losing the nearest-free-unclaimed contract (section 14 pin)
+    if (/function spawnAgent\(def, i, requested\)/.test(asrc) &&
+        /const nominal = \(requested && !isBlocked\(requested\.cx, requested\.cz\)\)/.test(asrc) &&
+        /nearestFreeUnclaimed\(nominal\.cx, nominal\.cz\)/.test(asrc))
+      ok('spawnAgent(def, i, requested) honours an exact persona cell and still places on the nearest free unclaimed cell')
+    else bad('spawnAgent must take the requested cell and keep the nearestFreeUnclaimed placement')
+    // (c) personas have no autonomous routing (command-driven position only)
+    const mIntent = asrc.match(/function intentFor\(agent\) \{[\s\S]*?\n  \}/)
+    if (mIntent && /if \(agent\.def\.persona\) return null;/.test(mIntent[0]))
+      ok('intentFor refuses personas (no seat/sofa/door routing)')
+    else bad('intentFor must return null for persona entities')
+  }
+  // (d) a roster CHANGED diff never despawns a persona (spec gap G4)
+  const rsrc = readFileSync(P(`${PKG}/dashboard/web/roster.js`), 'utf8')
+  const mSync = rsrc.match(/function syncAgentsToRoster\(defs\) \{[\s\S]*?\n  \}/)
+  if (mSync && /if \(agents\[i\]\.def\.persona\) continue;/.test(mSync[0]))
+    ok('syncAgentsToRoster skips personas in the despawn diff (G4)')
+  else bad('syncAgentsToRoster must never despawn persona entities (roster.js guard)')
+  // (e) seat assignment refuses personas (no role-group chair inheritance)
+  const ssrc = readFileSync(P(`${PKG}/dashboard/web/seats.js`), 'utf8')
+  const mSIA = ssrc.match(/function seatItemForAgent\(agent\) \{[\s\S]*?\n  \}/)
+  const mRAK = ssrc.match(/function resolveAgentKey\(input\) \{[\s\S]*?\n  \}/)
+  if (mSIA && /agent\.def\.persona\) return null;/.test(mSIA[0]))
+    ok('seatItemForAgent returns null for personas')
+  else bad('seatItemForAgent must refuse persona entities')
+  if (mRAK && /if \(a\.def\.persona\) return null;/.test(mRAK[0]))
+    ok('resolveAgentKey refuses a persona name (seats cannot target the user)')
+  else bad('resolveAgentKey must return null for persona names')
+  // (f) the debug bridge can spawn and inspect the persona
+  const apc = readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8')
+  if (/spawnPersona: \(def, cell\) => OL\.agents\.spawnPersona\(def, cell \? \{ cell \} : null\)/.test(apc) &&
+      /persona: \(\) => agents\.find\(a => a\.def\.persona\) \|\| null,/.test(apc))
+    ok('app.js debug bridge exposes spawnPersona + persona inspection')
+  else bad('the __officeDebug bridge must expose spawnPersona and a persona inspector')
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')
