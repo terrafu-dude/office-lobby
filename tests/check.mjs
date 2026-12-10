@@ -2225,6 +2225,50 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     ok('removeFurnitureGroup disposes the removed item\'s instance resources')
   else bad('removeFurnitureGroup must call OL.catalog.disposeInstance(rec.group)')
 }
+// 31) T3.3 — occlusion raycast throttle + label fade culling (t_4e8028eb;
+//     numbered 31 because unmerged T3.2 owns section 30). The wall raycast now
+//     runs behind a movement-keyed cache in OL.bubbles: a cache hit requires
+//     the camera position, the anchor position (within OCCL_EPS — sub-pixel at
+//     label depth) and the wall-transform version (wallVersion() bumps once per
+//     frame when any wall matrixWorld or the wall count changed) to all match
+//     the last check, so a static scene raycasts once and any movement re-resolves.
+//     Anchor rows carry the pooled per-slot caches (label/bubble) and a fade-cull
+//     flag; distance-faded anchors (fadeOp(d) <= 0.01) are culled before
+//     projection + raycast. The fade ramp is shared via fadeOp(). No behavior
+//     change: hits require every raycast input unchanged, and culled anchors are
+//     hidden by the collectors exactly as before.
+{
+  const bf = `${PKG}/dashboard/web/bubbles.js`
+  if (!existsSync(P(bf))) bad(`missing ${bf}`)
+  else {
+    const bsrc = readFileSync(P(bf), 'utf8')
+    if (/function occludedThrottled\(worldPos\)/.test(bsrc) && /function newOcc\(\)/.test(bsrc) && /function wallVersion\(\)/.test(bsrc))
+      ok('occlusion raycasts run behind the movement-keyed throttle cache (occludedThrottled + newOcc + wallVersion)')
+    else bad('the wall raycast must be throttled via occludedThrottled with pooled cache slots (newOcc) + wall transform versioning (wallVersion)')
+    const mTh = bsrc.match(/function occludedThrottled\(worldPos\) \{[\s\S]*?\n    \}/)
+    if (mTh && /camera\.position/.test(mTh[0]) && /Math\.abs\(worldPos\.x - c\.x\) <= OCCL_EPS/.test(mTh[0]) && /c\.wallVer === _wallVer/.test(mTh[0]) && /occludedByWall\(worldPos\)/.test(mTh[0]))
+      ok('the throttle cache keys on camera + anchor position + wall version and owns the single raycast call site')
+    else bad('occludedThrottled must key the cache on camera.position, worldPos (OCCL_EPS) and the wall version, and call occludedByWall exactly once')
+    if (/occ: \[newOcc\(\), newOcc\(\)\]/.test(bsrc) && /cull: false/.test(bsrc))
+      ok('anchor rows carry pooled per-slot occlusion caches + a fade-cull flag (allocated once, reused)')
+    else bad('anchorRow must allocate the per-slot occlusion cache once (occ: [newOcc(), newOcc()]) and a cull flag')
+    const mPass = bsrc.match(/function anchorPass\(\) \{[\s\S]*?\n    \}/)
+    if (mPass && /_wallVer = wallVersion\(\);/.test(mPass[0]) && /_occRow = row;/.test(mPass[0]) && /_occSlot = 0;/.test(mPass[0]) && /_occSlot = 1;/.test(mPass[0]))
+      ok('anchorPass refreshes the wall version once per frame and selects the cache slot per anchor (label, then bubble)')
+    else bad('anchorPass must run wallVersion() once per frame and set _occRow/_occSlot around the visibleAt calls')
+    if (/row\.cull = fadeOp\(a\._labelDist\) <= 0\.01;/.test(bsrc))
+      ok('distance-faded anchors are flagged for culling before projection + raycast')
+    else bad('anchorPass must cull faded anchors via row.cull = fadeOp(a._labelDist) <= 0.01')
+    const mVA = bsrc.match(/function visibleAt\(worldPos, out\) \{[\s\S]*?\n    \}/)
+    if (mVA && /_occRow && _occRow\.cull/.test(mVA[0]) && /occludedThrottled\(worldPos\)/.test(mVA[0]))
+      ok('visibleAt short-circuits culled anchors and resolves occlusion through the throttle')
+    else bad('visibleAt must return null for culled rows and raycast via occludedThrottled')
+    const nFade = bsrc.split('let op = fadeOp(d);').length - 1
+    if (/function fadeOp\(d\)/.test(bsrc) && nFade === 2)
+      ok('the label fade ramp is shared (fadeOp) by both collectors and the anchor cull')
+    else bad('collectLabel + collectBubbles must share the fade ramp via fadeOp(d) (got ' + nFade + ' call sites)')
+  }
+}
 
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')

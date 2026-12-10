@@ -194,25 +194,69 @@ OL.bubbles = (function () {
     let _anchorCount = 0;
     const _slotDy = [];
     const _anchorV = new THREE.Vector3();
+    const OCCL_EPS = 0.05;
+    let _occRow = null, _occSlot = 0;
+    let _wallVer = 0, _wallSnapCount = 0;
+    const _wallSnap = [];
+    function newOcc() {
+      return { camX: 0, camY: 0, camZ: 0, x: 0, y: 0, z: 0, wallVer: -1, hit: false, valid: false };
+    }
+    function wallVersion() {
+      let changed = wallMeshes.length !== _wallSnapCount;
+      _wallSnapCount = wallMeshes.length;
+      for (let i = 0; i < wallMeshes.length; i++) {
+        const e = wallMeshes[i].matrixWorld.elements;
+        const base = i * 16;
+        for (let k = 0; k < 16; k++) {
+          const v = e[k];
+          if (_wallSnap[base + k] !== v) { _wallSnap[base + k] = v; changed = true; }
+        }
+      }
+      if (changed) _wallVer++;
+      return _wallVer;
+    }
+    function occludedThrottled(worldPos) {
+      const c = _occRow ? _occRow.occ[_occSlot] : null;
+      const cp = camera.position;
+      if (c && c.valid && c.wallVer === _wallVer &&
+          Math.abs(cp.x - c.camX) <= OCCL_EPS && Math.abs(cp.y - c.camY) <= OCCL_EPS && Math.abs(cp.z - c.camZ) <= OCCL_EPS &&
+          Math.abs(worldPos.x - c.x) <= OCCL_EPS && Math.abs(worldPos.y - c.y) <= OCCL_EPS && Math.abs(worldPos.z - c.z) <= OCCL_EPS) {
+        return c.hit;
+      }
+      const hit = occludedByWall(worldPos);
+      if (c) {
+        c.camX = cp.x; c.camY = cp.y; c.camZ = cp.z;
+        c.x = worldPos.x; c.y = worldPos.y; c.z = worldPos.z;
+        c.wallVer = _wallVer; c.hit = hit; c.valid = true;
+      }
+      return hit;
+    }
+    function fadeOp(d) {
+      if (d > LABEL_FAR) return 0;
+      if (d > LABEL_NEAR) return 1 - (d - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR);
+      return 1;
+    }
     function visibleAt(worldPos, out) {
+      if (_occRow && _occRow.cull) return null;
       projForLayout(worldPos, L);
       if (L.viewZ > 0.02) return null;
       if (L.z < -1 || L.z > 1 || L.x < 0 || L.x > window.innerWidth || L.y < 0 || L.y > window.innerHeight) return null;
       if (getRailOpen() && L.x > window.innerWidth - RAIL_W) return null;
-      if (occludedByWall(worldPos)) return null;
+      if (occludedThrottled(worldPos)) return null;
       out.x = L.x; out.y = L.y;
       return out;
     }
     function anchorRow(i) {
       let row = _anchorRows[i];
       if (!row) {
-        row = { a: null, list: [], label: null, bubble: null, labelPos: { x: 0, y: 0 }, bubblePos: { x: 0, y: 0 }, stackUp: 0 };
+        row = { a: null, list: [], label: null, bubble: null, labelPos: { x: 0, y: 0 }, bubblePos: { x: 0, y: 0 }, stackUp: 0, cull: false, occ: [newOcc(), newOcc()] };
         _anchorRows[i] = row;
       }
       return row;
     }
     function anchorPass() {
       _anchorCount = 0;
+      _wallVer = wallVersion();
       for (let i = 0; i < agents.length; i++) {
         const a = agents[i];
         const row = anchorRow(i);
@@ -223,9 +267,13 @@ OL.bubbles = (function () {
         if (bubbles) {
           for (let k = 0; k < bubbles.length; k++) if (bubbles[k].timer > 0) list.push(bubbles[k]);
         }
+        _occRow = row;
+        _occSlot = 0;
+        row.cull = fadeOp(a._labelDist) <= 0.01;
         row.label = visibleAt(a.label.position, row.labelPos);
         row.bubble = null;
         if (list.length && list[0].anchor) {
+          _occSlot = 1;
           BubbleAnchor.worldPos(list[0].anchor, _anchorV);
           row.bubble = visibleAt(_anchorV, row.bubblePos);
         }
@@ -288,8 +336,7 @@ OL.bubbles = (function () {
       const sel = a === getSelectedAgent();
       const d = a._labelDist;
       // distance fade (28 u hard, 16–28 ramp)
-      let op = 1;
-      if (d > LABEL_FAR) op = 0; else if (d > LABEL_NEAR) op = 1 - (d - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR);
+      let op = fadeOp(d);
       if (!anc || op <= 0.01) { a.label.visible = false; a.label.material.opacity = 0; a._placed = false; return; }
       if (sel) op = 1;
       // label screen size: sprite is 0.58 world tall, aspect from texture
@@ -340,8 +387,7 @@ OL.bubbles = (function () {
       // stacked bubbles never fight each other for slots.
       const anc = row.bubble;
       const d = a._labelDist;
-      let op = 1;
-      if (d > LABEL_FAR) op = 0; else if (d > LABEL_NEAR) op = 1 - (d - LABEL_NEAR) / (LABEL_FAR - LABEL_NEAR);
+      let op = fadeOp(d);
       row.stackUp = 0;   // px of label-top already consumed by stacked bubbles
       for (let i = 0; i < list.length; i++) collectBubbleItem(list[i], row, anc, op);
     }
