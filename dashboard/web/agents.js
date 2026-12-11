@@ -292,6 +292,10 @@ OL.agents = (function () {
       bubbleKind: 'thinking',
       ctx: 30 + Math.floor(Math.random() * 60),
       tasksToday: Math.floor(Math.random() * 6),
+      // v2 telemetry (audit R5): walked-step counter, incremented in
+      // AgentBehavior.roam.update; emitted as agent.steps by app.js at
+      // STEP_MILESTONE_EVERY multiples.
+      _steps: 0,
       task: '—',
       bobPhase: Math.random() * 10,
       toolInst: null,       // Objects D: { id, tool, label, moved, ruleState } office-object instance held by a tool call (ruleState: feature-#2 prototype stash, null unless a rule fired)
@@ -660,6 +664,12 @@ OL.agents = (function () {
           pos.x = tx; pos.z = tz;
           agent.cx = target.cx; agent.cz = target.cz;
           agent.pathIndex++;
+          // v2 telemetry (audit R5): one step per waypoint reached. Every
+          // walking path (task routing, seat walks, door visits, user
+          // walk-to, repaths) funnels through this branch, so the counter is
+          // complete without touching any caller. Personas are user-driven
+          // movement, not agent work — excluded.
+          if (!agent.persona) agent._steps = (agent._steps || 0) + 1;
         } else {
           pos.x += (dx / dist) * step;
           pos.z += (dz / dist) * step;
@@ -842,6 +852,28 @@ OL.agents = (function () {
     }
   }
 
+  // ---------- v2 telemetry (audit R5, t_77fad746): agent.steps milestones ----------
+  // roam.update counts walked waypoints per agent (agent._steps). Emit one
+  // agent.steps event every STEP_MILESTONE_EVERY steps so the walk count is
+  // event-derivable without per-frame spam. The bus stamps step_index at
+  // emit time; the payload carries the cumulative milestone count. Personas
+  // (user-driven movement) are excluded — they are not agent work.
+  const STEP_MILESTONE_EVERY = 25;
+  function stepMilestones(list, emit) {
+    const emitFn = emit || (window.source && window.source.emit);
+    if (!emitFn || !list) return;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (!a || a.persona) continue;
+      const steps = a._steps | 0;
+      const emitted = a._stepsEmitted | 0;
+      const milestone = Math.floor(steps / STEP_MILESTONE_EVERY) * STEP_MILESTONE_EVERY;
+      if (milestone <= emitted) continue;
+      a._stepsEmitted = milestone;
+      emitFn({ type: 'agent.steps', ts: Date.now(), data: { name: (a.def && a.def.name) || a.name, steps: milestone } });
+    }
+  }
+
   return {
     init,
     get agents() { return agents; },
@@ -869,5 +901,7 @@ OL.agents = (function () {
     AgentBehavior,
     behaviorFor,
     setBehavior,
+    stepMilestones,
+    STEP_MILESTONE_EVERY,
   };
 })();
