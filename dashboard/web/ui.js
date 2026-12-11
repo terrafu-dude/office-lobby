@@ -169,6 +169,9 @@ OL.ui = (function () {
   let objectsDraft = null;         // deep-cloned working config (raw schema v1)
   let objectsExportOpen = false;
   let objectsErrMsg = '';
+  // states-machine editor mode (t_e68b8d09): the Objects panel can switch
+  // between the v1 type cards and the state-machine editor (OL.statesEditor).
+  let objectsStatesMode = false;
 
   function objectsDeepClone(c) { return JSON.parse(JSON.stringify(c)); }
 
@@ -190,8 +193,11 @@ OL.ui = (function () {
   // extended for schema v2 states-as-data (t_f63e202a): v1 keeps the closed
   // three-state rules exactly; v2 allows an OPEN named states map plus
   // initialState / frameCycles / transitions / per-state frame data.
+  // knownActions (optional): when given, onEnter/onExit links must name an
+  // entry — the states editor passes the known tool/action union so unknown
+  // action links block Apply (t_e68b8d09).
   // Returns { ok, errors } — Apply is blocked while errors is non-empty.
-  function validateObjectConfig(cfg) {
+  function validateObjectConfig(cfg, knownActions) {
     const errors = [];
     const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
     if (!isObj(cfg)) return { ok: false, errors: ['config is not an object'] };
@@ -238,6 +244,18 @@ OL.ui = (function () {
           errors.push(where + '.' + s + ': tickRate must be a positive number');
         }
         if (v.isDefault !== undefined && typeof v.isDefault !== 'boolean') errors.push(where + '.' + s + ': isDefault must be a boolean');
+        // state→action links (t_e68b8d09): non-empty strings; when a known
+        // action list is supplied the name must resolve.
+        ['onEnter', 'onExit'].forEach((f) => {
+          if (v[f] === undefined) return;
+          if (!(typeof v[f] === 'string' && v[f].length)) {
+            errors.push(where + '.' + s + ': ' + f + ' must be a non-empty string');
+            return;
+          }
+          if (Array.isArray(knownActions) && knownActions.indexOf(v[f]) === -1) {
+            errors.push(where + '.' + s + ': ' + f + ' action "' + v[f] + '" is not a known tool/action');
+          }
+        });
       });
       // v2 extras: initialState, frameCycles registry, transitions edges.
       if (cfg.version === 2) {
@@ -309,6 +327,31 @@ OL.ui = (function () {
     return Array.from(set).sort();
   }
 
+  // knownActionNames() — everything a state's onEnter/onExit link may name:
+  // observed tools + draft-bound tools + existing link values (so they don't
+  // self-error) + actions registered with OfficeObjects (registerAction).
+  // The states editor validates links against this and Apply blocks unknowns.
+  function knownActionNames() {
+    const set = new Set(observedToolOptions());
+    const objs = (objectsDraft && objectsDraft.objects) || {};
+    Object.keys(objs).forEach((k) => {
+      const st = objs[k] && objs[k].states;
+      if (!st || typeof st !== 'object') return;
+      Object.keys(st).forEach((s) => {
+        const rec = st[s];
+        if (!rec || typeof rec !== 'object') return;
+        ['onEnter', 'onExit'].forEach((f) => {
+          if (typeof rec[f] === 'string' && rec[f].length) set.add(rec[f]);
+        });
+      });
+    });
+    const OO = window.OfficeObjects;
+    if (OO && typeof OO.listActions === 'function') {
+      try { OO.listActions().forEach((a) => set.add(a)); } catch (e) { /* registry unavailable */ }
+    }
+    return Array.from(set).sort();
+  }
+
   function showObjError(msg) { objectsErrMsg = msg; }
 
   function addToolBinding(key, name) {
@@ -330,7 +373,7 @@ OL.ui = (function () {
       renderObjectsPanel();
       return false;
     }
-    const v = validateObjectConfig(objectsDraft);
+    const v = validateObjectConfig(objectsDraft, knownActionNames());
     if (!v.ok) {
       showObjError(v.errors.join(' · '));
       renderObjectsPanel();
@@ -564,12 +607,52 @@ OL.ui = (function () {
     return card;
   }
 
+  // ---------- state-machine editor mode (t_e68b8d09) ----------
+  // The Objects panel has two views: the classic v1 type cards and the
+  // state-machine editor (OL.statesEditor) that configures object TYPES as
+  // named state machines. The editor works on the SAME objectsDraft and
+  // shares the Apply / Discard / Export header. Entering states mode upgrades
+  // the draft to schema v2 (migrateToV2 — behavior-preserving; the runtime
+  // normalizes v1 and v2 identically, so nothing else changes).
+  function statesEditorAvailable() {
+    return !!(window.OL && window.OL.statesEditor && typeof window.OL.statesEditor.render === 'function');
+  }
+
+  function toggleObjectsStatesMode() {
+    objectsStatesMode = !objectsStatesMode;
+    if (objectsStatesMode && !statesEditorAvailable()) objectsStatesMode = false;
+    if (!objectsStatesMode && statesEditorAvailable()) window.OL.statesEditor.close(); // stop preview loop
+    objectsErrMsg = '';
+    sfx('select');
+    renderObjectsPanel();
+  }
+
+  function renderStatesEditor(root) {
+    const cat = window.OL && window.OL.catalog;
+    const ctx = {
+      draft: objectsDraft,
+      base: objectsBaseConfig(),               // revert baseline (as-loaded config)
+      knownActions: knownActionNames(),        // onEnter/onExit validation source
+      countInstances: objectsInstanceCount,
+      onBindTool: addToolBinding,
+      catalogModels: (cat && cat.data && Array.isArray(cat.data.models)) ? cat.data.models : [],
+      onMutate: renderObjectsPanel,
+      sfx: sfx,
+    };
+    window.OL.statesEditor.render(root, ctx);
+  }
+
   function renderObjectsPanel() {
     const root = document.getElementById('objects-panel');
     if (!root) return;
     root.innerHTML = '';
     if (!objectsDraft) objectsDraft = objectsBaseConfig();
     if (!objectsDraft.objects || typeof objectsDraft.objects !== 'object') objectsDraft.objects = {};
+    // states mode needs schema v2 draft data — migrate once, idempotently
+    if (objectsStatesMode && objectsDraft.version !== 2 &&
+        statesEditorAvailable() && typeof window.OL.statesEditor.migrateToV2 === 'function') {
+      objectsDraft = window.OL.statesEditor.migrateToV2(objectsDraft);
+    }
 
     // header: source status + actions
     const head = document.createElement('div');
@@ -591,6 +674,13 @@ OL.ui = (function () {
       actions.appendChild(b);
       return b;
     };
+    if (statesEditorAvailable()) {
+      mkBtn(objectsStatesMode ? 'Type cards' : 'State machines',
+        objectsStatesMode
+          ? 'back to the classic type cards'
+          : 'open the state-machine editor (named states, frames, action links)',
+        toggleObjectsStatesMode);
+    }
     mkBtn('Apply', 'validate + apply live + persist locally', applyObjectsDraft, true);
     mkBtn('Discard edits', 'revert the draft to the loaded config', discardObjectsEdits);
     mkBtn(objectsExportOpen ? 'Hide JSON' : 'Export JSON', 'show the exact file contents for write-back', () => { objectsExportOpen = !objectsExportOpen; renderObjectsPanel(); });
@@ -607,13 +697,21 @@ OL.ui = (function () {
     }
 
     const keys = Object.keys(objectsDraft.objects);
-    if (!keys.length) {
-      const empty = document.createElement('div');
-      empty.className = 'obj-empty';
-      empty.textContent = 'No objects configured.';
-      root.appendChild(empty);
+    if (objectsStatesMode && statesEditorAvailable()) {
+      // state-machine editor view (t_e68b8d09): type picker + state machine
+      const seRoot = document.createElement('div');
+      seRoot.className = 'se-root';
+      root.appendChild(seRoot);
+      renderStatesEditor(seRoot);
+    } else {
+      if (!keys.length) {
+        const empty = document.createElement('div');
+        empty.className = 'obj-empty';
+        empty.textContent = 'No objects configured.';
+        root.appendChild(empty);
+      }
+      keys.forEach((k) => root.appendChild(buildObjCard(k)));
     }
-    keys.forEach((k) => root.appendChild(buildObjCard(k)));
 
     if (objectsExportOpen) {
       const pre = document.createElement('pre');
@@ -639,6 +737,8 @@ OL.ui = (function () {
       objectsExportOpen = false;
       objectsErrMsg = '';
       renderObjectsPanel();
+    } else if (statesEditorAvailable()) {
+      window.OL.statesEditor.close(); // panel hidden — stop the preview loop
     }
     updateHint();
   }

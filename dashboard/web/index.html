@@ -495,6 +495,66 @@
   .objects-panel .obj-export { background: var(--black); color: var(--text); border: 2px solid var(--line); font-size: 10px; padding: 6px; max-height: 150px; overflow: auto; white-space: pre; margin: 0; user-select: all; }
   .objects-panel .obj-empty { font-size: 10px; color: var(--muted); text-align: center; padding: 4px 0; }
 
+  /* ================= Object states editor (t_e68b8d09) ================= */
+  .objects-panel .se-root { display: flex; flex-direction: column; gap: 6px; }
+  .objects-panel .se-layout { display: flex; gap: 8px; align-items: flex-start; }
+  .objects-panel .se-types { display: flex; flex-direction: column; gap: 4px; min-width: 172px; max-width: 230px; flex: 0 0 auto; }
+  .objects-panel .se-pane-head { font-family: 'Press Start 2P'; font-size: 8px; color: var(--tint-3); text-transform: uppercase; letter-spacing: .5px; padding: 2px 0; }
+  .objects-panel .se-type { text-align: left; display: flex; flex-direction: column; gap: 2px; text-transform: none; }
+  .objects-panel .se-type.active { border-color: var(--accent); color: var(--accent); }
+  .objects-panel .se-type-label { font-size: 11px; }
+  .objects-panel .se-type-meta { font-size: 9px; color: var(--muted); text-transform: none; letter-spacing: 0; }
+  .objects-panel .se-type.active .se-type-meta { color: var(--accent); }
+  .objects-panel .se-edit { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; border: 2px solid var(--line); background: var(--panel-2); padding: 6px 8px; }
+  .objects-panel .se-empty { font-size: 10px; color: var(--muted); text-align: center; padding: 8px 0; }
+  .objects-panel .se-edit-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .objects-panel .se-title-wrap { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .objects-panel .se-key { font-family: 'Press Start 2P'; font-size: 9px; color: var(--accent); text-transform: uppercase; letter-spacing: .5px; }
+  .objects-panel .se-label { min-width: 140px; }
+  .objects-panel .se-meta { font-size: 9px; color: var(--muted); }
+  .objects-panel .se-op-err { color: var(--danger); font-size: 10px; }
+  .objects-panel .se-section { display: flex; flex-direction: column; gap: 4px; border-top: 2px solid var(--line); padding-top: 5px; }
+  .objects-panel .se-section-title { font-family: 'Press Start 2P'; font-size: 8px; color: var(--tint-3); text-transform: uppercase; letter-spacing: .5px; }
+  .objects-panel .se-sec-head { display: flex; gap: 6px; align-items: center; }
+  .objects-panel .se-hint { font-size: 9px; color: var(--muted); }
+  .objects-panel .se-state-list { display: flex; flex-direction: column; gap: 3px; }
+  .objects-panel .se-state-row { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; border: 2px solid transparent; padding: 2px 4px; cursor: var(--cur-pointer); }
+  .objects-panel .se-state-row:hover { border-color: var(--line); }
+  .objects-panel .se-state-row.active { border-color: var(--accent-2); background: var(--ink); }
+  .objects-panel .se-star { border: none; background: none; color: var(--muted); padding: 0 3px; font-size: 13px; }
+  .objects-panel .se-star.on { color: var(--warn); }
+  .objects-panel .se-star:hover { border: none; color: var(--warn); }
+  .objects-panel .se-state-name-input { min-width: 130px; max-width: 220px; }
+  .objects-panel .se-badges { display: flex; gap: 4px; flex-wrap: wrap; }
+  .objects-panel .se-badge { background: var(--ink); border: 2px solid var(--line); color: var(--muted); padding: 1px 6px; font-size: 9px; }
+  .objects-panel .se-badge.badge-in { color: var(--accent); border-color: var(--accent); }
+  .objects-panel .se-badge.badge-out { color: var(--accent-2); border-color: var(--accent-2); }
+  .objects-panel .se-mini { padding: 1px 6px; font-size: 10px; }
+  .objects-panel .se-mini:disabled { color: var(--line); cursor: default; }
+  .objects-panel .se-mini:disabled:hover { border-color: var(--line); color: var(--line); }
+  .objects-panel .se-danger { color: var(--danger); }
+  .objects-panel .se-danger:hover { border-color: var(--danger); color: var(--danger); }
+  .objects-panel .se-addform, .objects-panel .se-typeform { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; border: 2px solid var(--line); background: var(--ink); padding: 5px 6px; }
+  .objects-panel .se-typeform { flex-direction: column; align-items: stretch; gap: 5px; }
+  .objects-panel .se-form-title { font-family: 'Press Start 2P'; font-size: 8px; color: var(--tint-3); text-transform: uppercase; }
+  .objects-panel .se-form-err { color: var(--danger); font-size: 10px; min-height: 0; }
+  .objects-panel .se-form-err:empty { display: none; }
+  .objects-panel .se-form-row { display: flex; gap: 4px; }
+  .objects-panel .se-field { display: flex; gap: 5px; align-items: center; }
+  .objects-panel .se-field-label { font-size: 9px; color: var(--muted); min-width: 62px; text-transform: uppercase; letter-spacing: .5px; }
+  .objects-panel .se-field-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .objects-panel .se-inline-err { color: var(--danger); font-size: 10px; }
+  .objects-panel .se-chips { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .objects-panel .se-muted { font-size: 9px; color: var(--muted); }
+  .objects-panel .se-frames { display: flex; flex-direction: column; gap: 4px; }
+  .objects-panel .se-frames-title { font-size: 9px; color: var(--tint-3); text-transform: uppercase; letter-spacing: .5px; }
+  .objects-panel .se-frame-chip button { color: var(--accent-2); }
+  .objects-panel .se-bind-row { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .objects-panel .se-state-detail { display: flex; flex-direction: column; gap: 5px; border: 2px solid var(--line); background: var(--ink); padding: 6px 8px; margin: 2px 0 4px 14px; }
+  .objects-panel .se-preview { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+  .objects-panel .se-canvas { border: 2px solid var(--line); background: var(--black); image-rendering: pixelated; }
+  .objects-panel .se-preview-cap { font-size: 9px; color: var(--muted); }
+
   /* ================= Shortcut sheet ================= */
   #shortcuts {
     position: fixed; z-index: 60; left: 50%; top: 46%; transform: translate(-50%, -50%);
@@ -741,6 +801,7 @@
 <script src="source.js"></script>
 <script src="crew.js"></script>
 <script src="objects.js"></script>
+<script src="object-states-editor.js"></script>
 <script src="chrome.js"></script>
 <script src="pathfinding.js"></script>
 <script src="camera.js"></script>

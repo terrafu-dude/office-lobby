@@ -139,6 +139,8 @@ there is no second vocabulary, and the shipped `object-config.json` stays v1.
 | `objects.<key>.initialState` | string | Where instances start and what `defaultState` returns. Unknown name → falls back to the `isDefault` record, else the first declared state. |
 | `objects.<key>.frameCycles` | object | `{ <name>: { frames: string[], fps?: number, loop?: boolean } }`. Entries without a usable frame list are dropped (fail-soft). |
 | `objects.<key>.transitions` | object | `{ <fromState>: [{ on?: string, to: stateId }] }` (single object or array). Edges with unknown source/target are dropped (fail-soft). **No map = open model**: any declared state is reachable via `transition()`. |
+| `states.<s>.onEnter` | string | Action name invoked when an instance **enters** this state (t_e68b8d09). Must resolve against the known tool/action union at Apply time; at runtime an unregistered name is a fail-soft no-op (warn once). |
+| `states.<s>.onExit` | string | Action name invoked when an instance **leaves** this state (t_e68b8d09). Same validation/fail-soft rules as `onEnter`; the exit hook fires for the state being left, before the new state's `onEnter`. |
 
 ### Migration & compatibility rules
 
@@ -165,7 +167,7 @@ Every state — legacy or v2 — normalizes to the same plain-JSON record:
 ```json
 { "id": "heating", "label": "Heating", "anim": "none", "duration": null,
   "loop": null, "screen": null, "frames": null, "frameCycle": "heat_spin",
-  "tickRate": null, "isDefault": false }
+  "tickRate": null, "isDefault": false, "onEnter": null, "onExit": null }
 ```
 
 No functions, no scene refs — records round-trip through `JSON.stringify`
@@ -310,6 +312,49 @@ bound tools, and the idle/interacting/active state recipes — with:
 
 `tests/check.mjs` section 10 guards the wiring (panel scaffolding, script
 order, editor functions, override-first load).
+
+## State-machine editor (t_e68b8d09)
+
+The Objects panel has a second view — **State machines** (header toggle
+`Type cards` / `State machines`) — built on `dashboard/web/object-states-editor.js`
+(`window.OL.statesEditor`). It configures object **types** as named state
+machines on the same `objectsDraft`, sharing the Apply / Discard / Export
+header. Entering states mode migrates the draft to schema v2 once
+(`migrateToV2`, behaviour-preserving); the bundled v1 file is never touched.
+
+- **Type picker**: one button per configured type (label, state count,
+  placed-instance count) plus **New type** — key auto-slugified from the
+  label or a catalog model pick (`catalogId` match); duplicate/invalid keys
+  are blocked inline.
+- **State CRUD**: add / inline-rename / reorder / delete states. Deleting is
+  refused (with a message) for the last state, the default state, or any state
+  referenced by a transition edge (source or `to` target). The star marks the
+  default (`isDefault` + `initialState` follow together). Renames carry
+  position, `initialState`, and transition references along.
+- **Frames & cycle**: per state, ordered frame chips (add/remove/reorder;
+  duplicates allowed — animations may revisit a frame) plus `loop` and
+  `tickRate` (fps) fields. A **live preview** canvas steps the state's
+  resolved cycle (inline `frames` win, then the `frameCycles` registry ref —
+  same resolution rules as `OfficeObjects.frameCycleFor`) so unapplied edits
+  are visible immediately.
+- **Action links**: `onEnter` / `onExit` per state, validated against the
+  known tool/action union (tools observed this session + draft-bound tools +
+  actions registered via `OfficeObjects.registerAction`) — unknown names get
+  an inline error and block Apply. At runtime `enterState` fires the
+  previous state's `onExit` then the new state's `onEnter`; unregistered or
+  throwing handlers are fail-soft (warn once / warn per throw). Spawning an
+  instance does **not** fire hooks.
+- **Revert type** restores the selected type to its as-loaded record (or
+  removes it if it was added this session); other types are untouched by any
+  editor session.
+- Edits persist through the existing Apply path (validate → `configure()` →
+  `localStorage` override), so they survive reload; the exported JSON is the
+  v2 write-back channel described above.
+
+`tests/object-states-editor.test.mjs` covers the pure draft operations, the
+acceptance scenarios (computer `off/on/in use`, microwave
+`off/open/open (item in)/closed/closed (item in, rotating)`), and a fake-DOM
+smoke test driving the real UI.
 
 ## Current bindings (card B)
 

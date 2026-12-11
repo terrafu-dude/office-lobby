@@ -199,6 +199,11 @@
         ? s.frames.slice() : null,
       frameCycle: (typeof s.frameCycle === 'string' && s.frameCycle.length) ? s.frameCycle : null,
       tickRate: (typeof s.tickRate === 'number' && s.tickRate > 0) ? s.tickRate : null,
+      // state→action links (object-states editor, t_e68b8d09): the action
+      // invoked when the state is entered / exited. Plain strings; an
+      // unregistered name is a fail-soft no-op (warn once), see stateActions.
+      onEnter: (typeof s.onEnter === 'string' && s.onEnter.length) ? s.onEnter : null,
+      onExit: (typeof s.onExit === 'string' && s.onExit.length) ? s.onExit : null,
       isDefault: isDefault === true,
     };
   }
@@ -489,6 +494,45 @@
     },
   };
 
+  // ---------- state→action links (object-states editor, t_e68b8d09) ----------
+  // States can carry `onEnter` / `onExit` action names (plain config data).
+  // The registry maps action names to handlers; entering a state invokes the
+  // NEW state's onEnter and the PREVIOUS state's onExit. Fail-soft everywhere:
+  // an unregistered name warns once per name (like unknown anims), a throwing
+  // handler is caught + warned, and registerInstance() fires nothing —
+  // spawning an instance is not entering a state.
+  const stateActions = new Map();
+  const warnedActions = {};
+
+  function registerAction(name, fn) {
+    if (typeof name !== 'string' || !name.length || typeof fn !== 'function') return false;
+    stateActions.set(name, fn);
+    return true;
+  }
+
+  // listActions() — registered action names (the editor's validation source,
+  // alongside observed/bound tool names).
+  function listActions() { return Array.from(stateActions.keys()); }
+
+  function fireStateHook(inst, stateId, field) {
+    if (!inst || !inst.key || typeof stateId !== 'string') return;
+    const obj = config.objects[inst.key];
+    const sc = (obj && obj.states) ? obj.states[stateId] : null;
+    const name = sc ? sc[field] : null;
+    if (typeof name !== 'string' || !name.length) return;
+    const fn = stateActions.get(name);
+    if (!fn) {
+      if (!warnedActions[name]) {
+        warnedActions[name] = true;
+        console.warn('[objects] state action "' + name + '" (' + field + ' of ' +
+          inst.key + '.' + stateId + ') is not registered — no-op');
+      }
+      return;
+    }
+    try { fn(inst.id, stateId); }
+    catch (e) { console.warn('[objects] state action "' + name + '" threw: ' + (e && e.message ? e.message : e)); }
+  }
+
   // ---------- state machine as data (ObjectInteraction extension) ----------
   // The T2.5 claim/release contract above is untouched; these members expose
   // the named-state machine as DATA on top of it: enumerate, read, set and
@@ -662,6 +706,7 @@
   }
 
   function enterState(inst, state) {
+    const prevState = inst.state;
     inst.state = state;
     inst.timer = 0;
     const obj = inst.key ? config.objects[inst.key] : null;
@@ -688,6 +733,10 @@
     // (absent/unknown) holds the current mode; a valid mode switches and
     // redraws immediately (animated modes then continue from tick()).
     if (sc.screen) setScreenMode(inst, sc.screen);
+    // state→action links: exit hook for the state we left, enter hook for the
+    // one we just entered (fail-soft — see fireStateHook).
+    fireStateHook(inst, prevState, 'onExit');
+    fireStateHook(inst, state, 'onEnter');
   }
 
   // ---------- animation runtime (procedural only) ----------
@@ -1171,6 +1220,9 @@
     resolveFrame,
     resolveFrameIndex,
     frameOf,
+    // state→action links (object-states editor, t_e68b8d09)
+    registerAction,
+    listActions,
     // additive helpers (documented in docs/OBJECTS.md, card B)
     objectKeyForItem,
     labelFor,
