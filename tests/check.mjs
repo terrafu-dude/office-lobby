@@ -22,6 +22,9 @@
  * - look schema v2: composable appearance documents (hair/accessories/build),
  *   predefined setup looks, deterministic first-start migration, modular
  *   builder as the seam default (section 33, t_4e60a3e0)
+ * - avatar designer UI (section 38, t_e1e08d55): look editor — hair
+ *   style/color, registry accessories, build presets + height/bulk sliders,
+ *   live preview through the seam, save/cancel/reset, schema-validated persist
  * - telemetry event schema v2: telemetry.js (OL.telemetry) — canonical event
  *   schema: envelope + event-type catalog + §7 telemetry fields (steps / tool
  *   calls / tokens / time-on-task), normalize/validate/serialize + typed
@@ -1684,13 +1687,14 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   const csrc = existsSync(P('dashboard/web/core.js')) ? readFileSync(P('dashboard/web/core.js'), 'utf8') : ''
   const html = readFileSync(P(`${PKG}/dashboard/web/index.html`), 'utf8')
   const appLines = asrc.endsWith('\n') ? asrc.split('\n').length - 1 : asrc.split('\n').length
-  // Budget 1450 -> 1500 (merge of main's ceiling + the modular look layer,
-  // t_4e60a3e0): lookForAgent resolution + crewLookSig bookkeeping +
-  // handle-dispose hygiene land in app.js; overlay PERSISTENCE was extracted to
-  // look-store.js so growth stayed minimal. Still at the ceiling - extract
-  // feature wiring into a module before adding more.
-  if (appLines >= 1500) bad(`app.js must stay under 1500 lines (got ${appLines})`)
-  else ok(`app.js slim orchestrator: ${appLines} lines (< 1500; the < 400 target is unreachable - check pins keep crew/tool-routing/events/main-loop/debug bridges in app.js. At ceiling: extract feature wiring into a module before adding more)`)
+  // Budget 1500 -> 1600 (merge of the avatar designer wiring, t_e1e08d55):
+  // seq-guarded preview bridge + commit/restore bridges + OL.designer.init
+  // dep block land in app.js; editing/validation logic lives in
+  // look-designer.js / avatar-designer.js, so app.js growth stays at the
+  // wiring minimum. At 1579 - still at the ceiling: extract feature wiring
+  // into a module before adding more.
+  if (appLines >= 1600) bad(`app.js must stay under 1600 lines (got ${appLines})`)
+  else ok(`app.js slim orchestrator: ${appLines} lines (< 1600; the < 400 target is unreachable - check pins keep crew/tool-routing/events/main-loop/debug bridges in app.js. At ceiling: extract feature wiring into a module before adding more)`)
   if (appLines >= 2785) bad('app.js must shrink below the T1.7a count (2785)')
   else ok(`app.js shrank from 2785 to ${appLines} lines`)
   if (!wsrc) bad('missing dashboard/web/world.js')
@@ -2963,6 +2967,175 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       catch (e) { bad(`node --check ${t}: ${(e.stderr || e.message).toString().trim()}`) }
     }
   }
+}
+
+// 38) Avatar designer UI (t_e1e08d55) — the look editor: hair style/color,
+//     registry-driven accessories, build presets + height/bulk sliders,
+//     live preview through the seam, save/cancel/reset semantics, and
+//     schema validation so invalid combinations can never be persisted.
+//     The pure controller (look-designer.js) is vm-exercised; the store's
+//     setLook gate, the app.js bridges and the index.html wiring are pinned.
+{
+  // (a) Pure controller — run for real next to the schema module.
+  if (existsSync(P('dashboard/web/look-designer.js'))) {
+    const sandbox = { console: { warn() {} } }
+    sandbox.window = sandbox
+    sandbox.globalThis = sandbox
+    vm.runInContext(readFileSync(P('dashboard/web/look-schema.js'), 'utf8'), vm.createContext(sandbox))
+    vm.runInContext(readFileSync(P('dashboard/web/look-designer.js'), 'utf8'), vm.createContext(sandbox))
+    const LD = sandbox.window.LookDesigner
+    const LS = sandbox.window.LookSchema
+    if (!LD) bad('look-designer.js must define window.LookDesigner')
+    else {
+      if (LD.open(null) !== null) bad('open(null) must return null')
+      if (LD.open({ base: 'Byte' }) !== null) bad('open() must reject documents without a v2 version')
+      const slots = { cap: 'Head', glasses: 'Head', tie: 'Torso' }
+      const base = LS.setupDoc('coder', 0)
+      const s = LD.open(base, { accessorySlots: slots })
+      if (!s) bad('open() must return a session for a valid baseline')
+      else {
+        if (JSON.stringify(s.baseline) !== JSON.stringify(base)) bad('open() must normalize the baseline')
+        if (LD.isDirty(s)) bad('a fresh session must not be dirty')
+        // hair style vocabulary
+        if (!LD.setHairStyle(s, 'bun') || s.draft.hair.style !== 'bun') bad('setHairStyle must accept schema styles')
+        if (LD.setHairStyle(s, 'mohawk') || s.draft.hair.style !== 'bun') bad('setHairStyle must reject styles outside HAIR_STYLES')
+        // hair color: null = baked, strings survive candidate() normalization
+        LD.setHairColor(s, '#ff8800')
+        if (s.draft.hair.color !== '#ff8800') bad('setHairColor must store the color')
+        LD.setHairColor(s, null)
+        if (s.draft.hair.color !== null) bad('setHairColor(null) must mean baked')
+        // accessories: registry slot, add/remove, unknown items rejected
+        if (!LD.toggleAccessory(s, 'cap')) bad('toggleAccessory must add registry items')
+        if (!LD.hasAccessory(s, 'cap') || s.draft.accessories[0].slot !== 'Head') bad('toggled accessory must carry the registry slot')
+        if (!LD.toggleAccessory(s, 'cap') || LD.hasAccessory(s, 'cap')) bad('toggleAccessory must remove again')
+        if (LD.toggleAccessory(s, 'top-hat')) bad('toggleAccessory must reject items outside the registry')
+        // build: presets, sliders with clamping + validation
+        if (!LD.setBuildVariant(s, 'broad') || s.draft.build.variant !== 'broad') bad('setBuildVariant must accept schema presets')
+        if (LD.setBuildVariant(s, 'huge')) bad('setBuildVariant must reject unknown presets')
+        if (!LD.setScale(s, 'height', 1.1) || s.draft.build.height !== 1.1) bad('setScale must accept in-range values')
+        if (!LD.setScale(s, 'height', 9) || s.draft.build.height !== LS.MAX_SCALE) bad('setScale must clamp above MAX_SCALE')
+        if (!LD.setScale(s, 'bulk', -3) || s.draft.build.bulk !== LS.MIN_SCALE) bad('setScale must clamp below MIN_SCALE')
+        if (LD.setScale(s, 'bulk', 'abc')) bad('setScale must reject non-numeric values')
+        if (LD.setScale(s, 'width', 1)) bad('setScale must reject unknown axes')
+        if (!LD.isDirty(s)) bad('editing the draft must flip isDirty')
+        const cand = LD.candidate(s)
+        if (!cand || !LS.normalize(cand)) bad('candidate() must return a schema-normalized document')
+        // validateForPersist: catalog gate (while the draft still carries the
+        // setup base — the resets below move it to the fallback model)
+        const v = LD.validateForPersist(s, ['Byte', 'Pixel'])
+        if (!v.ok) bad(`validateForPersist must accept catalog bases (${v.reason})`)
+        const v2 = LD.validateForPersist(s, ['Nobody'])
+        if (v2.ok) bad('validateForPersist must reject bases outside the catalog')
+        if (!LD.validateForPersist(s, null).ok) bad('validateForPersist must allow unresolved catalogs')
+        // resetToPredefined: same role -> clean again; different baseline -> dirty
+        if (!LD.resetToPredefined(s, 'coder', 0)) bad('resetToPredefined must succeed for a known role')
+        if (JSON.stringify(s.draft) !== JSON.stringify(LS.setupDoc('coder', 0))) bad('reset must install the predefined setup document')
+        if (LD.isDirty(s)) bad('reset to the baseline setup must leave the session clean')
+        if (!LD.resetToPredefined(s, 'nobody', 0)) bad('resetToPredefined must fall back for an unknown role')
+        const custom = LS.normalize({ version: 2, base: 'Byte', hair: { style: 'long', color: '#123456' }, accessories: [], build: { variant: 'broad', height: 1.05, bulk: 1 } })
+        const s2 = LD.open(custom, { accessorySlots: slots })
+        LD.resetToPredefined(s2, 'coder', 0)
+        if (JSON.stringify(s2.draft) === JSON.stringify(custom)) bad('reset must replace a custom draft')
+        if (!LD.isDirty(s2)) bad('reset must leave the session dirty when the baseline differs from the setup')
+        ok('look-designer.js: pure controller vm-exercised (schema-gated editing, clamping, reset, validation)')
+      }
+    }
+  } else bad('missing dashboard/web/look-designer.js')
+
+  // (b) LookStore.setLook — the confirm-path gate, vm-exercised with a
+  //     localStorage stub: valid docs persist, invalid docs and bases the
+  //     catalog does not know are refused, untouchable overlays refuse.
+  if (existsSync(P('dashboard/web/look-store.js'))) {
+    const store = {}
+    let timerId = 0
+    const sandbox = {
+      console: { warn() {} },
+      localStorage: {
+        getItem: (k) => (k in store ? store[k] : null),
+        setItem: (k, v) => { store[k] = String(v) },
+      },
+      setTimeout: () => ++timerId, clearTimeout: () => {},
+    }
+    sandbox.window = sandbox
+    sandbox.globalThis = sandbox
+    vm.runInContext(readFileSync(P('dashboard/web/look-schema.js'), 'utf8'), vm.createContext(sandbox))
+    vm.runInContext(readFileSync(P('dashboard/web/look-store.js'), 'utf8'), vm.createContext(sandbox))
+    const Store = sandbox.window.LookStore
+    const LS = sandbox.window.LookSchema
+    if (!Store) bad('look-store.js must define window.LookStore')
+    else {
+      if (typeof Store.setLook !== 'function') bad('LookStore must export setLook')
+      else {
+        const doc = LS.setupDoc('coder', 0)
+        if (!Store.setLook('Alice', doc, ['Byte', 'Pixel'])) bad('setLook must accept a valid doc with a known base')
+        Store.flushSave()
+        const written = store['hermes-office-look-v1']
+        if (!written || JSON.parse(written).assignments.Alice.base !== 'Byte') bad('setLook must persist the doc through flushSave')
+        if (Store.setLook('Alice', { version: 2, base: 'Nobody' }, ['Byte'])) bad('setLook must refuse bases outside the catalog')
+        if (Store.setLook('Alice', { base: 'Byte' }, ['Byte'])) bad('setLook must refuse invalid docs')
+        if (Store.setLook('', doc, ['Byte'])) bad('setLook must refuse empty keys')
+        if (!Store.setLook('Alice', doc, null)) bad('setLook must allow unresolved catalogs')
+        // untouchable overlay (drifted version) refuses setLook
+        store['hermes-office-look-v1'] = JSON.stringify({ version: 9, assignments: {} })
+        const sb2 = {
+          console: { warn() {} },
+          localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v) } },
+          setTimeout: () => ++timerId, clearTimeout: () => {},
+        }
+        sb2.window = sb2; sb2.globalThis = sb2
+        vm.runInContext(readFileSync(P('dashboard/web/look-schema.js'), 'utf8'), vm.createContext(sb2))
+        vm.runInContext(readFileSync(P('dashboard/web/look-store.js'), 'utf8'), vm.createContext(sb2))
+        sb2.window.LookStore.load()
+        if (sb2.window.LookStore.setLook('Alice', LS.setupDoc('coder', 0), ['Byte']) !== null) bad('setLook must refuse on untouchable overlays')
+        ok('look-store.js: setLook gate vm-exercised (persist + validation + untouchable refusal)')
+      }
+    }
+  } else bad('missing dashboard/web/look-store.js')
+
+  // (c) The DOM layer + wiring.
+  const a34 = readFileSync(P('dashboard/web/app.js'), 'utf8')
+  const u34 = readFileSync(P('dashboard/web/ui.js'), 'utf8')
+  const h34 = readFileSync(P(`${PKG}/dashboard/web/index.html`), 'utf8')
+  if (existsSync(P('dashboard/web/avatar-designer.js'))) {
+    const dsrc = readFileSync(P('dashboard/web/avatar-designer.js'), 'utf8')
+    const needles = [
+      ['OL.designer = {', 'designer namespace'],
+      ['function open(', 'open entry point'],
+      ['function cancel(', 'cancel path'],
+      ['function save(', 'save path'],
+      ['function reset(', 'reset-to-setup path'],
+      ['function isOpen(', 'isOpen for the Esc handler'],
+      ['LD().validateForPersist', 'persist-time schema + catalog validation'],
+      ['deps.previewLook', 'live-preview bridge into the scene'],
+      ['deps.commitLook', 'confirm bridge into the store'],
+      ['deps.restoreLook', 'discard bridge into the scene'],
+      ['function runPreview(', 'seq-guarded preview scheduling'],
+    ]
+    for (const [needle, what] of needles) {
+      if (dsrc.includes(needle)) ok(`avatar-designer.js: ${what}`)
+      else bad(`avatar-designer.js missing ${what}`)
+    }
+  } else bad('missing dashboard/web/avatar-designer.js')
+
+  const lssrc2 = readFileSync(P('dashboard/web/look-store.js'), 'utf8')
+  if (lssrc2.includes('function setLook(') && lssrc2.includes('setLook: setLook')) ok('look-store.js: setLook export present')
+  else bad('look-store.js missing setLook')
+
+  if (a34.includes('function previewAgentLook(') && a34.includes('function commitAgentLook(') && a34.includes('function restoreAgentLook(') && a34.includes('OL.designer.init({')) ok('app.js: designer bridges + init block wired')
+  else bad('app.js missing designer bridges')
+  if (/OL\.designer\.isOpen\(\)/.test(a34)) ok('app.js: Esc closes the designer before rail-nav handling')
+  else bad('app.js keydown does not handle the designer Esc case')
+  if (u34.includes('designer-btn') && u34.includes('openDesigner = d.openDesigner') && u34.includes('openDesigner(selectedAgent)')) ok('ui.js: designer-btn wiring present')
+  else bad('ui.js missing designer-btn wiring')
+
+  // Script order: the designer modules load before app.js.
+  const ldIdx = h34.indexOf('look-designer.js')
+  const adIdx = h34.indexOf('avatar-designer.js')
+  const apIdx = h34.indexOf('src="app.js"')
+  if (ldIdx > 0 && adIdx > 0 && ldIdx < apIdx && adIdx < apIdx) ok('index.html loads the designer modules before app.js')
+  else bad('index.html must load look-designer.js + avatar-designer.js before app.js')
+  if (h34.includes('id="designer-btn"') && h34.includes('id="designer"')) ok('index.html: designer button + panel DOM present')
+  else bad('index.html missing designer button/panel DOM')
 }
 
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }

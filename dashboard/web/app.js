@@ -382,6 +382,55 @@
     }).catch(err => console.warn('[crew] ' + resolved.look.base + ' failed to load:', err && err.message));
   }
 
+  // ---------- designer bridges (t_e1e08d55) ----------
+  // The designer panel (avatar-designer.js) previews drafts live and confirms
+  // through these three bridges. Preview builds are seq-guarded: a slower
+  // superseded build is disposed, never installed — and cancel/commit bump
+  // the counter so an in-flight preview can never land after the restore.
+  let designerPreviewSeq = 0;
+
+  function previewAgentLook(agent, doc) {
+    if (!agent || agents.indexOf(agent) < 0 || !window.AvatarBuilder || !window.LookSchema) return Promise.resolve(false);
+    const L = LookSchema.normalize(doc);
+    if (!L) return Promise.resolve(false);
+    const sig = LookSchema.serialize(L);
+    if (agent.crewLookSig === sig) return Promise.resolve(true); // already wearing it
+    const seq = ++designerPreviewSeq;
+    return window.AvatarBuilder.build(L).then(handle => {
+      if (seq !== designerPreviewSeq || agents.indexOf(agent) < 0) { handle.dispose(); return false; }
+      if (!applyCrewModel(agent, handle.model, L.base)) { handle.dispose(); return false; }
+      const prevHandle = crewHandles.get(agent) || null;
+      if (prevHandle && prevHandle.model === handle.model) { handle.dispose(); return true; }
+      handle.retain();
+      if (prevHandle) prevHandle.release();
+      crewHandles.set(agent, handle);
+      agent.crewLookSig = sig;
+      return true;
+    }).catch(err => { console.warn('[designer] preview build failed:', err && err.message); return false; });
+  }
+
+  // Confirm path: validate + store through LookStore (never half-written),
+  // drop a legacy v1 pick the new base overrides, then re-resolve (no-op when
+  // the preview already showed this exact document).
+  function commitAgentLook(agent, doc) {
+    if (!agent || agents.indexOf(agent) < 0) return { ok: false, reason: 'The agent left the office.' };
+    const key = agentKeyFor(agent);
+    const saved = window.LookStore ? LookStore.setLook(key, doc, crewKnownNames()) : null;
+    if (!saved) return { ok: false, reason: 'The look failed validation or the overlay is not writable.' };
+    if (key && crewUserAssignments[key] && crewUserAssignments[key] !== saved.base) {
+      delete crewUserAssignments[key];   // stored document now wins over the legacy pick
+      queueCrewSave();
+    }
+    designerPreviewSeq++;                // dispose any in-flight preview build
+    applyAgentCrew(agent);
+    return { ok: true, look: saved };
+  }
+
+  function restoreAgentLook(agent) {
+    designerPreviewSeq++;                // dispose any in-flight preview build
+    applyAgentCrew(agent);
+  }
+
   // Follow each agent: ring hugs the floor, label floats above the head with a
   // distance fade and never z-fights (depthTest:false on the sprite). Also
   // declutters labels: if two projected label positions land within ~40px of
@@ -436,6 +485,7 @@
     getCrewUserAssignments: () => crewUserAssignments,
     getSysopName: () => SYSOP_NAME,
     isDesignMode: () => designMode,
+    openDesigner: (a) => { if (OL.designer) OL.designer.open(a); },
     getPendingType: () => pendingType,
     setPendingType: (t) => { pendingType = t; },
     setPendingRot: (r) => { pendingRot = r; },
@@ -664,6 +714,35 @@
   const keyPan = OL.camera.keyPan;
   const keyRot = OL.camera.keyRot;
 
+  // ---------- avatar designer UI (t_e1e08d55) ----------
+  // The panel edits one agent's look document through the pure controller
+  // (look-designer.js); the scene-side ops below are the only bridges it
+  // gets. The accessory vocabulary comes from the modular builder's part
+  // registry, so the UI can only offer slots/items the renderer knows.
+  OL.designer.init({
+    isAlive: (a) => agents.indexOf(a) >= 0,
+    agentName: (a) => (a && a.def && a.def.name) || 'agent',
+    resolvedLook: (a) => lookForAgent(a, Math.max(0, agents.indexOf(a))),
+    roleFor: (a) => roleKey(a.def),
+    indexFor: (a) => Math.max(0, agents.indexOf(a)),
+    catalogNames: crewKnownNames,
+    accessorySlots: () => {
+      const parts = window.ModularAvatarBuilder && window.ModularAvatarBuilder._parts;
+      const slots = {};
+      if (parts && parts.accessories) {
+        for (const item in parts.accessories) {
+          if (Object.prototype.hasOwnProperty.call(parts.accessories, item)) slots[item] = parts.accessories[item].slot;
+        }
+      }
+      return slots;
+    },
+    previewLook: previewAgentLook,
+    commitLook: commitAgentLook,
+    restoreLook: restoreAgentLook,
+    focusAgent: (a) => focusAgent(a, true),
+    toast,
+  });
+
 
 
   // ---------- Keyboard shortcuts ----------
@@ -680,6 +759,10 @@
     const mod = e.ctrlKey || e.metaKey;   // Ctrl+Z (and Cmd on mac)
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redoLayout() : undoLayout(); return; }
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redoLayout(); return; }
+    // The designer panel owns Esc while it is open (discard the draft +
+    // close) — checked before rail-nav handling, which would back the rail
+    // out first.
+    if (e.key === 'Escape' && OL.designer && OL.designer.isOpen()) { OL.designer.cancel(); e.preventDefault(); return; }
     // Panel key navigation: when the rail is open, Up/Down move the visible
     // "▶" selection inside the active list, Enter activates it, Esc backs out.
     if (handleRailNavKey(e)) return;
