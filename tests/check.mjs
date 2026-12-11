@@ -19,6 +19,9 @@
  *   (section 12)
  * - avatar-builder seam: build(look) -> handle, single Crew.load call site,
  *   warn-once reserved look keys, builder registry (section 32, t_d3ca6e34)
+ * - look schema v2: composable appearance documents (hair/accessories/build),
+ *   predefined setup looks, deterministic first-start migration, modular
+ *   builder as the seam default (section 33, t_4e60a3e0)
  * - camera drag-unfollow: user camera input cancels agent follow, selection
  *   paths keep arming it (ticket t_d4dfeb5d, section 13)
  * - minimum separation: goal exclusivity + per-frame separation pass wiring
@@ -49,6 +52,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const P = (...p) => join(root, ...p)
@@ -1675,8 +1679,11 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   const csrc = existsSync(P('dashboard/web/core.js')) ? readFileSync(P('dashboard/web/core.js'), 'utf8') : ''
   const html = readFileSync(P(`${PKG}/dashboard/web/index.html`), 'utf8')
   const appLines = asrc.endsWith('\n') ? asrc.split('\n').length - 1 : asrc.split('\n').length
-  if (appLines >= 1400) bad(`app.js must stay under 1400 lines (got ${appLines})`)
-  else ok(`app.js slim orchestrator: ${appLines} lines (< 1400; the < 400 target is unreachable — check pins keep crew/tool-routing/events/main-loop/debug bridges in app.js)`)
+  // Budget raised 1400 -> 1420 for the look layer (t_4e60a3e0): lookForAgent
+  // resolution + crewLookSig bookkeeping + handle-dispose hygiene. Overlay
+  // PERSISTENCE was extracted to look-store.js so the growth stays minimal.
+  if (appLines >= 1420) bad(`app.js must stay under 1420 lines (got ${appLines})`)
+  else ok(`app.js slim orchestrator: ${appLines} lines (< 1420; the < 400 target is unreachable — check pins keep crew/tool-routing/events/main-loop/debug bridges in app.js)`)
   if (appLines >= 2785) bad('app.js must shrink below the T1.7a count (2785)')
   else ok(`app.js shrank from 2785 to ${appLines} lines`)
   if (!wsrc) bad('missing dashboard/web/world.js')
@@ -2213,16 +2220,20 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   else bad('disposeModel must dispose geometry + material + map')
   // (h) app.js: applied looks are retained through the AvatarBuilder seam;
   //     swaps release the previous handle (t_d3ca6e34 — the seam owns the
-  //     Crew ref-counting; app.js only tracks which handle an agent wears)
+  //     Crew ref-counting; app.js only tracks which handle an agent wears).
+  //     Updated for look schema v2 (t_4e60a3e0): builds take the resolved v2
+  //     look document, and uninstalled handles are disposed (no owned-part
+  //     leak when an agent already wears crew).
   const asrc3 = readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8')
-  if (/window\.AvatarBuilder\.build\(\{ base: name \}\)/.test(asrc3) &&
-      /if \(target === name && !a\.crew && applyCrewModel\(a, handle\.model, name\)\) \{\s*\n\s*handle\.retain\(\);\s*\n\s*crewHandles\.set\(a, handle\);/.test(asrc3))
-    ok('loadCrew builds each look through AvatarBuilder and retains every handle it applies')
-  else bad('loadCrew must AvatarBuilder.build({base:name}) + handle.retain() + crewHandles.set() on every successful apply')
+  if (/window\.AvatarBuilder\.build\(resolved\.look\)/.test(asrc3) &&
+      /if \(!a\.crew && applyCrewModel\(a, handle\.model, resolved\.look\.base\)\) \{\s*\n\s*a\.crewLookSig[^;]*;\s*\n\s*handle\.retain\(\);\s*\n\s*crewHandles\.set\(a, handle\);\s*\n\s*\} else \{\s*\n\s*handle\.dispose\(\);/.test(asrc3))
+    ok('loadCrew builds each look through AvatarBuilder, retains every handle it applies, and disposes uninstalled ones')
+  else bad('loadCrew must AvatarBuilder.build(resolved.look) + handle.retain() + crewHandles.set() on every successful apply, and handle.dispose() otherwise')
   if (/const prevHandle = crewHandles\.get\(agent\)/.test(asrc3) &&
-      /if \(prevHandle && prevHandle\.model === handle\.model\) return;/.test(asrc3) &&
+      /if \(!applyCrewModel\(agent, handle\.model, resolved\.look\.base\)\) \{ handle\.dispose\(\); return; \}/.test(asrc3) &&
+      /if \(prevHandle && prevHandle\.model === handle\.model\) \{ handle\.dispose\(\); return; \}/.test(asrc3) &&
       /handle\.retain\(\);\s*\n\s*if \(prevHandle\) prevHandle\.release\(\);\s*\n\s*crewHandles\.set\(agent, handle\)/.test(asrc3))
-    ok('applyAgentCrew retains the new handle and releases the previous one on a swap')
+    ok('applyAgentCrew retains the new handle, releases the previous one on a swap, and disposes never-installed handles')
   else bad('applyAgentCrew must retain the applied handle and release the previous handle via crewHandles')
   // (i) world.js: furniture removal disposes the item's instance resources
   const wsrc = readFileSync(P(`${PKG}/dashboard/web/world.js`), 'utf8')
@@ -2323,17 +2334,19 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     else bad('index.html must load avatar-builder.js after crew.js (wraps Crew) and before app.js (uses the seam)')
   }
   // NO call site loads a GLB directly: with comments stripped, Crew.load( may
-  // appear in exactly ONE file — avatar-builder.js (crew.js only DEFINES it;
-  // its doc comment mentions the name, hence the comment strip).
+  // appear in exactly TWO files — the seam's builders (avatar-builder.js and
+  // the modular avatar-look-builder.js); crew.js only DEFINES it (its doc
+  // comment mentions the name, hence the comment strip).
   {
     const webDir = P('dashboard/web')
     const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\\])\/\/[^\n]*/g, '$1')
+    const seamBuilders = new Set(['avatar-builder.js', 'avatar-look-builder.js'])
     const offenders = []
     for (const f of readdirSync(webDir).filter((n) => n.endsWith('.js'))) {
       const code = stripComments(readFileSync(join(webDir, f), 'utf8'))
-      if (/Crew\.load\(/.test(code) && f !== 'avatar-builder.js') offenders.push(f)
+      if (/Crew\.load\(/.test(code) && !seamBuilders.has(f)) offenders.push(f)
     }
-    if (!offenders.length) ok('no call site loads a GLB directly — Crew.load lives only in avatar-builder.js (crew.js defines the loader)')
+    if (!offenders.length) ok('no call site loads a GLB directly — Crew.load lives only in the seam builders (crew.js defines the loader)')
     else bad(`these files still call Crew.load directly: [${offenders.join(', ')}] — route them through AvatarBuilder`)
     // app.js keeps no crew URL construction of its own (the catalog manifest
     // fetch is config, not a GLB load, and stays)
@@ -2341,10 +2354,169 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     if (!/CREW_DIR/.test(appSrc2) && !/assets\/crew\/' \+/.test(appSrc2))
       ok('app.js no longer constructs crew GLB URLs (CREW_DIR moved into the seam)')
     else bad('app.js must not build assets/crew/ GLB URLs anymore (AvatarBuilder owns the convention)')
-    if (/window\.AvatarBuilder\.build\(\{ base: name \}\)/.test(appSrc2))
-      ok('app.js routes both load paths (boot batch + live swap) through AvatarBuilder.build({base})')
-    else bad('app.js loadCrew/applyAgentCrew must call window.AvatarBuilder.build({ base: name })')
+    const buildCalls = (appSrc2.match(/window\.AvatarBuilder\.build\(resolved\.look\)/g) || []).length
+    if (buildCalls === 2)
+      ok('app.js routes both load paths (boot batch + live swap) through AvatarBuilder.build(resolved.look) with v2 look documents')
+    else bad(`app.js loadCrew/applyAgentCrew must call window.AvatarBuilder.build(resolved.look) (found ${buildCalls} call site(s))`)
   }
+}
+
+// 33) Look schema v2 (t_4e60a3e0) — composable avatar appearance data on
+//     top of the AvatarBuilder seam. look-schema.js owns the v2 document
+//     ({version, base, hair:{style,color}, accessories:[{slot,item}],
+//     build:{variant,height,bulk}}), validation, canonical serialization,
+//     and the predefined setup looks; avatar-look-builder.js
+//     (ModularAvatarBuilder) renders them through the seam and registers as
+//     the DEFAULT builder; app.js resolves each agent's look and persists
+//     the first-start migration (deterministic predefined-setup assignment,
+//     never random, never clobbering an unreadable overlay).
+{
+  for (const f of ['look-schema.js', 'avatar-look-builder.js']) {
+    if (!existsSync(P(`dashboard/web/${f}`))) bad(`missing dashboard/web/${f}`)
+  }
+  // The schema module runs headless (no DOM needed) — exercise it for real.
+  if (existsSync(P('dashboard/web/look-schema.js'))) {
+    const sandbox = { console: { warn() {} } }
+    sandbox.window = sandbox
+    sandbox.globalThis = sandbox
+    vm.runInContext(readFileSync(P('dashboard/web/look-schema.js'), 'utf8'), vm.createContext(sandbox))
+    const LS = sandbox.window.LookSchema
+    if (!LS) bad('look-schema.js must define window.LookSchema')
+    else {
+      if (LS.VERSION === 2) ok('look schema version is 2')
+      else bad(`look schema VERSION must be 2 (got ${LS.VERSION})`)
+      const names = Object.keys(LS.SETUPS)
+      if (names.length >= 3 && names.length <= 6) ok(`predefined setups: ${names.length} (3-6 required)`)
+      else bad(`expected 3-6 predefined setups (got ${names.length})`)
+      const cat = JSON.parse(readFileSync(P('dashboard/web/assets/crew/catalog.json'), 'utf8'))
+      const catNames = cat.models.map((m) => m.name)
+      for (const n of names) {
+        const s = LS.SETUPS[n]
+        if (!s || s.version !== 2 || typeof s.base !== 'string') { bad(`setup ${n} is not a valid v2 doc`); continue }
+        if (catNames.indexOf(s.base) < 0) bad(`setup ${n} base "${s.base}" is not in the crew catalog`)
+        if (JSON.stringify(LS.normalize(s)) !== JSON.stringify(s)) bad(`setup ${n} is not in canonical form (normalize changes it)`)
+        if (LS.serialize(LS.parse(LS.serialize(s))) !== LS.serialize(s)) bad(`setup ${n} fails serialize/parse round-trip`)
+      }
+      const covered = catNames.filter((b) => names.some((k) => LS.SETUPS[k] && LS.SETUPS[k].base === b))
+      if (covered.length === catNames.length && catNames.length >= 5)
+        ok(`setups cover the full current cast as bases (${covered.join(', ')})`)
+      else bad(`every catalog model must be some setup's base (covered ${covered.length}/${catNames.length})`)
+      // First-start mapping determinism: same role -> same doc regardless of index.
+      if (JSON.stringify(LS.setupDoc('coder', 0)) === JSON.stringify(LS.setupDoc('coder', 7)) &&
+          LS.setupDoc('coder', 0).base === 'Byte')
+        ok('setupDoc is a stable role -> setup mapping (index-independent)')
+      else bad('setupDoc must map roles to predefined setups deterministically')
+      if (JSON.stringify(LS.setupDoc('nobody', 3)) === JSON.stringify(LS.setupDoc('nobody', 3)))
+        ok('unknown role falls back deterministically (index cycle, never random)')
+      else bad('unknown-role fallback must be deterministic')
+      // Validation fail-soft: unusable documents are rejected, never half-applied.
+      if (LS.normalize({ version: 3, base: 'Byte' }) === null &&
+          LS.normalize({ version: 2 }) === null &&
+          LS.normalize(null) === null)
+        ok('normalize rejects version drift / missing base / null')
+      else bad('normalize must reject unusable documents (never half-apply a look)')
+      const messy = LS.normalize({
+        version: 2, base: 'Byte',
+        hair: { style: 'nope', color: 'zzz' },
+        accessories: [{ slot: 'Nowhere', item: 'cap' }, { slot: 'Head', item: 'cap' }, 'junk'],
+        build: { variant: 'wide', height: 'tall', bulk: 2.5 },
+        extra: 'ignored',
+      })
+      if (messy && messy.hair.style === 'default' && messy.hair.color === null &&
+          messy.accessories.length === 1 && messy.accessories[0].slot === 'Head' && messy.accessories[0].item === 'cap' &&
+          messy.build.variant === 'standard' && messy.build.height === 1 && messy.build.bulk === 1.15 &&
+          messy.extra === undefined)
+        ok('normalize degrades unknown values fail-soft (defaults, clamps, skips, drops extras)')
+      else bad('normalize must degrade unknown field values fail-soft')
+      const custom = { version: 2, base: 'Nova', hair: { style: 'bun', color: '#abc' },
+        accessories: [{ slot: 'Torso', item: 'tie' }], build: { variant: 'slim', height: 0.9, bulk: 1 } }
+      const cn = LS.normalize(custom)
+      if (cn && cn.hair.color === '#aabbcc' &&
+          LS.serialize(LS.parse(LS.serialize(cn))) === LS.serialize(cn))
+        ok('custom look doc: #rgb expands to #rrggbb; canonical serialization round-trips byte-identically')
+      else bad('custom look doc must round-trip through serialize/parse unchanged')
+    }
+  }
+  // Modular builder: registers into the seam as default, owns the part tables.
+  if (existsSync(P('dashboard/web/avatar-look-builder.js'))) {
+    const alsrc = readFileSync(P('dashboard/web/avatar-look-builder.js'), 'utf8')
+    for (const [needle, label] of [
+      ['var ModularAvatarBuilder', 'ModularAvatarBuilder'],
+      ['register(ModularAvatarBuilder', 'registration into the AvatarBuilder seam'],
+      ['asDefault: true', 'modular builder is the seam default'],
+      ['var HAIR_PLACEHOLDERS', 'hair placeholder part table'],
+      ['var ACCESSORY_PLACEHOLDERS', 'accessory part registry'],
+      ['function recolorTexel', 'palette texel recolor (hair color)'],
+      ['targetHeight', 'build.height -> handle targetHeight'],
+    ]) {
+      if (alsrc.includes(needle)) ok(`avatar-look-builder.js defines ${label}`)
+      else bad(`avatar-look-builder.js missing ${label}`)
+    }
+  }
+  // index.html load order: crew < seam < schema < store < modular builder < app
+  {
+    const ih = readFileSync(P('dashboard/web/index.html'), 'utf8')
+    const order = ['crew.js', 'avatar-builder.js', 'look-schema.js', 'look-store.js', 'avatar-look-builder.js', 'app.js']
+      .map((s) => ih.indexOf(`src="${s}"`))
+    let ordered = order.every((ix) => ix > -1)
+    for (let i = 1; i < order.length && ordered; i++) if (!(order[i] > order[i - 1])) ordered = false
+    if (ordered) ok('index.html loads crew.js < avatar-builder.js < look-schema.js < look-store.js < avatar-look-builder.js < app.js')
+    else bad('index.html must load look-schema.js + look-store.js + avatar-look-builder.js between avatar-builder.js and app.js')
+  }
+  // agents.js honors the look build height (additive to the 1.8 m norm).
+  {
+    const ags = readFileSync(P('dashboard/web/agents.js'), 'utf8')
+    if (/const target = model\.targetHeight \|\| 1\.8;/.test(ags) && /inst\.scale\.setScalar\(target \/ h\)/.test(ags))
+      ok('applyCrewModel normalizes to model.targetHeight (1.8 m when absent) — look build.height is live')
+    else bad('applyCrewModel must scale by model.targetHeight || 1.8')
+  }
+  // look-store.js: overlay persistence (localStorage, version-guarded,
+  // never clobbers an unreadable overlay, debounced writes).
+  if (existsSync(P('dashboard/web/look-store.js'))) {
+    const lssrc = readFileSync(P('dashboard/web/look-store.js'), 'utf8')
+    if (lssrc.includes("'hermes-office-look-v1'")) ok('look-store.js owns the overlay storage key (hermes-office-look-v1)')
+    else bad('look-store.js must own the hermes-office-look-v1 storage key')
+    for (const [needle, label] of [
+      ['function load()', 'overlay load'],
+      ['doc.version !== global.LookSchema.VERSION', 'version guard (drift -> untouchable)'],
+      ['untouchable = true', 'unreadable-overlay protection (never clobber)'],
+      ['function save()', 'overlay save'],
+      ['function queueSave()', 'debounced save queue'],
+      ['function flushSave()', 'pagehide flush'],
+      ['global.LookSchema.normalize(doc.assignments[k])', 'per-document validation on load'],
+      ['function resolveLook(', 'look resolution layer (overlay -> setup -> legacy pick)'],
+      ['LS.setupDoc(opts.role, opts.index)', 'deterministic first-start migration'],
+      ['assignments[opts.key] = doc', 'migration result stored for persistence'],
+      ['queueSave();', 'migration result persisted (debounced)'],
+    ]) {
+      if (lssrc.includes(needle)) ok(`look-store.js has ${label}`)
+      else bad(`look-store.js missing ${label}`)
+    }
+  } else bad('missing dashboard/web/look-store.js (overlay persistence module)')
+  // app.js: look resolution wiring + first-start migration + seam call sites.
+  {
+    const app3 = readFileSync(P('dashboard/web/app.js'), 'utf8')
+    for (const [needle, label] of [
+      ['LookStore.load()', 'overlay load at boot'],
+      ['LookStore.flushSave', 'pagehide flush wiring'],
+      ['function lookForAgent', 'look resolution wrapper (feeds LookStore.resolveLook)'],
+      ['LookStore.resolveLook({', 'resolution + first-start migration delegated to the store'],
+      ['legacyPick: crewAssignmentFor(a)', 'legacy v1 base pick fed into resolution'],
+      ['catalogNames: crewCatalogNames', 'catalog guard fed into resolution'],
+      ['lookForAgent(a, i)', 'boot pass resolves looks'],
+      ['agent.crewLookSig', 'rendered-look signature tracking (v2 field changes re-render)'],
+    ]) {
+      if (app3.includes(needle)) ok(`app.js has ${label}`)
+      else bad(`app.js missing ${label}`)
+    }
+  }
+  // The schema is documented.
+  if (existsSync(P('docs/LOOK-SCHEMA.md'))) {
+    const doc = readFileSync(P('docs/LOOK-SCHEMA.md'), 'utf8')
+    if (/version/i.test(doc) && /hair/i.test(doc) && /accessories/i.test(doc) && /build/i.test(doc))
+      ok('docs/LOOK-SCHEMA.md documents the schema (version/hair/accessories/build)')
+    else bad('docs/LOOK-SCHEMA.md must document every schema dimension')
+  } else bad('missing docs/LOOK-SCHEMA.md (the schema must be documented)')
 }
 
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }

@@ -108,7 +108,11 @@ OL.agents = (function () {
     // Model is authored at ~1.8 m with feet at the origin, facing +Z — the same
     // convention the walk code uses (rotation.y = atan2(dx, dz)).
     const h = model.height || 1.8;
-    inst.scale.setScalar(1.8 / h);
+    // targetHeight: the look builder's whole-body height target (look schema
+    // v2 `build` — variant preset × height multiplier). Absent (monolithic
+    // payload) it normalizes to the standard 1.8 m exactly as before.
+    const target = model.targetHeight || 1.8;
+    inst.scale.setScalar(target / h);
     inst.position.y = 0;
     g.add(inst);
     g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; o.userData.agentRef = true; } });

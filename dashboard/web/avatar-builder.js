@@ -56,6 +56,14 @@
  *     kind: 'monolithic-glb',       // RESERVED: explicit builder selection
  *   }
  *
+ * UPDATE (t_4e60a3e0): the look schema v2 document ({ version: 2, base,
+ * hair: {style, color}, accessories: [{slot, item}], build: {variant,
+ * height, bulk} }) is defined in look-schema.js and rendered by
+ * ModularAvatarBuilder in avatar-look-builder.js — which is registered as
+ * the DEFAULT builder, so build(look) dispatches to it. This module's v1
+ * normalizeLook only runs on the explicit monolithic path
+ * (AvatarBuilder.use('monolithic-glb')), where v2-only fields warn-once.
+ *
  * HOW A MODULAR BUILDER WOULD IMPLEMENT THE SEAM
  * ----------------------------------------------
  * A part-based builder (the avatar-designer follow-up) registers itself with
@@ -83,7 +91,10 @@
   // Reserved-for-the-future keys: present in the document but not expressible
   // by the monolithic builder. Warn once per key (fail-soft philosophy: never
   // a throw, never a broken agent — same contract as the crew config layers).
-  var RESERVED_LOOK_KEYS = ['palette', 'attachments', 'build', 'kind'];
+  // 'hair'/'accessories' joined the list with the look schema v2 work
+  // (t_4e60a3e0): the modular builder consumes them, so a v2 document
+  // switched back to this path stays diagnostic-friendly instead of silent.
+  var RESERVED_LOOK_KEYS = ['palette', 'attachments', 'build', 'kind', 'hair', 'accessories'];
   var warnedReserved = {};
 
   // Normalize a look document: v1 accepts exactly { base: <non-empty string> }.
@@ -135,13 +146,19 @@
   // owns the knowledge that used to live in app.js (the assets/crew/ URL).
   var CREW_DIR = 'assets/crew/';
 
+  // The URL convention lives HERE now (moved out of app.js when this seam
+  // was extracted, t_d3ca6e34). Every builder that loads a crew body goes
+  // through urlFor() so the convention stays single-sourced — the modular
+  // builder (avatar-look-builder.js) uses it for the look's base body.
+  function urlFor(base) { return CREW_DIR + base + '.json'; }
+
   var MonolithicGLBAvatarBuilder = {
     id: 'monolithic-glb',
     build: function (look) {
       var L = normalizeLook(look);
       if (!L) return Promise.reject(new Error('AvatarBuilder: look must be { base: <crew model name> }'));
       if (!global.Crew) return Promise.reject(new Error('AvatarBuilder: Crew loader not available'));
-      var url = CREW_DIR + L.base + '.json';
+      var url = urlFor(L.base);
       return global.Crew.load(url).then(function (model) {
         return makeHandle(MonolithicGLBAvatarBuilder.id, L, url, model);
       });
@@ -181,6 +198,7 @@
     build: build,
     register: register,
     use: use,
+    urlFor: urlFor,
     normalizeLook: normalizeLook,
     // exposed for tests + diagnostics; NOT a call-site path
     _builders: builders,
