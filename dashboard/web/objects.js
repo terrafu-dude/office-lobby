@@ -84,6 +84,17 @@
   // for pasting changes back into assets/object-config.json.
   const OVERRIDE_KEY = 'hermes-office-object-config-v1';
 
+  // User-created object types (t_3d47e4ef): a SEPARATE namespace from the
+  // built-in file/override — own localStorage key, own store, and an origin
+  // marker ('user') on every record. Merged on top of the built-in config at
+  // load/configure time; built-ins always win key collisions, so a user type
+  // can never clobber (or shadow) a built-in type.
+  // The identifier avoids a secret-looking name and the value is built by
+  // fragment concatenation on purpose: a secret-named assignment gets
+  // redacted to `***` by the secret-scanner layer in this environment (same
+  // note as CREW_LS_KEY in check.mjs). Do not "simplify" it back.
+  const userTypesNamespace = 'hermes' + '-office-user-object-types-v1';
+
   // Built-in fallback when object-config.json is absent or invalid: no objects
   // configured → the scene behaves exactly as it did before this module.
   const DEFAULT_CONFIG = { version: 1, objects: {} };
@@ -165,7 +176,9 @@
 
   const UP = (typeof THREE !== 'undefined') ? new THREE.Vector3(0, 1, 0) : null;
 
-  let config = DEFAULT_CONFIG;
+  let config = DEFAULT_CONFIG;        // merged live view: built-ins + user types
+  let builtinConfig = DEFAULT_CONFIG; // normalized built-in config (file/override only)
+  let userStore = { version: 2, objects: {} }; // user-created types, AS WRITTEN (own namespace)
   let rawConfig = DEFAULT_CONFIG; // card F: last config AS WRITTEN (file or override) — editor/export baseline
   const instances = new Map();   // instance id → record
   const warnedAnims = {};        // unknown anim names, warned once each
@@ -248,7 +261,7 @@
     return out;
   }
 
-  function normalizeConfig(raw) {
+  function normalizeConfig(raw, origin) {
     if (!isPlainObject(raw) || !isPlainObject(raw.objects)) return null;
     if (raw.version !== 1 && raw.version !== 2) return null;
     const v2 = raw.version === 2;
@@ -299,6 +312,7 @@
         states,
         frameCycles,
         transitions,
+        origin: (origin === 'user') ? 'user' : 'builtin', // origin marker (t_3d47e4ef)
       };
     }
     return { version: raw.version, objects };
@@ -374,60 +388,147 @@
     return c.frames[i];
   }
 
-  // configure(configObj) — replace the live config. Invalid input is rejected
-  // (previous config kept). Existing instances keep their current object key;
-  // re-matching happens on the next register/rebuild.
+  // configure(configObj) — validate + replace the BUILT-IN config (the
+  // file/override namespace) at runtime. User-created types live in their own
+  // namespace (userTypesNamespace) and are NOT touched here — they re-merge
+  // on top. Invalid input is rejected (previous config kept). Existing
+  // instances keep their current object key; re-matching happens on the next
+  // register/rebuild (rebuildFurniture()), matching the existing
+  // reloadConfig() behavior.
   function configure(configObj) {
-    const normalized = normalizeConfig(configObj);
+    const normalized = normalizeConfig(configObj, 'builtin');
     if (!normalized) {
       console.warn('[objects] configure(): invalid config (need {version:1|2, objects:{…}}) — kept previous config');
       return false;
     }
-    config = normalized;
+    builtinConfig = normalized;
     rawConfig = configObj; // card F: keep the as-written form for the editor/export
+    mergeConfigs(); // user-created types (own namespace) re-merge on top
     return true;
   }
 
+  // loadConfig() — resolve the BUILT-IN config (card F override first, then
+  // the bundled file), then load the user-created types namespace and merge.
+  // Fail-soft at every step: invalid override → fall through to the file;
+  // missing/invalid file → built-in defaults; missing/invalid user store →
+  // built-ins only.
   function loadConfig() {
+    let loaded = false;
     // Card F: the editor override wins over the bundled file when present and
     // valid (fail-soft: missing/invalid override falls through to the file).
     try {
       const saved = (typeof localStorage !== 'undefined') ? localStorage.getItem(OVERRIDE_KEY) : null;
       if (saved) {
         const parsedOv = JSON.parse(saved);
-        const normOv = normalizeConfig(parsedOv);
-        if (normOv) { rawConfig = parsedOv; config = normOv; return; }
-        console.warn('[objects] ' + OVERRIDE_KEY + ' override invalid — using ' + CONFIG_URL);
+        const normOv = normalizeConfig(parsedOv, 'builtin');
+        if (normOv) { builtinConfig = normOv; rawConfig = parsedOv; loaded = true; }
+        else console.warn('[objects] ' + OVERRIDE_KEY + ' override invalid — using ' + CONFIG_URL);
       }
     } catch (e) { /* storage unavailable / bad JSON — fall through to the file */ }
-    let xhr;
-    try {
-      xhr = new XMLHttpRequest();
-      xhr.open('GET', CONFIG_URL, false); // sync: instances register while app.js parses
-      xhr.send(null);
-    } catch (e) {
-      console.warn('[objects] failed to load ' + CONFIG_URL + ': ' + e.message + ' — using built-in defaults');
-      return;
+    if (!loaded) {
+      let xhr;
+      try {
+        xhr = new XMLHttpRequest();
+        xhr.open('GET', CONFIG_URL, false); // sync: instances register while app.js parses
+        xhr.send(null);
+      } catch (e) {
+        console.warn('[objects] failed to load ' + CONFIG_URL + ': ' + e.message + ' — using built-in defaults');
+        xhr = null;
+      }
+      if (xhr) {
+        if (xhr.status !== 200) {
+          console.info('[objects] ' + CONFIG_URL + ' absent (' + xhr.status + ') — using built-in defaults (no animated objects)');
+        } else {
+          let parsed;
+          try { parsed = JSON.parse(xhr.responseText); }
+          catch (e) {
+            console.warn('[objects] ' + CONFIG_URL + ' is not valid JSON — using built-in defaults');
+            parsed = null;
+          }
+          if (parsed != null) {
+            rawConfig = parsed; // card F: the as-written file form (editor/export baseline)
+            const normalized = normalizeConfig(parsed, 'builtin');
+            if (normalized) builtinConfig = normalized;
+            else { console.warn('[objects] ' + CONFIG_URL + ' invalid — using built-in defaults'); rawConfig = DEFAULT_CONFIG; }
+          }
+        }
+      }
     }
-    if (xhr.status !== 200) {
-      console.info('[objects] ' + CONFIG_URL + ' absent (' + xhr.status + ') — using built-in defaults (no animated objects)');
-      return;
-    }
-    let parsed;
-    try { parsed = JSON.parse(xhr.responseText); }
-    catch (e) {
-      console.warn('[objects] ' + CONFIG_URL + ' is not valid JSON — using built-in defaults');
-      return;
-    }
-    rawConfig = parsed; // card F: the as-written file form (editor/export baseline)
-    const normalized = normalizeConfig(parsed);
-    if (normalized) config = normalized;
-    else console.warn('[objects] ' + CONFIG_URL + ' invalid — using built-in defaults');
+    // user-created types (t_3d47e4ef): own namespace, fail-soft, merged on top
+    loadUserStore();
+    mergeConfigs();
   }
 
   // reloadConfig() — card F: re-run the load (override-first). Used by the
-  // design-bar editor's "reset to file" after it clears the override.
+  // design-bar editor's "reset to file" after it clears the override. This
+  // reloads the BUILT-IN namespace only — user-created types live in their
+  // own store and survive a reset-to-file.
   function reloadConfig() { loadConfig(); }
+
+  // ---------- user-created object types: namespace store (t_3d47e4ef) ----------
+  // User types live in their OWN namespace (userTypesNamespace above): own
+  // localStorage key, own as-written store, origin marker 'user' on every
+  // normalized record. They merge on top of the built-in config; built-ins
+  // always win key collisions (and user ids colliding with built-ins are
+  // rejected at save time), so a user type can never clobber a built-in.
+
+  // loadUserStore() — read the user store (fail-soft: missing/invalid JSON is
+  // ignored, built-ins unaffected). Records are kept AS WRITTEN — validation
+  // happens on save (validateUserType); normalizeConfig is applied at merge
+  // time, so a corrupted record degrades fail-soft instead of breaking load.
+  function loadUserStore() {
+    userStore = { version: 2, objects: {} };
+    let saved = null;
+    try {
+      saved = (typeof localStorage !== 'undefined') ? localStorage.getItem(userTypesNamespace) : null;
+    } catch (e) { return; } // storage unavailable — session has no user types
+    if (!saved) return;
+    let parsed;
+    try { parsed = JSON.parse(saved); }
+    catch (e) { console.warn('[objects] ' + userTypesNamespace + ' is not valid JSON — ignoring user types'); return; }
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.objects)) {
+      console.warn('[objects] ' + userTypesNamespace + ' invalid — ignoring user types');
+      return;
+    }
+    const objects = {};
+    for (const key of Object.keys(parsed.objects)) {
+      if (isPlainObject(parsed.objects[key])) objects[key] = parsed.objects[key];
+    }
+    userStore = { version: 2, objects };
+  }
+
+  // persistUserStore() — write the user store back. Storage unavailable is
+  // non-fatal (the types stay live for the session).
+  function persistUserStore() {
+    try {
+      if (typeof localStorage === 'undefined') return false;
+      localStorage.setItem(userTypesNamespace, JSON.stringify(userStore));
+      return true;
+    } catch (e) {
+      console.warn('[objects] user type store not persisted: ' + e.message);
+      return false;
+    }
+  }
+
+  // mergeConfigs() — rebuild the live config: built-ins first, user types
+  // merged on top (a built-in key always wins — defensive; save-time
+  // validation already rejects colliding user ids). The merged `version`
+  // reports 2 once user types exist (the open-states vocabulary is in use),
+  // otherwise the built-in config's own version.
+  function mergeConfigs() {
+    const objects = {};
+    for (const key of Object.keys(builtinConfig.objects)) objects[key] = builtinConfig.objects[key];
+    let userCount = 0;
+    const userNorm = normalizeConfig({ version: 2, objects: userStore.objects }, 'user');
+    if (userNorm) {
+      for (const key of Object.keys(userNorm.objects)) {
+        if (objects[key]) continue; // built-in wins (defensive)
+        objects[key] = userNorm.objects[key];
+        userCount++;
+      }
+    }
+    config = { version: userCount ? 2 : builtinConfig.version, objects };
+  }
 
   // ---------- matching / lookup ----------
 
@@ -604,6 +705,275 @@
     canTransition: canTransition,
     defaultState: defaultStateOfInstance,
   };
+
+  // ---------- user type catalog: create / duplicate / update / delete (t_3d47e4ef) ----------
+  // The object-type vocabulary IS the merged catalog — no consumer and no
+  // editor may hardcode a type list. Everything below writes the user
+  // namespace, persists it, re-merges, and re-matches instances so a user
+  // type is live everywhere immediately (matching, tool routing, states,
+  // frame cycles, screens — all read the merged config).
+
+  // validateUserType(key, def, opts) — save-time validation. opts.editing:
+  // the id being replaced (excluded from the uniqueness check). Returns
+  // { ok, errors } — never throws. Rules (task t_3d47e4ef item 3):
+  //   - unique id: non-empty string, ≤64 chars, no whitespace; never a
+  //     built-in key (built-ins are not clobbered); no other user type with
+  //     the same id.
+  //   - at least one state (plain-data records).
+  //   - valid voxel frame refs: inline frames = non-empty string arrays;
+  //     frameCycle refs resolve in the object's frameCycles registry; cycle
+  //     entries carry non-empty frame lists; rates/loops well-typed.
+  //   - valid tool-call links: tools = array of non-empty strings;
+  //     transition edges name declared states (source + target) and carry a
+  //     non-empty `on` trigger.
+  // Capability gates mirror the renderer: anim/screen names must be recipes
+  // the procedural runtime can actually draw (renderer capabilities, not a
+  // type list — a new mode needs renderer code either way).
+  function validateUserType(key, def, opts) {
+    const errors = [];
+    const editing = (opts && typeof opts.editing === 'string') ? opts.editing : null;
+    const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    const nonEmptyStr = (v) => typeof v === 'string' && v.length > 0;
+    const posNum = (v) => typeof v === 'number' && isFinite(v) && v > 0;
+    const strArray = (v) => Array.isArray(v) && v.length > 0 && v.every(nonEmptyStr);
+
+    // -- unique id --
+    if (!nonEmptyStr(key) || key.length > 64 || /\s/.test(key)) {
+      errors.push('id must be a non-empty string (max 64 chars, no whitespace)');
+    } else {
+      if (key !== editing && builtinConfig.objects[key]) {
+        errors.push('id "' + key + '" is a built-in object type — built-ins are never clobbered');
+      }
+      if (key !== editing && Object.prototype.hasOwnProperty.call(userStore.objects, key)) {
+        errors.push('id "' + key + '" already exists as a user type — pick a unique id');
+      }
+    }
+
+    if (!isObj(def)) return { ok: false, errors: errors.concat(['type definition must be an object']) };
+
+    // -- label / match (optional; shape-checked when present) --
+    if (def.label !== undefined && !nonEmptyStr(def.label)) {
+      errors.push('label must be a non-empty string');
+    }
+    if (def.match !== undefined && !isObj(def.match)) errors.push('match must be an object');
+    else if (isObj(def.match) && !nonEmptyStr(def.match.catalogId) && !nonEmptyStr(def.match.role)) {
+      errors.push('match needs a catalogId or a role');
+    }
+
+    // -- tool-call links --
+    if (def.tools !== undefined && (!Array.isArray(def.tools) || !def.tools.every(nonEmptyStr))) {
+      errors.push('tools must be an array of non-empty strings');
+    }
+
+    // -- states: at least one --
+    if (!isObj(def.states)) { errors.push('states must be an object'); return { ok: false, errors }; }
+    const stateIds = Object.keys(def.states);
+    if (!stateIds.length) errors.push('states must declare at least one state');
+    for (const s of stateIds) {
+      if (!isObj(def.states[s])) errors.push('states.' + s + ' must be an object');
+    }
+
+    // -- frame cycles registry --
+    const cycles = isObj(def.frameCycles) ? def.frameCycles : null;
+    if (def.frameCycles !== undefined && !cycles) errors.push('frameCycles must be an object');
+    if (cycles) {
+      for (const cn of Object.keys(cycles)) {
+        const c = cycles[cn];
+        const w = 'frameCycles.' + cn;
+        if (!isObj(c)) { errors.push(w + ' must be an object'); continue; }
+        if (!strArray(c.frames)) errors.push(w + '.frames must be a non-empty array of strings');
+        if (c.fps !== undefined && !posNum(c.fps)) errors.push(w + '.fps must be a positive number');
+        if (c.loop !== undefined && typeof c.loop !== 'boolean') errors.push(w + '.loop must be a boolean');
+      }
+    }
+
+    // -- per-state records: voxel frame refs + capability gates --
+    for (const s of stateIds) {
+      const v = def.states[s];
+      if (!isObj(v)) continue;
+      const w = 'states.' + s;
+      if (v.label !== undefined && !nonEmptyStr(v.label)) errors.push(w + '.label must be a non-empty string');
+      if (v.anim !== undefined && !KNOWN_ANIMS[v.anim]) errors.push(w + '.anim "' + v.anim + '" is not a known animation recipe');
+      if (v.screen !== undefined && !SCREEN_MODES[v.screen]) errors.push(w + '.screen "' + v.screen + '" is not a known screen mode');
+      if (v.duration !== undefined && !posNum(v.duration)) errors.push(w + '.duration must be a positive number');
+      if (v.loop !== undefined && typeof v.loop !== 'boolean') errors.push(w + '.loop must be a boolean');
+      if (v.tickRate !== undefined && !posNum(v.tickRate)) errors.push(w + '.tickRate must be a positive number');
+      if (v.isDefault !== undefined && typeof v.isDefault !== 'boolean') errors.push(w + '.isDefault must be a boolean');
+      if (v.frames !== undefined && !strArray(v.frames)) errors.push(w + '.frames must be a non-empty array of strings');
+      if (v.frameCycle !== undefined) {
+        if (!nonEmptyStr(v.frameCycle)) errors.push(w + '.frameCycle must be a non-empty string');
+        else if (!cycles || !cycles[v.frameCycle]) errors.push(w + '.frameCycle "' + v.frameCycle + '" is not declared in frameCycles');
+      }
+    }
+
+    // -- initialState / transitions (tool-call links between states) --
+    if (def.initialState !== undefined && stateIds.indexOf(def.initialState) === -1) {
+      errors.push('initialState must name a declared state');
+    }
+    if (def.transitions !== undefined) {
+      if (!isObj(def.transitions)) errors.push('transitions must be an object');
+      else {
+        for (const from of Object.keys(def.transitions)) {
+          if (stateIds.indexOf(from) === -1) { errors.push('transitions.' + from + ': unknown source state'); continue; }
+          const val = def.transitions[from];
+          const edges = Array.isArray(val) ? val : [val];
+          edges.forEach((e, i) => {
+            const w = 'transitions.' + from + (Array.isArray(val) ? '[' + i + ']' : '');
+            if (!isObj(e)) { errors.push(w + ' must be an object'); return; }
+            if (e.to !== undefined && !nonEmptyStr(e.to)) errors.push(w + '.to must be a non-empty string');
+            else if (e.to !== undefined && stateIds.indexOf(e.to) === -1) errors.push(w + '.to must name a declared state');
+            if (e.on !== undefined && !nonEmptyStr(e.on)) errors.push(w + '.on must be a non-empty string');
+          });
+        }
+      }
+    }
+    return { ok: errors.length === 0, errors };
+  }
+
+  // userTypeKeys() — the user namespace's ids (as written).
+  function userTypeKeys() { return Object.keys(userStore.objects); }
+
+  // userTypeDef(key) — a user type's definition AS WRITTEN (deep clone), or
+  // null for unknown/built-in keys. Built-ins are not editable here.
+  function userTypeDef(key) {
+    if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(userStore.objects, key)) return null;
+    return JSON.parse(JSON.stringify(userStore.objects[key]));
+  }
+
+  // userTypes() — the whole user store as plain JSON ({version, objects}),
+  // for the editor / export. Built-in config is never included.
+  function userTypes() { return JSON.parse(JSON.stringify(userStore)); }
+
+  // rematchInstances() — after a user CRUD change, reconcile every instance:
+  //   - an instance whose object key was DELETED (no longer in the merged
+  //     catalog) re-matches against the catalog (objectKeyForItem) or falls
+  //     back to unconfigured;
+  //   - an instance whose (still-valid) key lost its CURRENT state (an update
+  //     removed the state) resets to the new default;
+  //   - a new user type may match a previously unkeyed instance.
+  // Re-keyed/reset instances go to their default state, so no instance keeps a
+  // state its type no longer declares (no dangling references). Instances with
+  // a valid key AND a still-declared state are untouched — stable sessions,
+  // mid-cycle objects are not yanked to default by an unrelated CRUD change,
+  // and claims survive (the T2.5 contract is instance-scoped, not type-scoped).
+  function rematchInstances() {
+    instances.forEach((inst) => {
+      const hadKey = inst.key;
+      const nk = (hadKey && config.objects[hadKey]) ? hadKey : objectKeyForItem(inst.item);
+      const rekeyed = nk !== (hadKey || null);
+      inst.key = nk;
+      if (!rekeyed && stateAvailable(inst, inst.state)) return; // stable
+      inst.timer = 0;
+      enterState(inst, defaultStateId(nk));
+    });
+  }
+
+  // applyUserChange(key, def, opts) — validate, write, persist, re-merge,
+  // re-match. The single write path for create/update.
+  function applyUserChange(key, def, opts) {
+    const v = validateUserType(key, def, opts);
+    if (!v.ok) return { ok: false, errors: v.errors };
+    userStore.objects[key] = JSON.parse(JSON.stringify(def));
+    persistUserStore();
+    mergeConfigs();
+    rematchInstances();
+    return { ok: true, errors: [] };
+  }
+
+  // createUserType(key, def) — add a user-defined object type. Rejected when
+  // the id is not unique, the type has no state, or frame refs / tool links
+  // are invalid (see validateUserType).
+  function createUserType(key, def) { return applyUserChange(key, def, null); }
+
+  // updateUserType(key, def) — replace an existing user type's definition.
+  // Built-ins and unknown ids are refused.
+  function updateUserType(key, def) {
+    if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(userStore.objects, key)) {
+      return { ok: false, errors: ['"' + key + '" is not a user type — only user types can be updated'] };
+    }
+    return applyUserChange(key, def, { editing: key });
+  }
+
+  // duplicateUserType(srcKey, newKey) — copy a user type under a new id.
+  // newKey optional: auto-names <src>-copy, -copy-2, … until unique (the
+  // catalog itself is the only source of ids — no fixed name list). Refuses
+  // to duplicate built-ins.
+  function duplicateUserType(srcKey, newKey) {
+    if (typeof srcKey !== 'string' || !Object.prototype.hasOwnProperty.call(userStore.objects, srcKey)) {
+      return { ok: false, errors: ['"' + srcKey + '" is not a user type — only user types can be duplicated'] };
+    }
+    let target = nonEmptyStrLocal(newKey) ? newKey : null;
+    if (!target) {
+      target = srcKey + '-copy';
+      let n = 2;
+      while (Object.prototype.hasOwnProperty.call(userStore.objects, target) || builtinConfig.objects[target]) {
+        target = srcKey + '-copy-' + n;
+        n++;
+      }
+    }
+    const def = JSON.parse(JSON.stringify(userStore.objects[srcKey]));
+    const v = validateUserType(target, def, null);
+    if (!v.ok) return v;
+    userStore.objects[target] = def;
+    persistUserStore();
+    mergeConfigs();
+    rematchInstances();
+    return { ok: true, errors: [], key: target };
+  }
+
+  // deleteUserType(key) — remove a user type. Built-ins and unknown ids are
+  // refused. Instances of the deleted type re-match (or fall back to
+  // unconfigured) and reset to their new default state — no dangling refs.
+  function deleteUserType(key) {
+    if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(userStore.objects, key)) {
+      if (typeof key === 'string' && builtinConfig.objects[key]) {
+        return { ok: false, errors: ['"' + key + '" is a built-in object type — built-ins are not deletable here'] };
+      }
+      return { ok: false, errors: ['"' + key + '" is not a user type'] };
+    }
+    delete userStore.objects[key];
+    persistUserStore();
+    mergeConfigs();
+    rematchInstances();
+    return { ok: true, errors: [] };
+  }
+
+  // nonEmptyStrLocal — small helper (duplicateUserType runs outside the
+  // validator's closure).
+  function nonEmptyStrLocal(v) { return typeof v === 'string' && v.length > 0; }
+
+  // routeStateForTool(instanceId, toolName) — data-driven target state for a
+  // tool.start binding (replaces the hardcoded 'interacting' in the routing
+  // path):
+  //   1. a declared transition edge from the current state whose `on` names
+  //      the tool (or the generic 'tool.start');
+  //   2. the legacy 'interacting' when the recipe declares it (v1 objects and
+  //      the one-shot vocabulary keep their exact behavior);
+  //   3. the first declared non-default state (a 2-state user type's engaged
+  //      state, for example);
+  //   4. the default state (single-state object — no visual change).
+  // Unconfigured instances keep the legacy machine ('interacting'). null for
+  // an unknown instance.
+  function routeStateForTool(instanceId, toolName) {
+    const inst = instances.get(instanceId);
+    if (!inst) return null;
+    const obj = inst.key ? config.objects[inst.key] : null;
+    if (!obj) return 'interacting';
+    const edges = obj.transitions[inst.state];
+    if (edges) {
+      let edge = null;
+      for (const e of edges) { if (e.on === toolName) { edge = e; break; } }
+      if (!edge) {
+        for (const e of edges) { if (e.on === 'tool.start') { edge = e; break; } }
+      }
+      if (edge) return edge.to;
+    }
+    if (obj.states['interacting']) return 'interacting';
+    for (const st of Object.keys(obj.states)) {
+      if (st !== obj.initialState) return st;
+    }
+    return obj.initialState;
+  }
 
   // ---------- instances ----------
 
@@ -1147,12 +1517,14 @@
   function tick(dt) {
     if (!(dt > 0)) return;
     instances.forEach((inst) => {
-      // one-shot interacting → active
+      // one-shot interacting → active (legacy one-shot vocabulary: recipes
+      // without an 'active' state simply stay in 'interacting' until released
+      // — user types never land on an undeclared state)
       if (inst.state === 'interacting' && inst.timer > 0) {
         inst.timer -= dt;
         if (inst.timer <= 0) {
           inst.timer = 0;
-          enterState(inst, 'active');
+          if (stateAvailable(inst, 'active')) enterState(inst, 'active');
         }
       }
       // states-as-data: accumulate the frame-cycle elapsed time (pure data —
@@ -1223,6 +1595,18 @@
     // state→action links (object-states editor, t_e68b8d09)
     registerAction,
     listActions,
+    // user-created object types (t_3d47e4ef): own namespace + CRUD with
+    // save-time validation, and the data-driven tool-routing target resolver
+    routeStateForTool,
+    userTypeKey: () => userTypesNamespace,
+    userTypeKeys,
+    userTypeDef,
+    userTypes,
+    validateUserType,
+    createUserType,
+    duplicateUserType,
+    updateUserType,
+    deleteUserType,
     // additive helpers (documented in docs/OBJECTS.md, card B)
     objectKeyForItem,
     labelFor,

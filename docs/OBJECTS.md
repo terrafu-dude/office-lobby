@@ -182,6 +182,58 @@ frame, negative/missing elapsed clamps to frame 0. The runtime driver
 resolves the current frame ref. Swapping voxel frames into the scene is the
 voxel-editor card's job — this module owns the data and the clock only.
 
+## User-created object types (t_3d47e4ef)
+
+The catalog is the only type vocabulary: rendering, tool routing, sim actions
+and pickers all resolve types from the merged config — no code path enumerates
+type names. User types are additive records in their own namespace; built-ins
+are never modified.
+
+- **Namespace**: user types persist under a separate localStorage key
+  (`OfficeObjects.userTypeKey()` → `hermes-office-user-object-types-v1`) as
+  the envelope `{version: 2, objects: {...}}`, stored as written. The bundled
+  `object-config.json` (and the card F override) are untouched. The user
+  store loads fail-soft (corrupt JSON → ignored, built-ins load normally);
+  at merge time built-ins always win key collisions. Merged user records
+  carry `origin: "user"`, built-ins `origin: "builtin"`.
+- **API**: `userTypeKeys()`, `userTypeDef(key)` (deep clone; `null` for
+  built-ins), `userTypes()` (whole envelope), `validateUserType(key, def,
+  opts)`, `createUserType(key, def)`, `updateUserType(key, def)`,
+  `duplicateUserType(srcKey, newKey?)` (auto-naming `<id>-copy`, `-copy-2`,
+  …), `deleteUserType(key)`. All return `{ok, errors}`; create/update share
+  one validated write path (`applyUserChange`).
+- **Save-time validation** (`validateUserType`): unique id (non-empty, ≤64
+  chars, no whitespace, no collision with a built-in or existing user id);
+  at least one state; valid voxel frame references (inline `frames` and
+  `frameCycle` refs must resolve in the registry; frame lists are non-empty
+  string arrays); valid tool-call links (`tools` = array of non-empty
+  strings; transition edges name declared states and carry a non-empty
+  `on`). `initialState`/`screen`/`anim`/`duration`/`tickRate`/`isDefault`
+  are shape-checked against the same capability gates the renderer enforces.
+- **Built-in protection**: create refuses built-in ids; update/duplicate/
+  delete refuse non-user keys; a user record squatting a built-in key never
+  wins the merge.
+- **Live updates**: every CRUD path re-merges the catalog and re-matches
+  instances (`rematchInstances`): a new type matches previously unkeyed
+  instances immediately; a deleted type drops its instances back to the
+  unconfigured legacy machine; an instance occupying a state an update
+  removed resets to the new default — no dangling references. Instances with
+  a valid key and a still-declared state are untouched (stable sessions;
+  claims survive).
+- **Data-driven tool routing**: `routeStateForTool(instanceId, toolName)`
+  replaces the hardcoded `'interacting'` in the routing path: a declared
+  transition edge whose `on` names the tool (or the generic `tool.start`)
+  wins; else legacy `'interacting'` when declared (v1 objects keep their
+  exact old behaviour); else the first non-default declared state; else the
+  default state (single-state types). Release returns to the recipe default
+  (`ObjectInteraction.defaultState`), so user types release to their
+  `initialState` instead of a hardcoded `idle`.
+- **Tests**: `tests/user-object-types.test.mjs` (validation rules,
+  namespace/origin, built-ins untouched, behaves-like-a-built-in incl. the
+  animated frame cycle, tool-call + sim-action paths, duplicate/update/
+  delete with no dangling references, reload round-trip, corrupt store,
+  forced collision, dynamic re-match) + `tests/check.mjs` section 32.
+
 ## State machine (D3)
 
 Per placed instance (every furniture group is registered; only config-matched
@@ -251,6 +303,13 @@ the instance's running cycle resolves to now. `ObjectInteraction` gains
 `transition(instanceId, to)` (edge-gated when the recipe declares
 `transitions`; open model otherwise), `canTransition`, `defaultState`.
 
+User-types surface (t_3d47e4ef): `userTypeKey()`, `userTypeKeys()`,
+`userTypeDef(key)`, `userTypes()`, `validateUserType(key, def, opts)`,
+`createUserType(key, def)`, `updateUserType(key, def)`,
+`duplicateUserType(srcKey, newKey?)`, `deleteUserType(key)`,
+`routeStateForTool(instanceId, toolName)` — see "User-created object types"
+above.
+
 Additive helpers (debug/QA): `objectKeyForItem(item)`, `labelFor(key)`,
 `list()` → `[{id, key, state, theta}]`, `config()` → live normalized config.
 
@@ -295,8 +354,12 @@ lists every `object-config.json` entry — key, label, match, placed instances,
 bound tools, and the idle/interacting/active state recipes — with:
 
 - **bind/unbind tools**: chip list with per-tool remove, plus a dropdown of
-  tools observed via `tool.start` this session and a free-text field;
+  tools observed via `tool.start` this session and a free-text field — the
+  dropdown resolves from the whole catalog, so user-created types' tool links
+  are selectable too (t_3d47e4ef);
 - **state recipes**: known-name dropdowns for `anim` and `screen` + duration;
+  one row per DECLARED state (v2/user recipes are not forced onto the legacy
+  closed triple; t_3d47e4ef);
 - **Apply**: validates client-side against the section 5 rules (plus the
   section 7 screen-coverage rule), applies live via `OfficeObjects.configure()`
   + furniture re-match, and persists to `localStorage` under the key returned

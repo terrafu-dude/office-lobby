@@ -698,12 +698,19 @@ OL.agents = (function () {
           agent.stateTimer = 30 + Math.random() * 30;
           agent.task = goal.label || 'using tool';
           if (window.OfficeObjects && goal.id != null && window.OfficeObjects.stateOf(goal.id) != null) {
-            // Feature #2 prototype (t_e7855b0f, spec §5.4): the start-gate rule
-            // outcome stashed on toolInst.ruleState at route time replaces
-            // today's default 'interacting' here. Flag off → undefined →
-            // 'interacting', byte-for-byte.
+            // Routing priority — same as the seated path: §5.4 rule outcome
+            // (t_e7855b0f, flag ON) → data-driven tool edge (t_3d47e4ef) →
+            // legacy 'interacting'. The tool name comes from the claim record
+            // routeToolStart set up before the walk.
             const rs = agent.toolInst ? agent.toolInst.ruleState : undefined;
-            window.OfficeObjects.setState(goal.id, rs != null ? rs : 'interacting');
+            if (rs != null) {
+              window.OfficeObjects.setState(goal.id, rs);
+            } else {
+              let target = (window.OfficeObjects.routeStateForTool && agent.toolInst)
+                ? window.OfficeObjects.routeStateForTool(goal.id, agent.toolInst.tool) : null;
+              if (target == null) target = 'interacting'; // defensive: legacy machine
+              window.OfficeObjects.setState(goal.id, target);
+            }
           }
           OL.bubbles.setBubble(agent, '▸ ' + (goal.label || 'tool'), 'tool', 3);
           return;

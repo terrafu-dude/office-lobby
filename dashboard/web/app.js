@@ -988,7 +988,11 @@
     agent.toolInst = null;
     if (objectInteraction) objectInteraction.release(t.id, agent.def.name);
     if (toIdle && window.OfficeObjects && window.OfficeObjects.stateOf(t.id) != null) {
-      window.OfficeObjects.setState(t.id, 'idle');
+      // return to the object's DEFAULT state (data-driven: v1 configs → 'idle',
+      // user types → their initialState — no hardcoded state name here)
+      const target = (objectInteraction && objectInteraction.defaultState)
+        ? objectInteraction.defaultState(t.id) : null;
+      window.OfficeObjects.setState(t.id, target || 'idle');
     }
   }
 
@@ -1017,7 +1021,7 @@
     // Feature #2 prototype (t_e7855b0f): rule-engine hook at the start gate
     // (§5.1 — right after the claim succeeds, before pathfinding). evaluate()
     // is pure and the flag ships OFF (§5.6), so ruleState stays null and
-    // every branch below takes today's default path unchanged.
+    // every branch below takes the data-driven default path (t_3d47e4ef).
     let ruleState = null;
     let ruleCurState = null;
     try {
@@ -1042,12 +1046,22 @@
     // Seated at the bound desk: stay seated, drive the object only.
     if (seatedAtInstance(a, id)) {
       a.toolInst = { id, tool: d.tool, label, moved: false, ruleState };
-      // §5.4: the rule outcome replaces this branch's default 'interacting';
-      // a hold (rule state == current) applies nothing. Flag off → ruleState
-      // null → today's setState(id, 'interacting'), byte-for-byte.
+      // Routing priority: §5.4 rule outcome (t_e7855b0f, flag ON) → data-driven
+      // tool edge (t_3d47e4ef) → legacy 'interacting'. A hold (rule state ==
+      // current) applies nothing. Flag off → ruleState null → data-driven
+      // resolution, which for recipes without declared tool edges falls back
+      // to 'interacting' byte-for-byte.
       if (window.OfficeObjects.stateOf(id) != null) {
-        if (ruleState == null) window.OfficeObjects.setState(id, 'interacting');
-        else if (ruleState !== ruleCurState) window.OfficeObjects.setState(id, ruleState);
+        if (ruleState != null) {
+          if (ruleState !== ruleCurState) window.OfficeObjects.setState(id, ruleState);
+        } else {
+          // data-driven target state (declared tool edges → legacy
+          // 'interacting' → first non-default state); no hardcoded name
+          let target = window.OfficeObjects.routeStateForTool
+            ? window.OfficeObjects.routeStateForTool(id, d.tool) : null;
+          if (target == null) target = 'interacting'; // defensive: legacy machine
+          window.OfficeObjects.setState(id, target);
+        }
       }
       a.task = label;
       return true;
