@@ -75,7 +75,27 @@
   }
 
   /*
-   * resolveLook({ key, role, index, legacyPick, catalogNames })
+   * setLook(key, doc, catalogNames) -> normalized doc | null
+   *
+   * The designer's confirm path (t_e1e08d55): validate `doc` through
+   * LookSchema.normalize, refuse bases the resolved catalog does not know
+   * (catalogNames null/empty = unresolved -> allowed), store and queue the
+   * debounced write. Untouchable overlays and invalid documents are refused
+   * (null) — the stored state is never half-written.
+   */
+  function setLook(key, doc, catalogNames) {
+    var LS = global.LookSchema;
+    if (!key || untouchable) return null;
+    var L = LS.normalize(doc);
+    if (!L) return null;
+    if (catalogNames && catalogNames.length && catalogNames.indexOf(L.base) < 0) return null;
+    assignments[key] = L;
+    queueSave();
+    return L;
+  }
+
+  /*
+   * resolveLook(opts)
    *   -> { look, provenance }
    *
    * The look RESOLUTION layer (pure — no DOM): overlay document ->
@@ -124,6 +144,7 @@
     queueSave: queueSave,
     flushSave: flushSave,
     resolveLook: resolveLook,
+    setLook: setLook,
     getAssignments: function () { return assignments; },
     isUntouchable: function () { return untouchable; },
   };

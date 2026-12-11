@@ -495,6 +495,67 @@
   .objects-panel .obj-export { background: var(--black); color: var(--text); border: 2px solid var(--line); font-size: 10px; padding: 6px; max-height: 150px; overflow: auto; white-space: pre; margin: 0; user-select: all; }
   .objects-panel .obj-empty { font-size: 10px; color: var(--muted); text-align: center; padding: 4px 0; }
 
+  /* ================= Avatar designer (t_e1e08d55) ================= */
+  #designer {
+    position: fixed; z-index: 35; left: 14px; top: 64px; width: 318px;
+    max-height: calc(100vh - 84px); overflow-y: auto; display: none;
+    background: var(--panel); border: 2px solid var(--line);
+    box-shadow: 4px 4px 0 var(--black); padding: 12px 14px;
+  }
+  #designer.open { display: block; }
+  #designer h2 {
+    margin: 0 30px 4px 0; font-family: 'Press Start 2P'; font-size: 10px;
+    letter-spacing: 1px; text-transform: uppercase; color: var(--tint-3); line-height: 1.5;
+  }
+  #designer .close {
+    position: absolute; top: 10px; right: 10px; width: 26px; height: 26px;
+    border: 2px solid var(--line); background: var(--panel-2); color: var(--muted);
+    font-family: 'Press Start 2P'; font-size: 10px; cursor: var(--cur-hand);
+  }
+  #designer .close:hover { color: var(--text); border-color: var(--accent-2); }
+  #designer .d-note { font-size: 11px; color: var(--muted); margin: 4px 0 6px; line-height: 1.45; }
+  #designer .drow { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+  #designer .drow > label { min-width: 58px; color: var(--muted); font-size: 11px; }
+  #designer select {
+    flex: 1; background: var(--black); color: var(--text); border: 2px solid var(--line);
+    padding: 3px 6px; font-size: 11px; outline: none; font-family: 'Silkscreen', monospace;
+    cursor: var(--cur-hand);
+  }
+  #designer select:focus { border-color: var(--accent-2); }
+  #designer input[type="color"] {
+    width: 46px; height: 26px; padding: 1px; border: 2px solid var(--line);
+    background: var(--black); cursor: var(--cur-hand);
+  }
+  #designer input[type="color"]:disabled { opacity: .35; }
+  #designer input[type="checkbox"] { accent-color: var(--accent-2); cursor: var(--cur-hand); }
+  #designer input[type="range"] { flex: 1; accent-color: var(--accent-2); cursor: var(--cur-hand); }
+  #designer .d-check { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-size: 12px; cursor: var(--cur-hand); min-width: 0; }
+  #designer .d-slot {
+    font-family: 'Press Start 2P'; font-size: 8px; color: var(--tint-3);
+    text-transform: uppercase; margin: 8px 0 2px; letter-spacing: 1px;
+  }
+  #designer .d-val {
+    font-variant-numeric: tabular-nums; color: var(--accent-2);
+    font-size: 10px; min-width: 40px; text-align: right;
+  }
+  #designer .d-status {
+    margin: 10px 0 2px; padding: 6px 8px; background: var(--panel-2);
+    border: 2px dashed var(--line); font-size: 11px; color: var(--muted);
+    min-height: 16px; line-height: 1.4;
+  }
+  #designer .d-status.err { color: var(--danger); border-color: var(--danger); }
+  #designer .d-actions { display: flex; gap: 6px; margin-top: 10px; }
+  #designer .d-actions button {
+    flex: 1; padding: 7px 4px; font-family: 'Press Start 2P'; font-size: 8px;
+    letter-spacing: .5px; text-transform: uppercase;
+    border: 2px solid var(--line); border-top-color: var(--tint-2); border-left-color: var(--tint-2);
+    border-bottom-color: var(--black); border-right-color: var(--black);
+    background: var(--panel-2); color: var(--text); cursor: var(--cur-hand);
+  }
+  #designer .d-actions button:hover { background: var(--panel); color: var(--accent-2); }
+  #designer .d-actions button:active { transform: translate(2px, 2px); background: var(--ink); }
+  #designer #designer-save { border-color: var(--accent); color: var(--accent); }
+
   /* ================= Shortcut sheet ================= */
   #shortcuts {
     position: fixed; z-index: 60; left: 50%; top: 46%; transform: translate(-50%, -50%);
@@ -668,6 +729,8 @@
         <select id="menu-crew" title="Which foundry crew character represents this agent"></select>
       </div>
       <div class="crew-note">Pick the 3D character for this agent — “Default (role)” uses the role-based cast. Changes apply live and persist in this browser.</div>
+      <div class="sec">Appearance</div>
+      <button id="designer-btn" class="handoff-btn" title="Edit hair, accessories and build — live preview, saved on confirm">Edit appearance…</button>
       <div class="stat-row"><span>Context</span><span class="v" id="menu-ctx">—</span></div>
       <div class="bar"><div id="menu-ctx-bar" style="width:0%"></div></div>
       <div class="stat-row"><span>Tasks today</span><span class="v" id="menu-tasks">—</span></div>
@@ -711,6 +774,44 @@
   </div>
 </div>
 
+<div id="designer" aria-hidden="true">
+  <button class="close" id="designer-close" title="Close without saving">✕</button>
+  <h2>Designer — <span id="designer-name">—</span></h2>
+  <div class="d-note">Live preview: edits render on the agent immediately. Nothing is stored until you press Save.</div>
+  <div class="sec">Hair</div>
+  <div class="drow">
+    <label for="designer-hair-style">Style</label>
+    <select id="designer-hair-style"></select>
+  </div>
+  <div class="drow">
+    <label class="d-check" style="min-width:0"><input type="checkbox" id="designer-hair-baked" checked> Baked color</label>
+    <input type="color" id="designer-hair-color" disabled>
+  </div>
+  <div class="sec">Accessories</div>
+  <div id="designer-accessories"></div>
+  <div class="sec">Build</div>
+  <div class="drow">
+    <label for="designer-build-variant">Preset</label>
+    <select id="designer-build-variant"></select>
+  </div>
+  <div class="drow">
+    <label for="designer-height">Height</label>
+    <input type="range" id="designer-height" min="0.85" max="1.15" step="0.01">
+    <span class="d-val" id="designer-height-val">×1.00</span>
+  </div>
+  <div class="drow">
+    <label for="designer-bulk">Bulk</label>
+    <input type="range" id="designer-bulk" min="0.85" max="1.15" step="0.01">
+    <span class="d-val" id="designer-bulk-val">×1.00</span>
+  </div>
+  <div class="d-status" id="designer-status"></div>
+  <div class="d-actions">
+    <button id="designer-reset" title="Restore the predefined setup for this agent's role">Reset</button>
+    <button id="designer-cancel" title="Discard edits (Esc)">Cancel</button>
+    <button id="designer-save" title="Validate and persist the look">Save</button>
+  </div>
+</div>
+
 <div id="shortcuts">
   <h3>Shortcuts</h3>
   <div class="row"><span>Rotate selected / reverse</span><kbd>R · Shift+R</kbd></div>
@@ -726,7 +827,7 @@
   <div class="row"><span>Reset camera (iso)</span><kbd>Home</kbd></div>
   <div class="row"><span>Focus selected agent</span><kbd>F</kbd></div>
   <div class="row"><span>Open Kanban / Messages</span><kbd>K · M</kbd></div>
-  <div class="row"><span>Close rail / clear selection</span><kbd>Esc</kbd></div>
+  <div class="row"><span>Close rail / designer / selection</span><kbd>Esc</kbd></div>
   <div class="row"><span>Shortcut sheet</span><kbd>?</kbd></div>
 </div>
 
@@ -744,6 +845,8 @@
 <script src="look-schema.js"></script>
 <script src="look-store.js"></script>
 <script src="avatar-look-builder.js"></script>
+<script src="look-designer.js"></script>
+<script src="avatar-designer.js"></script>
 <script src="objects.js"></script>
 <script src="chrome.js"></script>
 <script src="pathfinding.js"></script>

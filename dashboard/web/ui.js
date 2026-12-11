@@ -48,6 +48,7 @@ OL.ui = (function () {
     getCrewUserAssignments = d.getCrewUserAssignments;
     getSysopName = d.getSysopName;
     isDesignMode = d.isDesignMode;
+    openDesigner = d.openDesigner;
     getPendingType = d.getPendingType;
     setPendingType = d.setPendingType;
     setPendingRot = d.setPendingRot;
@@ -638,6 +639,7 @@ OL.ui = (function () {
   const kanbanPanel = document.getElementById('kanban');
   const railTabs = Array.prototype.slice.call(document.querySelectorAll('#rail-tabs .tab'));
   let selectedAgent = null;
+  let openDesigner = null;   // injected: opens the avatar designer for an agent
   let inspectedItemId = null;
   let railOpen = false;
   let railTab = 'agent';
@@ -1224,6 +1226,18 @@ OL.ui = (function () {
     document.getElementById('handoff-btn').addEventListener('click', () => {
       if (selectedAgent) startHandoff(selectedAgent);
     });
+
+    // Avatar designer entry point (t_e1e08d55): hidden when the designer
+    // module did not load, otherwise opens the look editor for the selection.
+    const designerBtn = document.getElementById('designer-btn');
+    if (designerBtn) {
+      if (!openDesigner) designerBtn.style.display = 'none';
+      else designerBtn.addEventListener('click', () => {
+        if (!selectedAgent) return;
+        sfx('select');
+        openDesigner(selectedAgent);
+      });
+    }
     document.getElementById('release-seat-btn').addEventListener('click', () => {
       const b = document.getElementById('release-seat-btn');
       const id = b && b.dataset.itemId;
