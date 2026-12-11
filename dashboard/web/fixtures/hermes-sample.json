@@ -2,7 +2,8 @@
   "meta": {
     "adapter": "simulated",
     "schema": "https://docs/CONTRACT.md",
-    "note": "Sample/captured event stream for the Hermes Office dashboard. Per docs/CONTRACT.md appendix, ts and task.startedAt are RELATIVE ms offsets; the simulated adapter rebases them to epoch ms against load time so the demo reads as live. rosters/tasks/messages are the bootstrap snapshot; events is the replayed stream."
+    "schema_version": 2,
+    "note": "Sample/captured event stream for the Hermes Office dashboard. Per docs/CONTRACT.md appendix, ts and task.startedAt are RELATIVE ms offsets; the simulated adapter rebases them to epoch ms against load time so the demo reads as live. rosters/tasks/messages are the bootstrap snapshot; events is the replayed stream. Events follow telemetry event schema v2 (dashboard/web/telemetry.js): v2 fields are optional-with-defaults; the trailing events demonstrate usage.snapshot, agent.steps, and telemetry-bearing task.completed / tool.end."
   },
   "roster": [
     { "name": "Ada", "role": "Coder",          "color": 5214160,  "skin": 15911328 },
@@ -52,6 +53,22 @@
     { "type": "agent.context", "ts": 11700, "data": { "name": "Cy", "ctx": 44 } },
     { "type": "message.delta", "ts": 12000, "data": { "from": "Dev", "to": "Bo", "text": "tests green on my side" } },
     { "type": "thinking.delta", "ts": 12300, "data": { "name": "Sam", "text": "syncing the copy deck…" } },
-    { "type": "tool.end", "ts": 12600, "data": { "name": "Bo", "tool": "terminal" } }
+    { "type": "tool.end", "ts": 12600, "data": { "name": "Bo", "tool": "terminal" } },
+    { "type": "agent.steps", "ts": 13200, "data": { "name": "Ada", "steps": 148, "step_index": 5 } },
+    { "type": "usage.snapshot", "ts": 13800, "data": {
+        "name": "Ada",
+        "first_session_at": 1796900000,
+        "sessions": [
+          { "session_id": 101, "input_tokens": 52000, "output_tokens": 9400, "total_tokens": 61400,
+            "reasoning_tokens": 1200, "cache_read_tokens": 8000, "tool_call_count": 12,
+            "message_count": 30, "api_call_count": 12, "estimated_cost_usd": 0.42,
+            "started_at": 1796900000, "last_activity_at": 1796903600 },
+          { "session_id": 102, "input_tokens": 18000, "output_tokens": 3200,
+            "tool_call_count": 4, "message_count": 9, "api_call_count": 4,
+            "started_at": 1796904000, "last_activity_at": 1796905800, "ended_at": 1796905800 }
+        ]
+      } },
+    { "type": "task.completed", "ts": 14400, "data": { "id": 7, "who": "Ada", "startedAt": 4800, "completedAt": 14400, "step_index": 6 } },
+    { "type": "tool.end", "ts": 15000, "data": { "name": "Ada", "tool": "read_file", "session_id": 101, "duration_ms": 12000 } }
   ]
 }

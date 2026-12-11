@@ -19,6 +19,11 @@
  *   (section 12)
  * - avatar-builder seam: build(look) -> handle, single Crew.load call site,
  *   warn-once reserved look keys, builder registry (section 32, t_d3ca6e34)
+ * - telemetry event schema v2: telemetry.js (OL.telemetry) — canonical event
+ *   schema: envelope + event-type catalog + §7 telemetry fields (steps / tool
+ *   calls / tokens / time-on-task), normalize/validate/serialize + typed
+ *   accessors; loads after source.js; fixture stamped schema v2; v1 events
+ *   round-trip byte-identically (section 36, t_58d30051)
  * - camera drag-unfollow: user camera input cancels agent follow, selection
  *   paths keep arming it (ticket t_d4dfeb5d, section 13)
  * - minimum separation: goal exclusivity + per-frame separation pass wiring
@@ -2619,6 +2624,68 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     if (/window\.AvatarBuilder\.build\(\{ base: name \}\)/.test(appSrc2))
       ok('app.js routes both load paths (boot batch + live swap) through AvatarBuilder.build({base})')
     else bad('app.js loadCrew/applyAgentCrew must call window.AvatarBuilder.build({ base: name })')
+  }
+}
+
+// 36) Telemetry event schema v2 (t_58d30051) — dashboard/web/telemetry.js
+// (OL.telemetry) is the canonical event schema for the §7 stat cards: syntax,
+// load order (after source.js, before app.js), fixture schema-version stamp,
+// and a vm smoke — v1 events normalize to v2-complete records and
+// round-trip byte-identically.
+{
+  const tel = 'dashboard/web/telemetry.js'
+  if (!existsSync(P(tel))) bad(`missing ${P(tel)}`)
+  else {
+    try { execFileSync('node', ['--check', P(tel)], { stdio: 'pipe' }); ok('node --check dashboard/web/telemetry.js') }
+    catch (e) { bad(`node --check dashboard/web/telemetry.js: ${(e.stderr || e.message).toString().trim()}`) }
+  }
+  // load order: after source.js (the event model), before app.js (producers)
+  {
+    const html = readFileSync(P('dashboard/web/index.html'), 'utf8')
+    const iSrc = html.indexOf('src="source.js"')
+    const iTel = html.indexOf('src="telemetry.js"')
+    const iApp = html.indexOf('src="app.js"')
+    if (iTel > -1 && iSrc > -1 && iTel > iSrc && iApp > iTel) ok('index.html loads telemetry.js after source.js and before app.js')
+    else bad('index.html must load telemetry.js after source.js (event model) and before app.js (producers/consumers)')
+  }
+  // the fixture stream is stamped schema v2 and exercises the new event types
+  {
+    const fx = `${PKG}/dashboard/web/fixtures/hermes-sample.json`
+    try {
+      const doc = JSON.parse(readFileSync(P(fx), 'utf8'))
+      if (doc.meta && doc.meta.schema_version === 2) ok('fixture meta.schema_version is 2')
+      else bad('fixture meta.schema_version must be 2 (telemetry event schema v2)')
+      const types = (doc.events || []).map((e) => e.type)
+      if (types.includes('usage.snapshot') && types.includes('agent.steps')) ok('fixture exercises the v2 event types (usage.snapshot, agent.steps)')
+      else bad('fixture must exercise the v2 event types usage.snapshot + agent.steps')
+    } catch (e) { bad(`${fx} invalid JSON: ${e.message}`) }
+  }
+  // vm smoke: v1 event -> v2-complete record, byte-identical round-trip
+  {
+    const sandbox = { console: { log: () => {}, warn: () => {}, error: () => {} } }
+    sandbox.window = sandbox
+    vm.createContext(sandbox)
+    vm.runInContext(readFileSync(P('dashboard/web/telemetry.js'), 'utf8'), sandbox, { filename: 'telemetry.js' })
+    const T = sandbox.window.OL && sandbox.window.OL.telemetry
+    if (!T) bad('telemetry.js must expose OL.telemetry')
+    else {
+      if (T.EVENT_SCHEMA_VERSION === 2) ok('OL.telemetry reports schema version 2')
+      else bad(`OL.telemetry.EVENT_SCHEMA_VERSION must be 2, got ${T.EVENT_SCHEMA_VERSION}`)
+      const v1 = { type: 'tool.end', ts: 12600, data: { name: 'Bo', tool: 'terminal' } }
+      const n = T.normalizeEvent(v1)
+      if (n && n.data.duration_ms === null && n.data.session_id === null && n.data.name === 'Bo') {
+        ok('v1 tool.end normalizes to a v2-complete record (defaults filled, originals kept)')
+      } else bad(`normalize of v1 tool.end wrong: ${JSON.stringify(n)}`)
+      if (JSON.stringify(T.parseEvent(T.serializeEvent(v1))) === JSON.stringify(v1)) ok('v1 event round-trips byte-identically')
+      else bad('v1 event must round-trip byte-identically through serialize/parse')
+      const r = T.validateEvent(v1)
+      if (r.ok && r.errors.length === 0) ok('v1 event validates under schema v2')
+      else bad(`v1 event must validate under v2: ${JSON.stringify(r)}`)
+      if (typeof T.usageTotals === 'function' && typeof T.actorOf === 'function' &&
+          typeof T.taskDurationMs === 'function' && typeof T.toolDurationMs === 'function') {
+        ok('typed accessors exposed (actorOf/usageTotals/taskDurationMs/toolDurationMs)')
+      } else bad('telemetry.js must expose the typed accessors')
+    }
   }
 }
 
