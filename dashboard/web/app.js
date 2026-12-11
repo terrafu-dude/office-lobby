@@ -138,7 +138,11 @@
   // CREDITS.md). GLBs carry a node rig plus idle/walk/run/sit/sit_type/wave/
   // cheer/talk clips; crew.js reads them with the vendored three core build
   // (no GLTFLoader dependency).
-  const CREW_DIR = 'assets/crew/';
+  // Appearance construction goes through the AvatarBuilder seam
+  // (avatar-builder.js, t_d3ca6e34): app.js resolves WHICH predefined look an
+  // agent wears and hands it to AvatarBuilder.build(look); the seam owns the
+  // loading path (URL convention, Crew cache, handle lifetime). No call site
+  // here touches Crew.load or a GLB URL directly anymore.
   const CREW_CAST = { default: 'Atlas', coder: 'Byte', researcher: 'Nova', sysop: 'Sentry', writer: 'Quill' };
   const CREW_NAMES = ['Atlas', 'Byte', 'Nova', 'Sentry', 'Quill'];
 
@@ -298,18 +302,27 @@
     return CREW_CAST[roleKey(a.def)] || CREW_NAMES[i % CREW_NAMES.length];
   }
 
+  // Per-agent AvatarHandle bookkeeping: which handle (and therefore which
+  // Crew-cache references) an agent's current look holds. Set on every
+  // successful apply; released on swap. (Kept here — the composition root —
+  // so OL.agents stays free of loader knowledge.)
+  const crewHandles = new WeakMap();
+
   function loadCrew() {
-    if (!window.Crew) return;
+    if (!window.AvatarBuilder) return;
     // Wait for the crew config (file assignments + catalog) so a seeded
     // assignment is honoured on the FIRST pass, not just after a reload.
     crewReady.then(() => {
       const want = {};
       agents.forEach((a, i) => { want[crewNameFor(a, i)] = true; });
       Object.keys(want).forEach(name => {
-        window.Crew.load(CREW_DIR + name + '.json').then(model => {
+        window.AvatarBuilder.build({ base: name }).then(handle => {
           agents.forEach((a, i) => {
             const target = crewNameFor(a, i);
-            if (target === name && !a.crew && applyCrewModel(a, model, name)) window.Crew.retain(model);
+            if (target === name && !a.crew && applyCrewModel(a, handle.model, name)) {
+              handle.retain();
+              crewHandles.set(a, handle);
+            }
           });
         }).catch(err => console.warn('[crew] ' + name + ' failed to load:', err && err.message));
       });
@@ -317,19 +330,21 @@
   }
 
   // Live swap after a dropdown change (crew-selection card): re-resolve the
-  // agent's model from the (already saved) assignment and re-apply it. No-op
-  // when the agent already shows the resolved model.
+  // agent's look from the (already saved) assignment and re-apply it through
+  // the AvatarBuilder seam. No-op when the agent already shows the resolved
+  // look.
   function applyAgentCrew(agent) {
-    if (!agent || !window.Crew) return;
+    if (!agent || !window.AvatarBuilder) return;
     const i = agents.indexOf(agent);
     const name = crewNameFor(agent, i < 0 ? 0 : i);
     if (agent.crew && agent.crewModelName === name) return;
-    const prev = agent.crewModel;
-    window.Crew.load(CREW_DIR + name + '.json').then(model => {
-      if (!applyCrewModel(agent, model, name)) return;
-      if (prev === model) return;
-      window.Crew.retain(model);
-      if (prev) window.Crew.release(prev);
+    const prevHandle = crewHandles.get(agent) || null;
+    window.AvatarBuilder.build({ base: name }).then(handle => {
+      if (!applyCrewModel(agent, handle.model, name)) return;
+      if (prevHandle && prevHandle.model === handle.model) return;
+      handle.retain();
+      if (prevHandle) prevHandle.release();
+      crewHandles.set(agent, handle);
     }).catch(err => console.warn('[crew] ' + name + ' failed to load:', err && err.message));
   }
 

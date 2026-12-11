@@ -17,6 +17,8 @@
  * - crew selection: mapping schema, catalog-driven picker, resolution order +
  *   persistence guards (section 11) and foundry-original provenance guard
  *   (section 12)
+ * - avatar-builder seam: build(look) -> handle, single Crew.load call site,
+ *   warn-once reserved look keys, builder registry (section 32, t_d3ca6e34)
  * - camera drag-unfollow: user camera input cancels agent follow, selection
  *   paths keep arming it (ticket t_d4dfeb5d, section 13)
  * - minimum separation: goal exclusivity + per-frame separation pass wiring
@@ -2210,15 +2212,19 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       /m\.map && m\.map\.dispose/.test(crsrc) && /m\.dispose\(\)/.test(crsrc))
     ok('Crew disposal frees geometry, material and texture (the GLB payload)')
   else bad('disposeModel must dispose geometry + material + map')
-  // (h) app.js: applied crew models are retained; swaps release the previous model
+  // (h) app.js: applied looks are retained through the AvatarBuilder seam;
+  //     swaps release the previous handle (t_d3ca6e34 — the seam owns the
+  //     Crew ref-counting; app.js only tracks which handle an agent wears)
   const asrc3 = readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8')
-  if (/if \(target === name && !a\.crew && applyCrewModel\(a, model, name\)\) window\.Crew\.retain\(model\)/.test(asrc3))
-    ok('loadCrew retains each model it applies to an agent')
-  else bad('loadCrew must window.Crew.retain(model) on every successful apply')
-  if (/const prev = agent\.crewModel/.test(asrc3) && /if \(prev === model\) return;/.test(asrc3) &&
-      /window\.Crew\.retain\(model\);\s*\n\s*if \(prev\) window\.Crew\.release\(prev\)/.test(asrc3))
-    ok('applyAgentCrew retains the new model and releases the previous one on a swap')
-  else bad('applyAgentCrew must retain the applied model and release the previous crewModel')
+  if (/window\.AvatarBuilder\.build\(\{ base: name \}\)/.test(asrc3) &&
+      /if \(target === name && !a\.crew && applyCrewModel\(a, handle\.model, name\)\) \{\s*\n\s*handle\.retain\(\);\s*\n\s*crewHandles\.set\(a, handle\);/.test(asrc3))
+    ok('loadCrew builds each look through AvatarBuilder and retains every handle it applies')
+  else bad('loadCrew must AvatarBuilder.build({base:name}) + handle.retain() + crewHandles.set() on every successful apply')
+  if (/const prevHandle = crewHandles\.get\(agent\)/.test(asrc3) &&
+      /if \(prevHandle && prevHandle\.model === handle\.model\) return;/.test(asrc3) &&
+      /handle\.retain\(\);\s*\n\s*if \(prevHandle\) prevHandle\.release\(\);\s*\n\s*crewHandles\.set\(agent, handle\)/.test(asrc3))
+    ok('applyAgentCrew retains the new handle and releases the previous one on a swap')
+  else bad('applyAgentCrew must retain the applied handle and release the previous handle via crewHandles')
   // (i) world.js: furniture removal disposes the item's instance resources
   const wsrc = readFileSync(P(`${PKG}/dashboard/web/world.js`), 'utf8')
   const mRFG = wsrc.match(/function removeFurnitureGroup\(id\) \{[\s\S]*?\n  \}/)
@@ -2542,6 +2548,77 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
     if (/walkTo: \(name, dest\) => \{/.test(src) && /interactableById\(Number\(dest\.itemId\)\) \|\| itemById\(Number\(dest\.itemId\)\)/.test(src))
       ok('__hermes exposes a walkTo QA hook resolving cell or {itemId} targets')
     else bad('__hermes must expose walkTo(name, dest) resolving {itemId} via interactableById/itemById')
+  }
+}
+
+// 35) AvatarBuilder seam (t_d3ca6e34) — appearance construction behind one
+//     interface. avatar-builder.js (window.AvatarBuilder) owns build(look) ->
+//     AvatarHandle with retain/release/dispose lifetime; the first
+//     implementation (MonolithicGLBAvatarBuilder) wraps the existing Crew.load
+//     path unchanged, so no call site loads a GLB directly anymore. The look
+//     config (v1) expresses only WHICH predefined look (`base`); reserved keys
+//     (palette/attachments/build/kind) are warn-once-ignored so a future
+//     part-based builder can slot in via register/use without call-site edits.
+{
+  const abF = `${PKG}/dashboard/web/avatar-builder.js`
+  if (!existsSync(P(abF))) bad(`missing ${abF} (the AvatarBuilder seam)`)
+  else {
+    const absrc = readFileSync(P(abF), 'utf8')
+    // seam interface: build + builder registry + handle lifecycle
+    for (const [needle, label] of [
+      ['function normalizeLook', 'normalizeLook (v1 look config: base only)'],
+      ['var RESERVED_LOOK_KEYS', 'reserved look keys (palette/attachments/build/kind)'],
+      ['var MonolithicGLBAvatarBuilder', 'MonolithicGLBAvatarBuilder (wraps the existing load path)'],
+      ['function makeHandle', 'makeHandle (AvatarHandle: retain/release/dispose)'],
+      ['function register', 'register (builder slot-in)'],
+      ['global.AvatarBuilder = {', 'window.AvatarBuilder export'],
+    ]) {
+      if (absrc.includes(needle)) ok(`avatar-builder.js defines ${label}`)
+      else bad(`avatar-builder.js missing ${label}`)
+    }
+    if (/retain: function \(\) \{ refs\+\+; return global\.Crew\.retain\(model\); \}/.test(absrc) &&
+        /dispose: function \(\) \{\s*\n\s*while \(refs > 0\) \{ refs--; global\.Crew\.release\(model\); \}/.test(absrc))
+      ok('the handle tracks its own refs: retain delegates to Crew, dispose destroys all of them')
+    else bad('AvatarHandle must retain via Crew.retain and dispose by releasing every ref it holds')
+    if (/var CREW_DIR = 'assets\/crew\/';/.test(absrc) && /global\.Crew\.load\(url\)/.test(absrc))
+      ok('the monolithic builder owns the assets/crew/ URL convention and the single Crew.load call')
+    else bad('MonolithicGLBAvatarBuilder must own CREW_DIR + Crew.load (the URL knowledge moved out of app.js)')
+    // the seam is DOCUMENTED: header explains the interface + modular implementation
+    if (/THE SEAM INTERFACE/.test(absrc) && /HOW A MODULAR BUILDER WOULD IMPLEMENT THE SEAM/.test(absrc))
+      ok('the seam interface carries the doc block (interface + how a modular builder implements it)')
+    else bad('avatar-builder.js must document the seam interface and the modular-builder implementation path')
+  }
+  // index.html: the seam loads after crew.js (it wraps Crew) and before app.js
+  {
+    const ih2 = readFileSync(P(`${PKG}/dashboard/web/index.html`), 'utf8')
+    const iCrew = ih2.indexOf('src="crew.js"')
+    const iAb = ih2.indexOf('src="avatar-builder.js"')
+    const iApp2 = ih2.indexOf('src="app.js"')
+    if (iCrew > -1 && iAb > iCrew && iApp2 > iAb) ok('index.html loads avatar-builder.js after crew.js and before app.js')
+    else bad('index.html must load avatar-builder.js after crew.js (wraps Crew) and before app.js (uses the seam)')
+  }
+  // NO call site loads a GLB directly: with comments stripped, Crew.load( may
+  // appear in exactly ONE file — avatar-builder.js (crew.js only DEFINES it;
+  // its doc comment mentions the name, hence the comment strip).
+  {
+    const webDir = P('dashboard/web')
+    const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\\])\/\/[^\n]*/g, '$1')
+    const offenders = []
+    for (const f of readdirSync(webDir).filter((n) => n.endsWith('.js'))) {
+      const code = stripComments(readFileSync(join(webDir, f), 'utf8'))
+      if (/Crew\.load\(/.test(code) && f !== 'avatar-builder.js') offenders.push(f)
+    }
+    if (!offenders.length) ok('no call site loads a GLB directly — Crew.load lives only in avatar-builder.js (crew.js defines the loader)')
+    else bad(`these files still call Crew.load directly: [${offenders.join(', ')}] — route them through AvatarBuilder`)
+    // app.js keeps no crew URL construction of its own (the catalog manifest
+    // fetch is config, not a GLB load, and stays)
+    const appSrc2 = stripComments(readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8'))
+    if (!/CREW_DIR/.test(appSrc2) && !/assets\/crew\/' \+/.test(appSrc2))
+      ok('app.js no longer constructs crew GLB URLs (CREW_DIR moved into the seam)')
+    else bad('app.js must not build assets/crew/ GLB URLs anymore (AvatarBuilder owns the convention)')
+    if (/window\.AvatarBuilder\.build\(\{ base: name \}\)/.test(appSrc2))
+      ok('app.js routes both load paths (boot batch + live swap) through AvatarBuilder.build({base})')
+    else bad('app.js loadCrew/applyAgentCrew must call window.AvatarBuilder.build({ base: name })')
   }
 }
 
