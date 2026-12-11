@@ -342,6 +342,13 @@ OL.pathfinding = (function () {
     separateAgents: separateAgents,
     Separation: Separation,
     adjacentCells: adjacentCells,
+    // t_b035f4c6 (walk-to command): footprint-aware approach-cell resolution,
+    // exported so OL.agents.walkTo can target entity-referenceable objects
+    // (the same convention findPathToTarget uses) without duplicating logic.
+    adjacentCellsToTarget: adjacentCellsToTarget,
+    targetCells: targetCells,
+    get gridW() { return GRID_W; },
+    get gridH() { return GRID_H; },
     findPathToTarget: findPathToTarget,
   };
 })();

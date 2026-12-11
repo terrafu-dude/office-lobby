@@ -435,6 +435,20 @@ OL.agents = (function () {
 
   function arriveAtGoal(agent, goal) {
     goal = goal || { kind: 'rest', id: 'idle', label: 'idle' };
+    if (goal.kind === 'walk') {
+      // User-directed walk-to arrived (t_b035f4c6): the destination was a
+      // place, not an interaction — clear the walk bookkeeping (so the
+      // walking state is observably gone) and hand the agent back to normal
+      // goal selection (idle → startWalk on its timer).
+      agent.walkGoal = null;
+      agent.path = [];
+      agent.pathIndex = 0;
+      agent.intent = null;
+      agent.interactTarget = null;
+      setBehavior(agent, 'idle');
+      agent.stateTimer = 0.6 + Math.random() * 1.2;
+      return;
+    }
     agent.intent = goal;
     agent.interactTarget = { id: goal.id, label: goal.label };
     if (goal.kind === 'seat') {
@@ -489,6 +503,121 @@ OL.agents = (function () {
       agent.intent = goal;
       agent.interactTarget = { id: goal.id, label: goal.label };
     }
+  }
+
+  // ---------- Walk-to command (t_b035f4c6: user-directed movement) ----------
+  // Stand an agent down from any directed movement: release a tool claim it
+  // holds (a user command supersedes tool routing — G8 — so the instance is
+  // given back, never stranded), drop the seat snap, and clear the walk
+  // bookkeeping (pendingGoal + path + goal + intent).
+  function standDownFromWalk(agent) {
+    if (agent.toolInst) releaseToolClaim(agent, true);
+    OL.seats.releaseSeatSnap(agent);
+    agent.pendingGoal = null;
+    agent.path = [];
+    agent.pathIndex = 0;
+    agent.walkGoal = null;
+    agent.intent = null;
+    agent.interactTarget = null;
+  }
+
+  // Direct an agent to a place: a {cx, cz} cell (the shape the A* module
+  // expects) or an entity-referenceable target (a layout item / interactable
+  // with a `cells` footprint — the T2.3 convention; the walk lands on the
+  // nearest reachable cell ADJACENT to it). Blocked-cell clicks resolve to an
+  // adjacent approach cell, so clicking furniture paths next to it.
+  //
+  // The agent transitions into the registered walking state via the behavior
+  // registry (AgentBehavior.roam → state 'walking'); the goal carries
+  // kind:'walk' so arrival dispatches through arriveAtGoal's walk branch,
+  // which clears the goal and hands the agent back to normal goal selection.
+  //
+  // Failure contract: unreachable / claimed / off-grid destinations return
+  // {ok:false, reason} and leave the agent in its PRIOR state — no ad-hoc
+  // flags, no retries, no silent degrade. Pathing is strict A* (findPath, no
+  // fallbackPath): a user command either reaches the place or fails cleanly;
+  // the nearest-reachable degrade stays reserved for autonomous repath
+  // (repathAgent) where the goal was system-chosen.
+  //
+  // Exclusion rules respected while walking: the destination is validated
+  // against the Separation claim registry (a cell another agent holds or
+  // walks toward as its goal is refused — the same goal-exclusivity rule
+  // seatCellFor/nearestFreeUnclaimed apply), and the per-frame separation
+  // pass (separateAgents) keeps applying to the walker untouched.
+  function walkTo(agent, destination) {
+    if (!agent || typeof agent.cx !== 'number' || !agent.mesh) return { ok: false, reason: 'invalid-agent' };
+    if (!destination) return { ok: false, reason: 'no-destination' };
+    // Seated agents are anchored to their chair: stand up through the seats
+    // module's established seam (releases the snap, clears intent), then walk.
+    if (agent.state === 'seated') OL.seats.standUpOnSeatLoss(agent);
+
+    // 1) Resolve the destination to concrete walkable candidate cells.
+    let candidates = [];
+    let goalId = null, goalLabel = '';
+    if (Array.isArray(destination.cells) || destination.cx === undefined) {
+      // Entity-referenceable target: approach cells around its footprint,
+      // nearest to the agent first (Chebyshev).
+      goalId = destination.id != null ? destination.id : null;
+      goalLabel = destination.label || 'target';
+      candidates = OL.pathfinding.adjacentCellsToTarget(destination)
+        .slice()
+        .sort((a, b) => Math.max(Math.abs(a.cx - agent.cx), Math.abs(a.cz - agent.cz)) -
+                        Math.max(Math.abs(b.cx - agent.cx), Math.abs(b.cz - agent.cz)));
+    } else {
+      const cx = destination.cx, cz = destination.cz;
+      if (cx < 0 || cz < 0 || cx >= OL.pathfinding.gridW || cz >= OL.pathfinding.gridH) {
+        return { ok: false, reason: 'offgrid' };
+      }
+      goalLabel = 'the marked spot';
+      if (isBlocked(cx, cz)) {
+        // Furniture/wall cell: path to the nearest walkable cell next to it.
+        candidates = OL.pathfinding.adjacentCells(cx, cz);
+      } else {
+        candidates = [{ cx, cz }];
+      }
+    }
+    if (!candidates.length) return { ok: false, reason: 'unreachable' };
+
+    // 2) Goal exclusivity: refuse a cell another agent holds (current cell or
+    //    walk goal) — the claim registry is the single source for this.
+    const open = candidates.filter(c => !OL.pathfinding.cellClaimed(c.cx, c.cz, agent));
+    if (!open.length) return { ok: false, reason: 'claimed' };
+
+    // 3) Strict A* to the nearest unclaimed candidate (no fallbackPath).
+    let path = null, dest = null;
+    for (const c of open) {
+      const p = OL.pathfinding.findPath({ cx: agent.cx, cz: agent.cz }, c);
+      if (p && p.length) { path = p; dest = c; break; }
+    }
+    if (!path) return { ok: false, reason: 'unreachable' };
+
+    // 4) Already standing on an approach cell: nothing to walk. If the agent
+    //    is mid-walk toward somewhere else, this cancels the walk instead
+    //    (interruption): stand down, snap back onto the recorded cell, idle.
+    if (path.length < 2) {
+      if (agent.state === 'walking') {
+        standDownFromWalk(agent);
+        const w = cellToWorld(agent.cx, agent.cz);
+        agent.mesh.position.x = w.x;
+        agent.mesh.position.z = w.z;
+        setBehavior(agent, 'idle');
+        agent.stateTimer = 0.6 + Math.random() * 1.2;
+      }
+      return { ok: true, arrived: true };
+    }
+
+    // 5) Install the walk: the registered walking state via the behavior
+    //    registry (setBehavior → roam → state 'walking'). Releasing any held
+    //    tool claim happens first (stand-down), so a retarget mid-tool-route
+    //    never strands the instance claim.
+    standDownFromWalk(agent);
+    agent.path = path;
+    agent.pathIndex = 1;               // path includes the start cell
+    agent.walkGoal = { cx: dest.cx, cz: dest.cz, id: goalId, label: goalLabel, kind: 'walk' };
+    agent.navVersion = OL.pathfinding.navVersion;
+    agent.intent = { kind: 'walk', cx: dest.cx, cz: dest.cz, id: goalId, label: goalLabel };
+    setBehavior(agent, 'roam');
+    return { ok: true, dest: { cx: dest.cx, cz: dest.cz }, path: path };
   }
 
   const AgentBehavior = {
@@ -730,6 +859,7 @@ OL.agents = (function () {
     intentFor,
     arriveAtGoal,
     startWalk,
+    walkTo,
     updateAgent,
     ambientChat,
     AgentBehavior,
