@@ -297,8 +297,9 @@ OL.ui = (function () {
     return window.OfficeObjects.list().filter((i) => i.key === key).length;
   }
 
-  // Union of tools observed via tool.start this session and tools bound
-  // anywhere in the draft — the dropdown source (card F scope item 2).
+  // Union of tools observed via tool.start this session, tools bound anywhere
+  // in the draft, and tools bound to user-created types (their own namespace —
+  // the dropdown resolves from the whole catalog, not just the built-in draft).
   function observedToolOptions() {
     const set = new Set(seenTools());
     const objs = (objectsDraft && objectsDraft.objects) || {};
@@ -306,6 +307,14 @@ OL.ui = (function () {
       const tools = objs[k] && objs[k].tools;
       if (Array.isArray(tools)) tools.forEach((t) => set.add(t));
     });
+    const OO = window.OfficeObjects;
+    if (OO && typeof OO.userTypes === 'function') {
+      const uobjs = (OO.userTypes().objects) || {};
+      Object.keys(uobjs).forEach((k) => {
+        const tools = uobjs[k] && uobjs[k].tools;
+        if (Array.isArray(tools)) tools.forEach((t) => set.add(t));
+      });
+    }
     return Array.from(set).sort();
   }
 
@@ -542,7 +551,12 @@ OL.ui = (function () {
     // state recipes
     const states = document.createElement('div');
     states.className = 'obj-states';
-    OBJ_STATES.forEach((s) => states.appendChild(buildObjStateRow(key, s)));
+    // state recipes — one row per DECLARED state (catalog-driven: v2 and
+    // user recipes are not forced onto the legacy closed triple). Objects
+    // with no declared states fall back to auto-creating the legacy three.
+    const declaredStates = Object.keys(((objectsDraft.objects[key] || {}).states) || {});
+    const stateRows = declaredStates.length ? declaredStates : OBJ_STATES;
+    stateRows.forEach((s) => states.appendChild(buildObjStateRow(key, s)));
     card.appendChild(states);
 
     // per-object revert

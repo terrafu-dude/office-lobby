@@ -40,6 +40,11 @@
  * - agents module: agents.js (OL.agents) owns agent lifecycle / movement /
  *   poses / role palette / name labels; loads after seats+bubbles, before
  *   app.js; app.js keeps only the wiring (section 20, t_6c25ea5a)
+ * - user-created object types: the catalog is the only type vocabulary —
+ *   objects.js owns the user namespace (own storage key, origin marker, CRUD
+ *   + save-time validation) and the data-driven tool-routing resolver; the
+ *   routing path resolves target/release states from the recipe (section 32,
+ *   t_3d47e4ef)
  *
  * Usage: node tests/check.mjs
  */
@@ -2268,6 +2273,84 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
       ok('the label fade ramp is shared (fadeOp) by both collectors and the anchor cull')
     else bad('collectLabel + collectBubbles must share the fade ramp via fadeOp(d) (got ' + nFade + ' call sites)')
   }
+}
+
+// 32) User-created object types (t_3d47e4ef): the merged catalog is the only
+//     type vocabulary. objects.js owns the user namespace (own localStorage
+//     key, origin marker on every record, CRUD + save-time validation, built-ins
+//     never clobbered) and the data-driven tool-routing resolver; the routing
+//     path resolves target/release states from the recipe instead of hardcoded
+//     names; the editor's tool dropdown resolves from the whole catalog.
+{
+  const osrc = readFileSync(P(`${PKG}/dashboard/web/objects.js`), 'utf8')
+  const asrc = readFileSync(P(`${PKG}/dashboard/web/app.js`), 'utf8')
+  const gsrc = readFileSync(P(`${PKG}/dashboard/web/agents.js`), 'utf8')
+  const uisrc = readFileSync(P(`${PKG}/dashboard/web/ui.js`), 'utf8')
+  // (a) the user-type catalog surface is exported on window.OfficeObjects
+  const mExp = osrc.match(/window\.OfficeObjects = \{([\s\S]*?)\n  \};/)
+  if (!mExp) bad('objects.js must export window.OfficeObjects')
+  else {
+    const need = ['routeStateForTool,', 'userTypeKey:', 'userTypeKeys,', 'userTypeDef,',
+      'userTypes,', 'validateUserType,', 'createUserType,', 'duplicateUserType,',
+      'updateUserType,', 'deleteUserType,']
+    const missing = need.filter((s) => !mExp[1].includes(s))
+    if (!missing.length) ok('objects.js exports the user-type catalog surface (CRUD + validation + routing resolver)')
+    else bad('objects.js is missing user-type exports: ' + missing.join(', '))
+  }
+  // (b) own namespace + origin marker (built-ins are a separate namespace)
+  if (/const userTypesNamespace =/.test(osrc) && /origin: \(origin === 'user'\) \? 'user' : 'builtin'/.test(osrc))
+    ok('user types live in their own namespace with an origin marker on every record')
+  else bad('objects.js must define userTypesNamespace and mark user records origin:"user"')
+  // (c) save-time validation: unique id / ≥1 state / frame refs / tool links
+  const mVal = osrc.match(/function validateUserType\(key, def, opts\) \{[\s\S]*?\n  \}/)
+  if (!mVal) bad('objects.js must define validateUserType(key, def, opts)')
+  else {
+    const vbody = mVal[0]
+    if (/built-ins are never clobbered/.test(vbody) && /at least one state/.test(vbody)
+        && /frameCycle/.test(vbody) && /non-empty strings/.test(vbody) && /declared state/.test(vbody))
+      ok('validateUserType enforces unique id, ≥1 state, valid frame refs and valid tool links')
+    else bad('validateUserType must check id uniqueness, ≥1 state, frame refs and tool links')
+  }
+  // (d) every write path validates first (create/update share applyUserChange)
+  const mApply = osrc.match(/function applyUserChange\(key, def, opts\) \{[\s\S]*?\n  \}/)
+  if (mApply && /const v = validateUserType\(key, def, opts\);/.test(mApply[0])
+      && /function createUserType\(key, def\) \{ return applyUserChange\(key, def, null\); \}/.test(osrc))
+    ok('create/update go through one validated write path (applyUserChange)')
+  else bad('createUserType/updateUserType must validate through applyUserChange before writing')
+  // (e) built-ins are protected: create rejects collisions, delete refuses
+  //     built-in keys, update refuses non-user keys
+  if (/is a built-in object type — built-ins are never clobbered/.test(osrc)
+      && /is a built-in object type — built-ins are not deletable here/.test(osrc)
+      && /only user types can be updated/.test(osrc)
+      && /only user types can be duplicated/.test(osrc))
+    ok('built-ins are protected: collisions refused, delete/update/duplicate refuse built-in keys')
+  else bad('user CRUD must refuse built-in keys (create collision, delete, update, duplicate)')
+  // (f) CRUD re-merges + re-matches instances (a user type is live immediately;
+  //     a deleted type leaves no dangling instance state)
+  const nMerge = osrc.split('mergeConfigs();').length - 1
+  const nRematch = osrc.split('rematchInstances();').length - 1
+  if (nMerge >= 4 && nRematch >= 3)
+    ok('every user CRUD path re-merges the catalog and re-matches instances')
+  else bad(`user CRUD paths must mergeConfigs() + rematchInstances() (got ${nMerge}/${nRematch} call sites)`)
+  // (g) app.js release returns to the object's DEFAULT state, not a hardcoded
+  //     'idle' (user types release to their initialState)
+  const mRTC = asrc.match(/function releaseToolClaim\(agent, toIdle\) \{[\s\S]*?\n  \}/)
+  if (mRTC && /objectInteraction\.defaultState\(t\.id\)/.test(mRTC[0]) && !/setState\(t\.id, 'idle'\)/.test(mRTC[0]))
+    ok('releaseToolClaim returns to the recipe default state (ObjectInteraction.defaultState)')
+  else bad('releaseToolClaim must use objectInteraction.defaultState(t.id), not a hardcoded state')
+  // (h) the routing paths resolve the target state from data (seated + walk)
+  if (/routeStateForTool\(id, d\.tool\)/.test(asrc) && /routeStateForTool\(goal\.id, agent\.toolInst\.tool\)/.test(gsrc))
+    ok('routeToolStart (seated) and the walk-arrival path resolve the target state via routeStateForTool')
+  else bad('tool routing must resolve the target state via routeStateForTool (app.js + agents.js)')
+  // (i) the one-shot auto-advance never lands on an undeclared state
+  if (/if \(stateAvailable\(inst, 'active'\)\) enterState\(inst, 'active'\);/.test(osrc))
+    ok('tick() one-shot auto-advance is guarded by stateAvailable (no undeclared states)')
+  else bad("tick() must guard the interacting→active advance with stateAvailable(inst, 'active')")
+  // (j) pickers resolve from the whole catalog: the tool dropdown includes
+  //     user-type tool links; the editor builds one state row per declared state
+  if (/OO\.userTypes\(\)/.test(uisrc) && /declaredStates\.length \? declaredStates : OBJ_STATES/.test(uisrc))
+    ok('ui.js resolves tool dropdown + state rows from the whole catalog (not the built-in draft only)')
+  else bad('ui.js must include user-type tools in the dropdown and iterate declared states in the editor')
 }
 
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }

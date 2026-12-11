@@ -526,7 +526,14 @@ OL.agents = (function () {
           agent.stateTimer = 30 + Math.random() * 30;
           agent.task = goal.label || 'using tool';
           if (window.OfficeObjects && goal.id != null && window.OfficeObjects.stateOf(goal.id) != null) {
-            window.OfficeObjects.setState(goal.id, 'interacting');
+            // data-driven target state — same resolution as the seated path
+            // (declared tool edges → legacy 'interacting' → first non-default
+            // state); the tool name comes from the claim record routeToolStart
+            // set up before the walk.
+            let target = (window.OfficeObjects.routeStateForTool && agent.toolInst)
+              ? window.OfficeObjects.routeStateForTool(goal.id, agent.toolInst.tool) : null;
+            if (target == null) target = 'interacting'; // defensive: legacy machine
+            window.OfficeObjects.setState(goal.id, target);
           }
           OL.bubbles.setBubble(agent, '▸ ' + (goal.label || 'tool'), 'tool', 3);
           return;

@@ -827,7 +827,11 @@
     agent.toolInst = null;
     if (objectInteraction) objectInteraction.release(t.id, agent.def.name);
     if (toIdle && window.OfficeObjects && window.OfficeObjects.stateOf(t.id) != null) {
-      window.OfficeObjects.setState(t.id, 'idle');
+      // return to the object's DEFAULT state (data-driven: v1 configs → 'idle',
+      // user types → their initialState — no hardcoded state name here)
+      const target = (objectInteraction && objectInteraction.defaultState)
+        ? objectInteraction.defaultState(t.id) : null;
+      window.OfficeObjects.setState(t.id, target || 'idle');
     }
   }
 
@@ -859,7 +863,14 @@
     // Seated at the bound desk: stay seated, drive the object only.
     if (seatedAtInstance(a, id)) {
       a.toolInst = { id, tool: d.tool, label, moved: false };
-      if (window.OfficeObjects.stateOf(id) != null) window.OfficeObjects.setState(id, 'interacting');
+      if (window.OfficeObjects.stateOf(id) != null) {
+        // data-driven target state (declared tool edges → legacy 'interacting'
+        // → first non-default state); no hardcoded state name
+        let target = window.OfficeObjects.routeStateForTool
+          ? window.OfficeObjects.routeStateForTool(id, d.tool) : null;
+        if (target == null) target = 'interacting'; // defensive: legacy machine
+        window.OfficeObjects.setState(id, target);
+      }
       a.task = label;
       return true;
     }
