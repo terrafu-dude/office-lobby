@@ -186,13 +186,16 @@ OL.ui = (function () {
     try { return localStorage.getItem(OBJ_CFG_KEY) !== null; } catch (e) { return false; }
   }
 
-  // Mirrors tests/check.mjs section 5 (+ the section 7 screen-coverage rule).
+  // Mirrors tests/check.mjs section 5 (+ section 7 screen-coverage rule),
+  // extended for schema v2 states-as-data (t_f63e202a): v1 keeps the closed
+  // three-state rules exactly; v2 allows an OPEN named states map plus
+  // initialState / frameCycles / transitions / per-state frame data.
   // Returns { ok, errors } — Apply is blocked while errors is non-empty.
   function validateObjectConfig(cfg) {
     const errors = [];
     const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
     if (!isObj(cfg)) return { ok: false, errors: ['config is not an object'] };
-    if (cfg.version !== 1) errors.push('version must be 1');
+    if (cfg.version !== 1 && cfg.version !== 2) errors.push('version must be 1 or 2');
     if (!isObj(cfg.objects)) return { ok: false, errors: errors.concat(['objects missing or not an object']) };
     const keys = Object.keys(cfg.objects);
     if (!keys.length) errors.push('objects is empty');
@@ -209,21 +212,80 @@ OL.ui = (function () {
         errors.push(where + ': tools must be an array of non-empty strings');
       }
       if (!isObj(o.states)) { errors.push(where + ': states missing or not an object'); return; }
-      const badStates = OBJ_STATES.filter((s) => !isObj(o.states[s]));
-      if (badStates.length) errors.push(where + ': states missing/invalid: ' + badStates.join(', '));
-      OBJ_STATES.forEach((s) => {
+      const stateIds = Object.keys(o.states);
+      if (!stateIds.length) errors.push(where + ': states is empty');
+      // v1: the closed three-state vocabulary must be fully covered.
+      if (cfg.version === 1) {
+        const badStates = OBJ_STATES.filter((s) => !isObj(o.states[s]));
+        if (badStates.length) errors.push(where + ': states missing/invalid: ' + badStates.join(', '));
+      }
+      // per-state records: legacy recipe fields + v2 frame data.
+      stateIds.forEach((s) => {
         const v = o.states[s];
-        if (!isObj(v)) return;
+        if (!isObj(v)) { errors.push(where + '.' + s + ': state record is not an object'); return; }
+        if (v.label !== undefined && !(typeof v.label === 'string' && v.label.length)) errors.push(where + '.' + s + ': label must be a non-empty string');
         if (v.anim !== undefined && OBJ_KNOWN_ANIMS.indexOf(v.anim) === -1) errors.push(where + '.' + s + ': unknown anim "' + v.anim + '"');
         if (v.screen !== undefined && OBJ_KNOWN_SCREENS.indexOf(v.screen) === -1) errors.push(where + '.' + s + ': unknown screen "' + v.screen + '"');
         if (v.duration !== undefined && !(typeof v.duration === 'number' && isFinite(v.duration) && v.duration > 0)) {
           errors.push(where + '.' + s + ': duration must be a positive number');
         }
+        if (v.loop !== undefined && typeof v.loop !== 'boolean') errors.push(where + '.' + s + ': loop must be a boolean');
+        if (v.frames !== undefined && !(Array.isArray(v.frames) && v.frames.length && v.frames.every((f) => typeof f === 'string' && f.length))) {
+          errors.push(where + '.' + s + ': frames must be a non-empty array of strings');
+        }
+        if (v.frameCycle !== undefined && !(typeof v.frameCycle === 'string' && v.frameCycle.length)) errors.push(where + '.' + s + ': frameCycle must be a non-empty string');
+        if (v.tickRate !== undefined && !(typeof v.tickRate === 'number' && isFinite(v.tickRate) && v.tickRate > 0)) {
+          errors.push(where + '.' + s + ': tickRate must be a positive number');
+        }
+        if (v.isDefault !== undefined && typeof v.isDefault !== 'boolean') errors.push(where + '.' + s + ': isDefault must be a boolean');
       });
+      // v2 extras: initialState, frameCycles registry, transitions edges.
+      if (cfg.version === 2) {
+        if (o.initialState !== undefined && !(typeof o.initialState === 'string' && stateIds.indexOf(o.initialState) !== -1)) {
+          errors.push(where + ': initialState must name a declared state');
+        }
+        if (o.frameCycles !== undefined) {
+          if (!isObj(o.frameCycles)) errors.push(where + ': frameCycles must be an object');
+          else Object.keys(o.frameCycles).forEach((cn) => {
+            const c = o.frameCycles[cn];
+            const w2 = where + '.frameCycles.' + cn;
+            if (!isObj(c)) { errors.push(w2 + ': not an object'); return; }
+            if (!(Array.isArray(c.frames) && c.frames.length && c.frames.every((f) => typeof f === 'string' && f.length))) {
+              errors.push(w2 + ': frames must be a non-empty array of strings');
+            }
+            if (c.fps !== undefined && !(typeof c.fps === 'number' && isFinite(c.fps) && c.fps > 0)) errors.push(w2 + ': fps must be a positive number');
+            if (c.loop !== undefined && typeof c.loop !== 'boolean') errors.push(w2 + ': loop must be a boolean');
+          });
+        }
+        if (o.transitions !== undefined) {
+          if (!isObj(o.transitions)) errors.push(where + ': transitions must be an object');
+          else Object.keys(o.transitions).forEach((from) => {
+            if (stateIds.indexOf(from) === -1) { errors.push(where + '.transitions.' + from + ': unknown source state'); return; }
+            const val = o.transitions[from];
+            const edges = Array.isArray(val) ? val : [val];
+            edges.forEach((e, i) => {
+              const w2 = where + '.transitions.' + from + (Array.isArray(val) ? '[' + i + ']' : '');
+              if (!isObj(e)) { errors.push(w2 + ': not an object'); return; }
+              if (!(typeof e.to === 'string' && stateIds.indexOf(e.to) !== -1)) errors.push(w2 + ': to must name a declared state');
+              if (e.on !== undefined && !(typeof e.on === 'string' && e.on.length)) errors.push(w2 + ': on must be a non-empty string');
+            });
+          });
+        }
+        // a state referencing a frameCycle must resolve in the registry
+        stateIds.forEach((s) => {
+          const v = o.states[s];
+          if (isObj(v) && typeof v.frameCycle === 'string' &&
+              (!isObj(o.frameCycles) || !o.frameCycles[v.frameCycle])) {
+            errors.push(where + '.' + s + ': frameCycle "' + v.frameCycle + '" is not declared in frameCycles');
+          }
+        });
+      }
       // section 7 rule: a screen declared on ANY state must be declared (and
       // known) on ALL of them — the screen material is per-object, shared.
-      if (OBJ_STATES.some((s) => isObj(o.states[s]) && o.states[s].screen)) {
-        const miss = OBJ_STATES.filter((s) => !(isObj(o.states[s]) && OBJ_KNOWN_SCREENS.indexOf(o.states[s].screen) !== -1));
+      // v1 checks the closed three; v2 checks every declared state.
+      const coverStates = cfg.version === 1 ? OBJ_STATES : stateIds;
+      if (coverStates.some((s) => isObj(o.states[s]) && o.states[s].screen)) {
+        const miss = coverStates.filter((s) => !(isObj(o.states[s]) && OBJ_KNOWN_SCREENS.indexOf(o.states[s].screen) !== -1));
         if (miss.length) errors.push(where + ': screen coverage incomplete — declares a screen but not on ' + miss.join(', '));
       }
     });

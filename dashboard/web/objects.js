@@ -51,6 +51,24 @@
  * rawConfig() / configOverrideKey() back the design-bar Objects editor
  * (app.js renderObjectsPanel).
  *
+ * States-as-data (t_f63e202a, FUTURE-FEATURES §1 prerequisite):
+ *   - object-config.json accepts schema v1 AND v2. v2 makes `states` an OPEN
+ *     named map: any state ids, each a plain-data ObjectState record
+ *     {label, anim, screen, duration, loop, frames, frameCycle, tickRate,
+ *     isDefault}, plus optional `initialState`, a `frameCycles` registry and
+ *     `transitions` edges. v1 configs migrate 1:1 onto the same records
+ *     (idle/interacting/active, `idle` flagged default) — no recipe or save
+ *     file breaks.
+ *   - Frame cycles are DATA: a state carries an ordered frame list (inline
+ *     `frames` or a `frameCycle` registry reference) + loop/tick-rate.
+ *     resolveFrame(key, stateId, elapsedMs) resolves the current frame ref
+ *     (looping cycles wrap, one-shot cycles clamp); tick() accumulates the
+ *     per-instance elapsed time and frameOf(id) reads it. No scene swap yet —
+ *     frame assets land with the voxel-editor card; this is the data layer.
+ *   - ObjectInteraction exposes the state machine as data (states / getState /
+ *     setState / transition / canTransition / defaultState) on top of the
+ *     untouched T2.5 claim/release contract.
+ *
  * Loaded before app.js (see index.html). Plain IIFE, no build step, CC0-1.0.
  */
 (function () {
@@ -70,9 +88,14 @@
   // configured → the scene behaves exactly as it did before this module.
   const DEFAULT_CONFIG = { version: 1, objects: {} };
 
-  const STATES = ['idle', 'interacting', 'active'];
+  // v1's closed vocabulary. Kept ONLY as the legacy vocabulary: v1 configs
+  // migrate onto it 1:1, and instances without a configured object fall back
+  // to the same three-state machine. It is NOT a gate on v2 configs (open
+  // states map) and no object-type list is introduced here.
+  const LEGACY_STATES = ['idle', 'interacting', 'active'];
   const DEFAULT_INTERACTING_DURATION = 1.2;  // seconds; one-shot → active
   const DEFAULT_POSE_DURATION = 1.2;         // seconds; door hinge travel
+  const DEFAULT_FRAME_FPS = 6;               // frame cycles w/o fps/tickRate
   const OPEN_ANGLE = Math.PI / 2;            // ~90° door swing
   const PULSE_PERIOD = 1.1;                  // seconds per pulse cycle
   const PULSE_SCALE_AMP = 0.05;              // ±5% scale
@@ -147,37 +170,203 @@
   const instances = new Map();   // instance id → record
   const warnedAnims = {};        // unknown anim names, warned once each
 
-  // ---------- config (D2: schema v1) ----------
+  // ---------- config (schema v1 legacy + v2 states-as-data) ----------
 
   const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
+  // One ObjectState record — plain serializable data (no functions, no scene
+  // refs). `frames`/`frameCycle`/`tickRate`/`isDefault`/`label` are the v2
+  // states-as-data fields; `anim`/`screen`/`duration`/`loop` are the v1
+  // recipe fields, kept valid in both versions. v1 migration produces the
+  // same record shape, so every consumer reads one vocabulary.
+  function normalizeStateRec(id, src, isDefault) {
+    const s = isPlainObject(src) ? src : {};
+    return {
+      id,
+      label: (typeof s.label === 'string' && s.label.length) ? s.label : id,
+      anim: typeof s.anim === 'string' ? s.anim : 'none',
+      duration: (typeof s.duration === 'number' && s.duration > 0) ? s.duration : null,
+      // loop: true/false when declared, null when unspecified — an
+      // unspecified state inherits the referenced frame cycle's loop flag.
+      loop: (typeof s.loop === 'boolean') ? s.loop : null,
+      // card C: screen mode for this state (off|idle|typing|busy) or null
+      // when absent/unknown — null means "hold the current screen mode".
+      screen: (typeof s.screen === 'string' && SCREEN_MODES[s.screen]) ? s.screen : null,
+      // states-as-data: ordered voxel frame refs. Inline list wins; a
+      // `frameCycle` name resolves through the object's frameCycles registry.
+      frames: (Array.isArray(s.frames) && s.frames.length &&
+               s.frames.every((f) => typeof f === 'string' && f.length))
+        ? s.frames.slice() : null,
+      frameCycle: (typeof s.frameCycle === 'string' && s.frameCycle.length) ? s.frameCycle : null,
+      tickRate: (typeof s.tickRate === 'number' && s.tickRate > 0) ? s.tickRate : null,
+      isDefault: isDefault === true,
+    };
+  }
+
+  // frameCycles registry: { name: { frames: [refs], fps, loop } }. Entries
+  // without a usable frame list are dropped (fail-soft, like the rest).
+  function normalizeFrameCycles(src) {
+    const out = {};
+    if (!isPlainObject(src)) return out;
+    for (const name of Object.keys(src)) {
+      const c = src[name];
+      if (!isPlainObject(c)) continue;
+      const frames = Array.isArray(c.frames)
+        ? c.frames.filter((f) => typeof f === 'string' && f.length) : [];
+      if (!frames.length) continue;
+      out[name] = {
+        frames,
+        fps: (typeof c.fps === 'number' && c.fps > 0) ? c.fps : null,
+        loop: c.loop === true,
+      };
+    }
+    return out;
+  }
+
+  // transitions normalized to { fromState: [ { on: string|null, to: stateId } ] }.
+  // Edges with an unknown source or target state are dropped (fail-soft).
+  function normalizeTransitions(src, states) {
+    const out = {};
+    if (!isPlainObject(src)) return out;
+    for (const from of Object.keys(src)) {
+      if (!states[from]) continue;
+      const val = src[from];
+      const edges = Array.isArray(val) ? val : [val];
+      const kept = [];
+      for (const e of edges) {
+        if (!isPlainObject(e)) continue;
+        if (typeof e.to !== 'string' || !states[e.to]) continue;
+        kept.push({ on: (typeof e.on === 'string' && e.on.length) ? e.on : null, to: e.to });
+      }
+      if (kept.length) out[from] = kept;
+    }
+    return out;
+  }
+
   function normalizeConfig(raw) {
-    if (!isPlainObject(raw) || raw.version !== 1 || !isPlainObject(raw.objects)) return null;
+    if (!isPlainObject(raw) || !isPlainObject(raw.objects)) return null;
+    if (raw.version !== 1 && raw.version !== 2) return null;
+    const v2 = raw.version === 2;
     const objects = {};
     for (const key of Object.keys(raw.objects)) {
       const o = raw.objects[key];
       if (!isPlainObject(o)) continue;
-      const src = isPlainObject(o.states) ? o.states : {};
+      const src = isPlainObject(o.states) ? o.states : null;
       const states = {};
-      for (const st of STATES) {
-        const s = isPlainObject(src[st]) ? src[st] : {};
-        states[st] = {
-          anim: typeof s.anim === 'string' ? s.anim : 'none',
-          duration: (typeof s.duration === 'number' && s.duration > 0) ? s.duration : null,
-          loop: s.loop === true,
-          // card C: screen mode for this state (off|idle|typing|busy) or null
-          // when absent/unknown — null means "hold the current screen mode".
-          screen: (typeof s.screen === 'string' && SCREEN_MODES[s.screen]) ? s.screen : null,
-        };
+      if (v2) {
+        // OPEN named map — any state ids, declaration order preserved.
+        if (src) {
+          for (const st of Object.keys(src)) {
+            if (!isPlainObject(src[st])) continue;
+            states[st] = normalizeStateRec(st, src[st], src[st].isDefault === true);
+          }
+        }
+        if (!Object.keys(states).length) {
+          // Implicit single state → synthesized default (migration rule).
+          states.idle = normalizeStateRec('idle', {}, true);
+        }
+      } else {
+        // v1 migration: 1:1 onto the closed three-state vocabulary; `idle`
+        // is the synthesized default state. Missing state blocks become the
+        // neutral recipe (exactly the pre-v2 normalizeConfig behaviour).
+        for (const st of LEGACY_STATES) {
+          states[st] = normalizeStateRec(st, src ? src[st] : null, st === 'idle');
+        }
+      }
+      const frameCycles = v2 ? normalizeFrameCycles(o.frameCycles) : {};
+      const transitions = v2 ? normalizeTransitions(o.transitions, states) : {};
+      let initialState = (typeof o.initialState === 'string' && o.initialState.length)
+        ? o.initialState : null;
+      if (initialState && !states[initialState]) initialState = null; // unknown → fall back
+      if (!initialState) {
+        // default-state fallback: the isDefault record, else the first
+        // declared state (never a hardcoded vocabulary).
+        for (const st of Object.keys(states)) {
+          if (states[st].isDefault) { initialState = st; break; }
+        }
+        if (!initialState) initialState = Object.keys(states)[0] || null;
       }
       objects[key] = {
         label: typeof o.label === 'string' ? o.label : key,
         match: isPlainObject(o.match) ? o.match : {},
         tools: Array.isArray(o.tools) ? o.tools.filter((t) => typeof t === 'string') : [],
+        initialState,
         states,
+        frameCycles,
+        transitions,
       };
     }
-    return { version: 1, objects };
+    return { version: raw.version, objects };
+  }
+
+  // ---------- states-as-data API ----------
+  // Everything below reads the normalized records only — states and frame
+  // cycles are serializable data, never code branches, and nothing here
+  // hardcodes an object-type or state-name list (LEGACY_STATES is the v1
+  // migration vocabulary / unconfigured-instance fallback only).
+
+  // statesFor(key) — the object's states as an ordered array of ObjectState
+  // records. Empty array for unknown keys. JSON-round-trippable.
+  function statesFor(key) {
+    const o = config.objects[key];
+    if (!o) return [];
+    return Object.keys(o.states).map((id) => o.states[id]);
+  }
+
+  // defaultStateId(key) — where release returns to / what "free" means:
+  // the object's initialState (normalized to the isDefault record, else the
+  // first declared state). Unconfigured objects fall back to the legacy
+  // implicit default 'idle' — identical to the pre-v2 routing gate.
+  function defaultStateId(key) {
+    const o = config.objects[key];
+    if (!o || !o.initialState || !o.states[o.initialState]) return 'idle';
+    return o.initialState;
+  }
+
+  // frameCycleFor(key, stateId) — playback data for a state's frame cycle:
+  // { frames, tickMs, loop } or null. Inline `frames` win; otherwise the
+  // state's `frameCycle` name resolves through the object registry. State
+  // `tickRate` overrides the cycle's fps; DEFAULT_FRAME_FPS when neither.
+  // State `loop` (when declared) overrides the cycle's loop flag.
+  function frameCycleFor(key, stateId) {
+    const o = config.objects[key];
+    if (!o || !o.states[stateId]) return null;
+    const st = o.states[stateId];
+    let frames = st.frames;
+    let cycle = null;
+    if (!frames && st.frameCycle) {
+      cycle = o.frameCycles[st.frameCycle] || null;
+      if (!cycle) return null;
+      frames = cycle.frames;
+    }
+    if (!frames || !frames.length) return null;
+    const fps = (st.tickRate != null) ? st.tickRate
+      : (cycle && cycle.fps != null) ? cycle.fps
+      : DEFAULT_FRAME_FPS;
+    const loop = (st.loop != null) ? st.loop : (cycle ? cycle.loop : false);
+    return { frames, tickMs: 1000 / fps, loop };
+  }
+
+  // resolveFrameIndex(key, stateId, elapsedMs) — which frame of the state's
+  // cycle shows at elapsedMs (ms since state entry). Looping cycles WRAP
+  // (floor(t/tickMs) % n); one-shot cycles clamp to the last frame. null
+  // when the state carries no frames. Pure — same math as the runtime driver.
+  function resolveFrameIndex(key, stateId, elapsedMs) {
+    const c = frameCycleFor(key, stateId);
+    if (!c) return null;
+    const t = (typeof elapsedMs === 'number' && elapsedMs > 0) ? elapsedMs : 0;
+    let i = Math.floor(t / c.tickMs);
+    i = c.loop ? i % c.frames.length : Math.min(i, c.frames.length - 1);
+    return i;
+  }
+
+  // resolveFrame — the frame REFERENCE itself (same resolution as
+  // resolveFrameIndex); null when the state has no frames.
+  function resolveFrame(key, stateId, elapsedMs) {
+    const c = frameCycleFor(key, stateId);
+    if (!c) return null;
+    const i = resolveFrameIndex(key, stateId, elapsedMs);
+    return c.frames[i];
   }
 
   // configure(configObj) — replace the live config. Invalid input is rejected
@@ -186,7 +375,7 @@
   function configure(configObj) {
     const normalized = normalizeConfig(configObj);
     if (!normalized) {
-      console.warn('[objects] configure(): invalid config (need {version:1, objects:{…}}) — kept previous config');
+      console.warn('[objects] configure(): invalid config (need {version:1|2, objects:{…}}) — kept previous config');
       return false;
     }
     config = normalized;
@@ -300,11 +489,76 @@
     },
   };
 
+  // ---------- state machine as data (ObjectInteraction extension) ----------
+  // The T2.5 claim/release contract above is untouched; these members expose
+  // the named-state machine as DATA on top of it: enumerate, read, set and
+  // transition. setState stays a direct set (validates the state exists in
+  // the recipe); transition() additionally validates declared edges — an
+  // object without a `transitions` map is an open model (any declared state
+  // is reachable).
+
+  function statesOfInstance(instanceId) {
+    const inst = instances.get(instanceId);
+    if (!inst) return [];
+    if (inst.key) return statesFor(inst.key);
+    // Unconfigured instance → the synthesized legacy default machine
+    // (implicit single-state migration; `idle` is the default).
+    return LEGACY_STATES.map((id) => normalizeStateRec(id, {}, id === 'idle'));
+  }
+
+  function defaultStateOfInstance(instanceId) {
+    const inst = instances.get(instanceId);
+    return inst ? defaultStateId(inst.key) : null;
+  }
+
+  function stateAvailable(inst, state) {
+    if (typeof state !== 'string' || !state.length) return false;
+    const obj = inst.key ? config.objects[inst.key] : null;
+    if (obj) return !!obj.states[state];
+    return LEGACY_STATES.indexOf(state) !== -1;
+  }
+
+  function transitionAllowed(inst, to) {
+    if (!stateAvailable(inst, to)) return false;
+    const obj = inst.key ? config.objects[inst.key] : null;
+    // No declared edges → open model: any declared state is reachable.
+    if (!obj || !Object.keys(obj.transitions).length) return true;
+    const edges = obj.transitions[inst.state];
+    if (!edges) return false;
+    return edges.some((e) => e.to === to);
+  }
+
+  function canTransition(instanceId, to) {
+    const inst = instances.get(instanceId);
+    return !!inst && transitionAllowed(inst, to);
+  }
+
+  function transitionState(instanceId, to) {
+    const inst = instances.get(instanceId);
+    if (!inst) {
+      console.warn('[objects] transition: unknown instance id ' + instanceId);
+      return false;
+    }
+    if (!transitionAllowed(inst, to)) {
+      console.warn('[objects] transition: "' + inst.state + '" → "' + to + '" is not a declared edge');
+      return false;
+    }
+    enterState(inst, to);
+    return true;
+  }
+
   const ObjectInteraction = {
     claim: claimObject,
     release: releaseObject,
     holderOf: holderOfObject,
     view: claimView,
+    // states-as-data surface (additive — the claim contract above unchanged)
+    states: statesOfInstance,
+    getState: stateOf,
+    setState: setState,
+    transition: transitionState,
+    canTransition: canTransition,
+    defaultState: defaultStateOfInstance,
   };
 
   // ---------- instances ----------
@@ -313,20 +567,29 @@
   // animate; without it the state machine still tracks but recipes no-op.
   function registerInstance(layoutItem, group) {
     if (!layoutItem || layoutItem.id == null) return null;
+    const key = objectKeyForItem(layoutItem);  // object key or null (unconfigured)
+    // Start in the object's DEFAULT state (data-driven: initialState / the
+    // isDefault record / first declared state; v1 configs and unconfigured
+    // instances → 'idle', identical to the pre-v2 behaviour).
+    const startState = defaultStateId(key);
     const inst = {
       id: layoutItem.id,
       item: layoutItem,
       group: group || null,
-      key: objectKeyForItem(layoutItem),  // object key or null (unconfigured)
-      state: 'idle',
+      key,
+      state: startState,
       timer: 0,          // remaining interacting time (auto → active)
       theta: 0,          // current hinge angle from placement
       pose: null,        // active hinge tween
       pulse: null,       // active pulse driver
       screen: null,      // card C: screen driver (attached when the model mesh
                          // lands; see modelReady/tryAttachScreen)
+      fc: null,          // states-as-data: frame-cycle driver { t } — elapsed
+                         // ms in the current state's cycle (null = no frames)
     };
     instances.set(inst.id, inst);
+    // default state carries a frame cycle → start its driver immediately.
+    if (frameCycleFor(key, startState)) inst.fc = { t: 0 };
     // modelReady() may have fired before this registration (cached-mesh path:
     // buildModelItem() adds the mesh synchronously) — it stashed the mesh on
     // the group; attach now.
@@ -370,6 +633,15 @@
     return inst && inst.screen ? inst.screen.mode : null;
   }
 
+  // frameOf(instanceId) — states-as-data: the frame ref the instance's
+  // current state cycle resolves to right now (elapsed time accumulated by
+  // tick()). null when the state carries no frames or the instance is gone.
+  function frameOf(instanceId) {
+    const inst = instances.get(instanceId);
+    if (!inst || !inst.fc) return null;
+    return resolveFrame(inst.key, inst.state, inst.fc.t);
+  }
+
   // ---------- state machine ----------
 
   function setState(instanceId, state) {
@@ -378,8 +650,11 @@
       console.warn('[objects] setState: unknown instance id ' + instanceId);
       return false;
     }
-    if (STATES.indexOf(state) === -1) {
-      console.warn('[objects] setState: invalid state "' + state + '" (idle|interacting|active)');
+    if (!stateAvailable(inst, state)) {
+      const avail = inst.key
+        ? Object.keys(config.objects[inst.key].states).join('|')
+        : LEGACY_STATES.join('|');
+      console.warn('[objects] setState: invalid state "' + state + '" (available: ' + avail + ')');
       return false;
     }
     enterState(inst, state);
@@ -401,6 +676,11 @@
         ? sc.duration
         : DEFAULT_INTERACTING_DURATION;
     }
+
+    // states-as-data: start/stop the frame-cycle driver. tick() accumulates
+    // its elapsed time; frameOf() resolves the current frame ref. No scene
+    // swap yet — frame assets land with the voxel-editor card.
+    inst.fc = frameCycleFor(inst.key, state) ? { t: 0 } : null;
 
     stopPulse(inst);
     playAnim(inst, sc);
@@ -566,7 +846,8 @@
   // unconfigured models keep their own screen art untouched.
   function objectHasScreen(obj) {
     if (!obj || !obj.states) return false;
-    return STATES.some((st) => obj.states[st] && obj.states[st].screen);
+    // Open states map (v2) or the migrated v1 three — same rule either way.
+    return Object.keys(obj.states).some((st) => obj.states[st] && obj.states[st].screen);
   }
 
   // The real model mesh of a group: carries the palette texture (placeholders
@@ -825,6 +1106,9 @@
           enterState(inst, 'active');
         }
       }
+      // states-as-data: accumulate the frame-cycle elapsed time (pure data —
+      // the render swap lands with the voxel-editor card).
+      if (inst.fc) inst.fc.t += dt * 1000;
       if (inst.pose) {
         inst.pose.t += dt;
         applyPose(inst);
@@ -845,10 +1129,13 @@
   // broken by lower id). fromCell: {cx, cz}. null when nothing matches.
   function nearestFreeInstance(objKey, fromCell) {
     if (!objKey || !config.objects[objKey]) return null;
+    // "free" = the object's default state (data-driven; for v1 configs that
+    // is exactly 'idle', so routing behaviour is unchanged).
+    const freeState = defaultStateId(objKey);
     let best = null;
     let bestD = Infinity;
     instances.forEach((inst) => {
-      if (inst.key !== objKey || inst.state !== 'idle') return;
+      if (inst.key !== objKey || inst.state !== freeState) return;
       const cx = inst.item.cx;
       const cz = inst.item.cz;
       if (typeof cx !== 'number' || typeof cz !== 'number') return;
@@ -877,6 +1164,13 @@
     // card C: screen visuals
     modelReady,
     screenOf,
+    // states-as-data (schema v2; v1 migrates onto the same records)
+    statesFor,
+    defaultStateFor: defaultStateId,
+    frameCycleFor,
+    resolveFrame,
+    resolveFrameIndex,
+    frameOf,
     // additive helpers (documented in docs/OBJECTS.md, card B)
     objectKeyForItem,
     labelFor,
