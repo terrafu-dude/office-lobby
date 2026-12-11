@@ -1312,6 +1312,14 @@
       seats: () => Object.assign({}, OL.seats.seats),
       seatOf: (itemId) => seatKeyOf(itemId),
       seatable: (itemId) => isSeatableItem(itemById(Number(itemId))),
+      // persona entity QA hooks (slice A, t_ee0813ee): spawn the user persona
+      // on an exact cell (or the nearest free one) and inspect its occupancy
+      spawnPersona: (def, cell) => OL.agents.spawnPersona(def, cell ? { cell } : null),
+      persona: () => agents.find(a => a.def.persona) || null,
+      personaCell: () => {
+        const p = agents.find(a => a.def.persona);
+        return p ? { cx: p.cx, cz: p.cz } : null;
+      },
       // objects acceptance hook (Objects A): live interactables registry
       interactables: () => OL.world.interactables.map(i => ({ id: i.id, label: i.label, cells: i.cells })),
       openItemInspector,

@@ -55,6 +55,10 @@ OL.seats = (function () {
   }
   function seatKeyOf(itemId) { return seats[String(itemId)] || null; }
   function seatItemForAgent(agent) {
+    // Personas never hold seats: assignment is keyed by ROLE palette key, so
+    // a persona would otherwise inherit its whole role group's chair (spec
+    // persona-walkto, slice A: excluded from seat assignment).
+    if (!agent || !agent.def || agent.def.persona) return null;
     const key = roleKey(agent.def);
     for (const id in seats) if (seats[id] === key) return itemById(Number(id));
     return null;
@@ -63,7 +67,9 @@ OL.seats = (function () {
     const s = String(input == null ? '' : input);
     if (ROLE_COLORS[s]) return s;                       // already a palette key
     const a = agents.find(x => x.def.name === s);
-    return a ? roleKey(a.def) : null;
+    if (!a) return null;
+    if (a.def.persona) return null;                    // personas are not seat holders
+    return roleKey(a.def);
   }
   // Assign `agent` (role key or display name) to the seat at `itemId`.
   // A taken chair moves: the previous holder loses it; the agent's previous

@@ -38,6 +38,11 @@ OL.roster = (function () {
     const have = new Set(agents.map(a => a.def.name));
     let changed = false;
     for (let i = agents.length - 1; i >= 0; i--) {
+      // Personas are not roster members: they survive every roster CHANGED
+      // diff (persona-walkto spec, gap G4) — a roster update must never
+      // despawn the user entity. (A roster profile sharing the persona's
+      // name also won't double-spawn: the persona holds the name in `have`.)
+      if (agents[i].def.persona) continue;
       if (!next.some(d => d.name === agents[i].def.name)) {
         despawnAgent(agents[i]);
         agents.splice(i, 1);
