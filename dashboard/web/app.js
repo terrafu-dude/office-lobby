@@ -244,6 +244,7 @@
   // automatically — no hardcoded option list in the UI.
   const crewReady = (function () {
     loadCrewUserAssignments();
+    loadLookOverlay();   // v2 look documents (t_4e60a3e0) — same overlay pattern, own key
     // Boot re-read (card t_43e5be3f): this fetch resolves BEFORE loadCrew()
     // applies any model (loadCrew gates on crewReady), so the first crew
     // paint already honours the persisted assignments. Missing / malformed /
@@ -302,6 +303,32 @@
     return CREW_CAST[roleKey(a.def)] || CREW_NAMES[i % CREW_NAMES.length];
   }
 
+  // ---------- look layer: composable appearance data (t_4e60a3e0) ----------
+  // Look schema v2 documents (look-schema.js) are the appearance source for
+  // every agent. Persistence lives in look-store.js (window.LookStore); the
+  // per-agent resolution below layers: stored document -> predefined setup
+  // (deterministic first-start migration via LookSchema.setupDoc) -> legacy
+  // base pick override. Fail-soft: an unreadable overlay is never clobbered.
+  LookStore.load();
+  window.addEventListener('pagehide', LookStore.flushSave);
+
+  // Resolve an agent's look document (+ provenance for diagnostics). The
+  // resolution order and the lazy first-start migration (an agent without a
+  // stored v2 document gets its deterministic predefined setup assigned,
+  // queued for persistence, reproduced identically on every later boot)
+  // live in LookStore.resolveLook — this wrapper only feeds it the app-side
+  // inputs (agent key, role, roster index, legacy v1 pick, catalog).
+  function lookForAgent(a, i) {
+    if (!window.LookSchema) return { look: { base: crewNameFor(a, i) }, provenance: 'v1 (LookSchema unavailable)' };
+    return LookStore.resolveLook({
+      key: agentKeyFor(a),
+      role: roleKey(a.def),
+      index: i,
+      legacyPick: crewAssignmentFor(a),
+      catalogNames: crewCatalogNames,
+    });
+  }
+
   // Per-agent AvatarHandle bookkeeping: which handle (and therefore which
   // Crew-cache references) an agent's current look holds. Set on every
   // successful apply; released on swap. (Kept here — the composition root —
@@ -313,39 +340,46 @@
     // Wait for the crew config (file assignments + catalog) so a seeded
     // assignment is honoured on the FIRST pass, not just after a reload.
     crewReady.then(() => {
-      const want = {};
-      agents.forEach((a, i) => { want[crewNameFor(a, i)] = true; });
-      Object.keys(want).forEach(name => {
-        window.AvatarBuilder.build({ base: name }).then(handle => {
-          agents.forEach((a, i) => {
-            const target = crewNameFor(a, i);
-            if (target === name && !a.crew && applyCrewModel(a, handle.model, name)) {
-              handle.retain();
-              crewHandles.set(a, handle);
-            }
-          });
-        }).catch(err => console.warn('[crew] ' + name + ' failed to load:', err && err.message));
+      // One build per agent through the seam (look schema v2 documents).
+      // Crew.load caches by URL and the modular builder dedupes in-flight
+      // loads, so agents sharing a base body load it once. The first
+      // resolution also runs the first-start look migration (a profile
+      // saved before t_4e60a3e0 gets its predefined setup persisted here).
+      agents.forEach((a, i) => {
+        const resolved = lookForAgent(a, i);
+        window.AvatarBuilder.build(resolved.look).then(handle => {
+          if (!a.crew && applyCrewModel(a, handle.model, resolved.look.base)) {
+            a.crewLookSig = window.LookSchema ? LookSchema.serialize(resolved.look) : null;
+            handle.retain();
+            crewHandles.set(a, handle);
+          } else {
+            handle.dispose();   // not installed (agent already has crew) — reclaim
+          }
+        }).catch(err => console.warn('[crew] ' + resolved.look.base + ' failed to load:', err && err.message));
       });
     });
   }
 
   // Live swap after a dropdown change (crew-selection card): re-resolve the
-  // agent's look from the (already saved) assignment and re-apply it through
-  // the AvatarBuilder seam. No-op when the agent already shows the resolved
-  // look.
+  // agent's look and re-apply it through the AvatarBuilder seam. No-op when
+  // the agent already shows the resolved look (same base AND same look
+  // document signature — a v2 field change short of the base, e.g. a hair
+  // color, still re-renders).
   function applyAgentCrew(agent) {
     if (!agent || !window.AvatarBuilder) return;
     const i = agents.indexOf(agent);
-    const name = crewNameFor(agent, i < 0 ? 0 : i);
-    if (agent.crew && agent.crewModelName === name) return;
+    const resolved = lookForAgent(agent, i < 0 ? 0 : i);
+    const sig = window.LookSchema ? LookSchema.serialize(resolved.look) : null;
+    if (agent.crew && agent.crewModelName === resolved.look.base && agent.crewLookSig === sig) return;
     const prevHandle = crewHandles.get(agent) || null;
-    window.AvatarBuilder.build({ base: name }).then(handle => {
-      if (!applyCrewModel(agent, handle.model, name)) return;
-      if (prevHandle && prevHandle.model === handle.model) return;
+    window.AvatarBuilder.build(resolved.look).then(handle => {
+      if (!applyCrewModel(agent, handle.model, resolved.look.base)) { handle.dispose(); return; }
+      if (prevHandle && prevHandle.model === handle.model) { handle.dispose(); return; }
       handle.retain();
       if (prevHandle) prevHandle.release();
       crewHandles.set(agent, handle);
-    }).catch(err => console.warn('[crew] ' + name + ' failed to load:', err && err.message));
+      agent.crewLookSig = sig;
+    }).catch(err => console.warn('[crew] ' + resolved.look.base + ' failed to load:', err && err.message));
   }
 
   // Follow each agent: ring hugs the floor, label floats above the head with a
@@ -1249,6 +1283,19 @@
         crewModelName: a.crewModelName || null,
         crew: !!a.crew,
       })),
+      // Look-layer QA hook (t_4e60a3e0): per agent, the resolved v2 look
+      // document, where it came from (overlay / setup / legacy pick), and
+      // the signature of the look currently rendered.
+      looks: () => agents.map((a, i) => {
+        const r = lookForAgent(a, i);
+        return {
+          name: a.def.name,
+          look: r.look,
+          provenance: r.provenance,
+          renderedSig: a.crewLookSig || null,
+          crewModelName: a.crewModelName || null,
+        };
+      }),
       getBlocked: OL.pathfinding.getBlocked,
       navVersion: () => OL.pathfinding.navVersion,
       findPath,

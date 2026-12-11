@@ -115,3 +115,14 @@ Optional: give a role this model by default by editing `CREW_CAST` in
 
 Everything in this chain is fail-soft: the worst case is the original
 behaviour (role-based cast), never a broken scene.
+
+## Look schema (avatar appearance as data)
+
+Agent appearance is a composable JSON **look document** (version 2) on top
+of the AvatarBuilder seam — hair style/color, accessory list, body
+proportions, base model. Full field meanings, versioning rules, the
+resolution order (look overlay → predefined setup → legacy base pick), the
+first-start migration, and the dev path for changing a look live:
+[`LOOK-SCHEMA.md`](LOOK-SCHEMA.md). Schema module:
+`dashboard/web/look-schema.js`; renderer (modular placeholder parts):
+`dashboard/web/avatar-look-builder.js`.
