@@ -158,9 +158,118 @@ calls, tokens, time-on-task are all derivable from events). Capture these in the
 so stat cards + achievements can be built on top later without re-instrumenting.
 
 ## 8. "Office manager" + achievements
+
+**Status: DEFERRED — BLOCKED on #7; last in the chain.** Do not start implementation. #8 is the
+**last item in the feature chain**: event log (#6) → stats/telemetry layer (#7) → achievements
+(#8). The design stub below is specified so #8 can be picked up immediately once #7 lands.
+Scope stays **feature-level glue only** — no new subsystems; achievements are pure consumers of
+the stats layer.
+
 A tool/process ("office manager") that **recognizes bots and awards achievements** shown on their
 stat pages — e.g. taking the day's scope of work into account: the sales agent who closed the most
 deals gets **"Silver Spoon"** for most phone calls that led to a sale.
+
+### 8.1 Award rule contract
+
+One declarative rule shape, stored as **data** (same posture as §2's rule table: adding an
+achievement is a data edit, no code change):
+
+```js
+{
+  id: "silver-spoon",              // stable rule id; awards reference it
+  name: "Silver Spoon",
+  tier: "silver",                  // bronze | silver | gold — cosmetic only
+  scope: "day",                    // "day" | "all-time" | "run"
+  metric: {                        // read ONLY from the stats layer (#7), never raw events
+    stat: "calls.converted",       // stat key exposed by the stats layer
+    role: "sales",                 // optional: restrict candidates to a role/profile
+    window: "day"                  // aggregation window for the metric
+  },
+  predicate: { kind: "argmax", ties: "share" },   // rank | threshold | argmax
+  threshold: null,                 // kind:"threshold" only — e.g. { stat: "calls.made", gte: 20 }
+  payload: {                       // what the award carries onto the stat page
+    badge: "🥈", label: "Most phone calls that led to a sale (today)",
+    statLink: "calls.converted"    // deep-link to the triggering stat on the stat page
+  }
+}
+```
+
+**Evaluation.** On window close (end of day for `scope: "day"`; incremental for `all-time`), the
+office manager: resolves candidates (agents with `metric.role`, if set) → reads each candidate's
+stat value through the aggregation API → applies the predicate → appends the award to each
+winner's award record. Rules never scan the event log.
+
+**Worked example — Silver Spoon (the ticket case):** over a given day's scope, the sales agent
+with the most phone calls that led to a sale earns "Silver Spoon". That is the rule above
+instantiated: `metric.stat = "calls.converted"` — a stats-layer aggregate derived from event-log
+`call.made` events whose outcome links to a closed deal (§8.5(b)) — scoped to `role: "sales"`,
+`window: "day"`; `predicate: argmax` with `ties: "share"` (a tie shares the badge). The rule
+reads `Stats.aggregate("calls.converted", { role: "sales", window: "day" })` and nothing else.
+
+### 8.2 Stats-layer access + missing-data semantics
+
+- Rules read **only** through the stats layer's aggregation API (#7). No rule touches `EventLog`
+  directly — the layer is the single seam, so stat semantics (window boundaries, role mapping,
+  dedup) are defined once.
+- **Metric unavailable** (unknown stat key, never produced) → rule **skipped + logged**; no award,
+  no error.
+- **Window incomplete** (day not closed, or log coverage starts mid-window) → **no award**.
+  Explicitly: **no zero-value awards** — an agent with 0 recorded calls must not earn "Silver
+  Spoon" by default; `argmax` requires the window closed and at least one candidate with metric
+  value > 0. Partial-window awards are forbidden by design.
+
+### 8.3 Starter achievement catalog
+
+Seeded catalog (8 candidates); each lists its stat dependency and scope:
+
+- **Silver Spoon** (silver · day) — most phone calls that led to a sale (argmax among sales
+  agents). Stat: `calls.converted`.
+- **Closer of the Month** (gold · all-time, month bucket) — most deals closed in the calendar
+  month. Stat: `deals.closed`.
+- **Heavy Dialer** (bronze · day) — ≥ 20 phone calls in a day (threshold). Stat: `calls.made`.
+- **Streak Runner** (silver · day-streak) — 3 consecutive days with ≥ 1 deal closed. Stat:
+  `deals.closed` (streak over daily buckets).
+- **Tool Marathon** (bronze · day) — ≥ 100 tool calls in a day. Stat: `tools.calls` (§7 already
+  derives tool calls from events).
+- **Night Owl** (bronze · day) — most tokens used outside 09:00–17:00. Stat: `tokens.used`
+  bucketed by hour (§7 token stats).
+- **Step Counter** (silver · day) — most steps walked in a day. Stat: `steps.taken` (§7).
+- **All-Around Agent** (gold · all-time) — top-3 composite rank across ≥ 4 stat categories.
+  Stat: composite rank — cut first if #7's API cannot rank composites.
+
+### 8.4 Display surface (bot stat page)
+
+Achievements render on the #7 per-bot stat page as a **badge list**: badge icon + name + award
+date per award; the badge deep-links to the triggering stat (`payload.statLink`) on the same page.
+Minimal data shape the stat page needs per award:
+
+```js
+{ ruleId: "silver-spoon", name: "Silver Spoon", tier: "silver", badge: "🥈",
+  awardedAt: 1796940000000,        // window-close ts, not evaluation ts
+  scope: "day", statLink: "calls.converted" }
+```
+
+Awards are **append-only** per agent (history, never overwritten): the office manager writes them,
+the stat page only reads. No new DOM subsystem — the badge list rides the stat page's existing
+card markup (#7 defines the page shell).
+
+### 8.5 Required from #7 — unblock checklist
+
+Implementation starts only when all of these exist on `main`:
+
+- [ ] (a) **Event log schema frozen** — §2.1 record shape from `FUTURE-FEATURES-6-SCOPE.md`
+      (`{id, seq, ts, actor, type, payload, parent, origin}`) on `main`.
+- [ ] (b) **Call/deal linkage captured now** — the event taxonomy grows `call.made`
+      (payload `{agent, to, dealId|null}`) plus `deal.closed` (payload `{agent, dealId,
+      callIds[]}`), **or** an outcome field on `task.*` (`payload.outcome: "sale"` etc.) linked
+      back to the originating call id. Without call→deal linkage, `calls.converted` cannot be
+      derived later without re-instrumenting — this is the one field #7 must not ship without.
+- [ ] (c) **Aggregation query API** — `Stats.aggregate(statKey, { role?, window })` over
+      event-derived stats, with defined window boundaries (day = local calendar day) and a
+      "window closed / coverage complete" signal the office manager can poll (§8.2).
+- [ ] (d) **Per-bot stat page** (#7's card) with a badge-list slot matching §8.4's shape.
+- [ ] (e) **Role/profile metadata** per agent (who counts as "sales") from the existing crew
+      profile shape.
 
 *Refactor implication:* achievements are a **consumer of the stats/telemetry layer** (#7) and the
 event log. Keeping the event model rich + the stats layer separate makes this a later add-on, not
