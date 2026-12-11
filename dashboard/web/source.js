@@ -98,10 +98,36 @@
   function makeBus(startMode) {
     var listeners = [];
     var mode = startMode || 'simulated';
+    // Telemetry schema v2 (audit R2-R5, t_77fad746): per-agent write-time
+    // step_index sequence. The bus is the single emit chokepoint, so stamping
+    // here guarantees EVERY counter-bearing event type (tool.start/end,
+    // task.started/completed, agent.steps) gets a monotonic per-agent
+    // sequence whatever producer emits it — no emitter path stays unstamped.
+    // Types whose catalog does not declare step_index (e.g. usage.snapshot)
+    // are never stamped; events already carrying a step_index keep it
+    // (hand-stamped fixture events survive). Stamping must never break an
+    // emit, so it is fully guarded.
+    var stepCounters = {};
+    function stampStepIndex(ev) {
+      try {
+        var tel = global.OL && global.OL.telemetry;
+        if (!tel || typeof tel.fieldsFor !== 'function') return;
+        var fields = tel.fieldsFor(ev.type);
+        if (!fields || fields.step_index === undefined) return;
+        var d = ev.data;
+        if (!d || d.step_index != null) return;
+        var actor = (d.name != null) ? d.name : ((d.who != null) ? d.who : null);
+        if (actor == null) return;
+        var n = stepCounters[actor] || 0;
+        stepCounters[actor] = n + 1;
+        d.step_index = n;
+      } catch (e) { /* stamping must never break an emit */ }
+    }
     return {
       getMode: function () { return mode; },
       setMode: function (m) { mode = m; },
       emit: function (ev) {
+        stampStepIndex(ev);
         listeners.forEach(function (fn) {
           try { fn(ev); } catch (e) { console.error('[source] listener error:', e); }
         });
@@ -255,6 +281,9 @@
       roster: function () { return roster; },
       tasks: function () { return tasks; },
       messages: function () { return messages; },
+      // v2 telemetry (audit P8): inject a contract event THROUGH the bus so
+      // it is stamped like any producer emit (debug hooks, QA harnesses).
+      emit: function (ev) { bus.emit(ev); },
       createTask: createTask,
       assign: assign,
       talk: talk,
@@ -460,9 +489,69 @@
         real: {
           status: t.status, assignee: t.assignee, priority: t.priority, body: t.body,
           created_at: t.created_at, started_at: t.started_at, completed_at: t.completed_at,
+          // v2 telemetry (audit R4): the current-run clock, kept raw (epoch s)
+          // so task.started can emit run_started_at alongside startedAt.
+          current_run_started_at: t.current_run_started_at,
           latest_summary: t.latest_summary
         }
       };
+    }
+    // ---- v2 telemetry (audit R4): task lifecycle events ----
+    // The board poll diffs previous vs new state per task id and emits
+    // task.started / task.completed with server-clock timestamps, so §7
+    // "Tasks Completed" and "Time spent working" are event-derivable with no
+    // inference. ts = occurrence (server clock), so a late detection (or a
+    // poll that failed in between) still carries the true startedAt /
+    // completedAt — time-on-task is not lost across poll failures. Tasks
+    // leaving running WITHOUT reaching done (→ blocked/todo/triage) emit
+    // nothing: the schema has no non-completion end type and emitting
+    // task.completed would move the card in the scene; the board stays the
+    // authority, and if the task later reaches done the running→done diff
+    // still fires (state is tracked per id across polls).
+    function isRunningStatus(t) { var s = String((t && t.status) || ''); return s === 'running' || s === 'in_progress'; }
+    function isDoneStatus(t) { var s = String((t && t.status) || ''); return s === 'done' || s === 'closed' || s === 'archived'; }
+    var prevTaskStates = {};   // String(id) -> { running, done, who, startedAtMs, runStartedAtMs }
+    function snapshotTaskStates(live) {
+      var next = {};
+      live.forEach(function (t) {
+        next[String(t.id)] = {
+          running: isRunningStatus(t),
+          done: isDoneStatus(t),
+          who: t.who,
+          startedAtMs: t.startedAt,
+          runStartedAtMs: (t.real.current_run_started_at != null) ? t.real.current_run_started_at * 1000 : null
+        };
+      });
+      prevTaskStates = next;   // ids gone from the board drop out automatically
+    }
+    function emitTaskLifecycleEvents(live) {
+      live.forEach(function (t) {
+        var prev = prevTaskStates[String(t.id)];
+        if (!prev) return;   // first poll / brand-new id: baseline only, never replayed
+        var running = isRunningStatus(t);
+        var done = isDoneStatus(t);
+        if (!prev.running && running) {
+          var startTs = (t.startedAt != null) ? t.startedAt : Date.now();
+          bus.emit(envelope('task.started', {
+            id: t.id, who: t.who,
+            startedAt: (t.startedAt != null) ? t.startedAt : null,
+            run_started_at: (t.real.current_run_started_at != null) ? t.real.current_run_started_at * 1000 : null
+          }, startTs));
+        } else if (prev.running && done) {
+          var completedAt = (t.real.completed_at != null) ? t.real.completed_at * 1000 : null;
+          var startedAt = (t.startedAt != null) ? t.startedAt : null;
+          // duration_ms computed at write time from the server clock (never
+          // guessed; null when a clock is missing or the order is implausible)
+          var dur = (completedAt != null && startedAt != null && completedAt >= startedAt)
+            ? completedAt - startedAt : null;
+          bus.emit(envelope('task.completed', {
+            id: t.id, who: t.who,
+            startedAt: startedAt,
+            completedAt: completedAt,
+            duration_ms: dur
+          }, (completedAt != null) ? completedAt : Date.now()));
+        }
+      });
     }
     var tasksInFlight = false;
     // Async board poll with timeout. Mutates `tasks` IN PLACE — app.js holds
@@ -480,6 +569,8 @@
         d.columns.forEach(function (col) {
           (col.tasks || []).forEach(function (t) { live.push(fromHermesTask(t)); });
         });
+        emitTaskLifecycleEvents(live);
+        snapshotTaskStates(live);
         tasks.splice(0, tasks.length);
         for (var i = 0; i < live.length; i++) tasks.push(live[i]);
         if (d.columns.length) goReal();
@@ -581,10 +672,17 @@
     // poll grid; the agent-side hold expiry stays the ultimate safety net.
     var seenMsgIds = {};          // session id -> { message id: true }
     var baselinedSessions = {};   // session id -> true
-    var openToolCalls = {};       // profile -> { call_id: tool name }
+    // profile -> { call_id: { tool, ts } } — v2 telemetry keeps the occurrence
+    // ts so tool.end can compute duration_ms at write time (audit R2).
+    var openToolCalls = {};
     var deferredToolEnds = [];    // ends whose start landed in the same batch
     var liveToolEmitted = 0;      // whole-page runaway cap
     var LIVE_TOOL_EMIT_CAP = 200;
+    // Audit §5.5 TTL: open tool.start entries older than this are dropped
+    // WITHOUT an event — the result never arrived as far as we know, and
+    // fabricating an end would corrupt durations; exact tool-call counts still
+    // come from usage.snapshot (R3). Bounds memory now that events feed stats.
+    var TOOL_OPEN_TTL_MS = 600000;
     function deriveToolEvents(profile, sessId, msgs, pass) {
       if (!sessId || !Array.isArray(msgs) || !msgs.length) return;
       var seen = seenMsgIds[sessId] || (seenMsgIds[sessId] = {});
@@ -596,28 +694,45 @@
         return;
       }
       var opens = openToolCalls[profile] || (openToolCalls[profile] = {});
+      // TTL sweep (audit §5.5): stale opens expire, no event emitted.
+      var nowMs = Date.now();
+      for (var oid in opens) {
+        if (opens[oid] && nowMs - opens[oid].ts > TOOL_OPEN_TTL_MS) delete opens[oid];
+      }
+      var sessIdField = (sessId != null) ? sessId : null;   // v2 R2: joinable to /api/sessions
       for (var i = 0; i < msgs.length; i++) {
         var m = msgs[i];
         if (!m || m.id == null || seen[m.id]) continue;
         seen[m.id] = true;
+        var mTs = isoMs(m.timestamp);   // occurrence time (stored message clock)
         if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
           for (var k = 0; k < m.tool_calls.length; k++) {
             var tc = m.tool_calls[k];
             var callId = (tc && (tc.call_id || tc.id)) || null;
             var tn = toolNameOf(tc);
-            if (callId) { opens[callId] = tn; if (pass) pass.started[callId] = true; }
+            if (callId) {
+              opens[callId] = { tool: tn, ts: mTs };
+              if (pass) pass.started[callId] = true;
+            }
             if (liveToolEmitted >= LIVE_TOOL_EMIT_CAP) continue;
             liveToolEmitted++;
             bus.emit(envelope('tool.start',
-              { name: profile, tool: tn, label: tn, call_id: callId },
-              isoMs(m.timestamp)));
+              { name: profile, tool: tn, label: tn, call_id: callId, session_id: sessIdField },
+              mTs));
           }
         } else if (m.role === 'tool' && m.tool_call_id && opens[m.tool_call_id]) {
-          var ended = opens[m.tool_call_id];
+          var openEntry = opens[m.tool_call_id];
           delete opens[m.tool_call_id];
+          // v2 R2: duration_ms computed at write time from the two occurrence
+          // timestamps (never from arrival/deferral time); null when unknown.
+          var dur = (openEntry && typeof openEntry.ts === 'number') ? mTs - openEntry.ts : null;
+          if (dur != null && dur < 0) dur = null;
           var endEnv = envelope('tool.end',
-            { name: profile, tool: ended, call_id: m.tool_call_id },
-            isoMs(m.timestamp));
+            {
+              name: profile, tool: openEntry.tool, call_id: m.tool_call_id,
+              session_id: sessIdField, duration_ms: dur
+            },
+            mTs);
           if (pass && pass.started[m.tool_call_id]) deferredToolEnds.push(endEnv);
           else bus.emit(endEnv);
         }
@@ -685,6 +800,87 @@
           refreshing = false;
         });
       }).catch(function () { refreshing = false; });
+    }
+
+    // ---- v2 telemetry (audit R3): usage.snapshot ----
+    // Token / tool-call / cost counts live on the session LIST rows
+    // (/api/sessions?profile=<p> — the rows already carry input_tokens,
+    // tool_call_count, api_call_count, cost fields; zero backend change).
+    // The adapter polls those rows on the roster cadence (15 s) and emits
+    // ONE usage.snapshot carrying the per-session rows; stats derive per
+    // session and sum per profile (R6: first_session_at folds into the same
+    // snapshot). The roster's own 4-session display poll stays untouched —
+    // usage needs the full list, not the display slice.
+    var USAGE_POLL_MS = 15000;
+    // Cap: totals are cumulative per session; 200 covers realistic fleets.
+    // Sessions beyond the cap are simply not in the snapshot (the stats
+    // layer can request a larger window if it ever needs to).
+    var USAGE_SESSIONS_LIMIT = 200;
+    // Catalog order (mirrors OL.telemetry.USAGE_SESSION_FIELDS). *_at fields
+    // stay raw epoch seconds — no ms conversion anywhere in this snapshot.
+    var USAGE_SESSION_FIELDS = ['session_id', 'input_tokens', 'output_tokens', 'total_tokens',
+      'reasoning_tokens', 'cache_read_tokens', 'cache_write_tokens',
+      'tool_call_count', 'message_count', 'api_call_count',
+      'estimated_cost_usd', 'actual_cost_usd',
+      'started_at', 'last_activity_at', 'ended_at'];
+    function usageSessionRow(s) {
+      if (!s || typeof s !== 'object') return null;
+      var row = {};
+      // Session-list rows key the id as `id` (the roster poll reads s.id);
+      // normalize both spellings into the catalog's `session_id`.
+      row.session_id = (s.session_id != null) ? s.session_id : (s.id != null ? s.id : null);
+      for (var i = 0; i < USAGE_SESSION_FIELDS.length; i++) {
+        var f = USAGE_SESSION_FIELDS[i];
+        if (f === 'session_id') continue;
+        if (s[f] != null) row[f] = s[f];
+      }
+      // total_tokens computed at write time (catalog: input + output) —
+      // upstream rows do not carry the field.
+      if (row.total_tokens == null && row.input_tokens != null && row.output_tokens != null) {
+        row.total_tokens = row.input_tokens + row.output_tokens;
+      }
+      return row;
+    }
+    var usageInFlight = false;
+    var lastUsageEmitAt = 0;
+    function refreshUsageSnapshots() {
+      var profileNames = roster.map(function (a) { return a.name; });
+      if (!profileNames.length || usageInFlight) return;
+      usageInFlight = true;
+      var pending = profileNames.length;
+      var rows = [];
+      var okCount = 0;
+      profileNames.forEach(function (name) {
+        getJSON(base + '/' + SESSIONS_PATH + '?profile=' + encodeURIComponent(name) +
+            '&order=recent&limit=' + USAGE_SESSIONS_LIMIT)
+          .then(function (d) {
+            okCount++;
+            var list = (d && Array.isArray(d.sessions)) ? d.sessions : [];
+            for (var i = 0; i < list.length; i++) {
+              var row = usageSessionRow(list[i]);
+              if (row) rows.push(row);
+            }
+          })
+          .catch(function () {})
+          .then(function () { if (--pending === 0) flushUsage(); });
+      });
+      function flushUsage() {
+        usageInFlight = false;
+        // No profile answered at all → transient outage; emit nothing rather
+        // than overwrite good downstream totals with an empty snapshot.
+        if (okCount === 0) return;
+        var now = Date.now();
+        if (now - lastUsageEmitAt < USAGE_POLL_MS) return;   // rate guard, belt & braces
+        lastUsageEmitAt = now;
+        // first_session_at (schema v2): earliest session start across the
+        // polled rows, raw epoch seconds per the catalog (audit R6 folded in).
+        var first = null;
+        for (var i = 0; i < rows.length; i++) {
+          var st = rows[i].started_at;
+          if (typeof st === 'number' && (first === null || st < first)) first = st;
+        }
+        bus.emit(envelope('usage.snapshot', { sessions: rows, first_session_at: first }, now));
+      }
     }
 
     // ---- live commands (POST / PATCH to the real board) ----
@@ -791,10 +987,13 @@
       refreshProfilesAsync();
       refreshTasksAsync();
       refreshMessages();
-      // then poll: roster 15s, tasks 3s, messages 5s (each fetch timeout-guarded)
+      refreshUsageSnapshots();
+      // then poll: roster 15s, tasks 3s, messages 5s, usage 15s (each fetch
+      // timeout-guarded; usage rides the roster cadence per audit R3 #3)
       timers.push(setInterval(refreshMessages, 5000));
       timers.push(setInterval(refreshTasksAsync, 3000));
       timers.push(setInterval(refreshProfilesAsync, 15000));
+      timers.push(setInterval(refreshUsageSnapshots, USAGE_POLL_MS));
     }
 
     function start() {
@@ -819,6 +1018,9 @@
       createTask: createTask,
       assign: assign,
       talk: talk,
+      // v2 telemetry (audit P8): inject a contract event THROUGH the bus so
+      // it is stamped like any producer emit (debug hooks, QA harnesses).
+      emit: function (ev) { bus.emit(ev); },
       subscribe: function (fn) { return bus.subscribe(fn); },
       start: start,
       getMode: function () { return bus.getMode(); },

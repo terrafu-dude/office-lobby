@@ -2689,5 +2689,108 @@ for (const f of [`${PKG}/dashboard/web/app.js`, `${PKG}/dashboard/web/catalog.js
   }
 }
 
+// 37) Telemetry emitter wiring (t_77fad746) — the schema fields from §36 are
+// populated by real producers: bus-level step_index stamping in source.js,
+// task lifecycle diff (task.started/completed), tool session_id/duration_ms +
+// open TTL, usage.snapshot polling, agent step counter (agents.js) + milestone
+// emitter (app.js), and the emit passthrough on both adapters.
+{
+  // comment stripper: small state machine (line/block comments + string
+  // literals). The naive regex pair breaks on `/api/*` inside a line comment.
+  const stripComments = (s) => {
+    let out = ''
+    let i = 0
+    let mode = 'code'
+    while (i < s.length) {
+      const c = s[i]
+      const d = s[i + 1]
+      if (mode === 'code') {
+        if (c === '/' && d === '/') { mode = 'line'; i += 2; continue }
+        if (c === '/' && d === '*') { mode = 'block'; i += 2; continue }
+        if (c === "'" || c === '"' || c === '`') { mode = c === '`' ? 'tpl' : (c === "'" ? 'sq' : 'dq'); out += c; i++; continue }
+        out += c; i++
+      } else if (mode === 'line') {
+        if (c === '\n') { mode = 'code'; out += c }
+        i++
+      } else if (mode === 'block') {
+        if (c === '*' && d === '/') { mode = 'code'; i += 2; continue }
+        if (c === '\n') out += c
+        i++
+      } else {
+        out += c
+        if (c === '\\') { out += s[i + 1] || ''; i += 2; continue }
+        if ((mode === 'sq' && c === "'") || (mode === 'dq' && c === '"') || (mode === 'tpl' && c === '`')) mode = 'code'
+        i++
+      }
+    }
+    return out
+  }
+  const src = 'dashboard/web/source.js'
+  const ags = 'dashboard/web/agents.js'
+  const app = 'dashboard/web/app.js'
+  for (const f of [src, ags, app]) {
+    try { execFileSync('node', ['--check', P(f)], { stdio: 'pipe' }); ok(`node --check ${f}`) }
+    catch (e) { bad(`node --check ${f}: ${(e.stderr || e.message).toString().trim()}`) }
+  }
+  {
+    const s = stripComments(readFileSync(P(src), 'utf8'))
+    // bus-level step_index stamping: every counter-bearing emit is stamped
+    if (/function stampStepIndex/.test(s) && /stampStepIndex\(ev\)/.test(s))
+      ok('source.js bus stamps step_index at the single emit chokepoint')
+    else bad('source.js must stamp step_index inside makeBus().emit (no emitter path left unstamped)')
+    if (/fieldsFor\(ev\.type\)/.test(s)) ok('stampStepIndex consults the telemetry catalog (fieldsFor)')
+    else bad('stampStepIndex must gate on OL.telemetry.fieldsFor(ev.type)')
+    // task lifecycle diff (R4)
+    if (/function emitTaskLifecycleEvents/.test(s) && /emitTaskLifecycleEvents\(live\)/.test(s))
+      ok('source.js diffs board polls and emits task lifecycle events')
+    else bad('refreshTasksAsync must diff prev vs new task states (emitTaskLifecycleEvents)')
+    if (/run_started_at/.test(s) && /duration_ms/.test(s)) ok('lifecycle events carry run_started_at + duration_ms')
+    else bad('task lifecycle events must carry run_started_at and duration_ms')
+    // tool events (R2): session_id, write-time duration, open TTL
+    if (/session_id: sessIdField/.test(s)) ok('tool.start/tool.end carry session_id (joinable to /api/sessions)')
+    else bad('tool events must carry session_id')
+    if (/TOOL_OPEN_TTL_MS/.test(s) && /duration_ms: dur/.test(s)) ok('tool.ends carry write-time duration_ms; stale opens expire via TTL')
+    else bad('tool derivation needs TOOL_OPEN_TTL_MS sweep + duration_ms at write time')
+    // usage.snapshot (R3)
+    if (/function refreshUsageSnapshots/.test(s) && /usage\.snapshot/.test(s))
+      ok('source.js polls session rows and emits usage.snapshot')
+    else bad('usage.snapshot emitter missing (audit R3)')
+    if (/refreshUsageSnapshots\(\);/.test(s) && /setInterval\(refreshUsageSnapshots/.test(s))
+      ok('usage polling wired into startPolling')
+    else bad('refreshUsageSnapshots must be called once at start + on an interval')
+    // emit passthrough (P8) on BOTH adapters
+    const emitPassthru = (s.match(/emit: function \(ev\) \{ bus\.emit\(ev\); \}/g) || []).length
+    if (emitPassthru >= 2) ok('both adapters expose the emit passthrough (audit P8)')
+    else bad(`both adapters must expose emit passthrough (found ${emitPassthru})`)
+  }
+  {
+    const a = stripComments(readFileSync(P(ags), 'utf8'))
+    if (/_steps: 0/.test(a)) ok('agents.js initializes the per-agent step counter')
+    else bad('spawnAgent must initialize agent._steps')
+    if (/agent\._steps = \(agent\._steps \|\| 0\) \+ 1/.test(a)) ok('roam.update counts one step per waypoint reached')
+    else bad('AgentBehavior.roam.update must increment agent._steps on waypoint arrival')
+    if (/if \(!agent\.persona\) agent\._steps/.test(a)) ok('persona movement excluded from the step counter')
+    else bad('the step counter must skip personas (user-driven movement)')
+    if (/const STEP_MILESTONE_EVERY = \d+/.test(a) && /function stepMilestones/.test(a))
+      ok('agents.js owns the agent.steps milestone emitter (R5 producer)')
+    else bad('agents.js must define STEP_MILESTONE_EVERY + stepMilestones (agent.steps producer)')
+  }
+  {
+    const ap = stripComments(readFileSync(P(app), 'utf8'))
+    if (/OL\.agents\.stepMilestones\(agents\)/.test(ap)) ok('app.js loop drives the agent.steps milestone emitter')
+    else bad('loop() must call OL.agents.stepMilestones(agents) (audit R5 wiring)')
+    if (/window\.source\.emit\(ev\)/.test(ap)) ok('debug emitEvent routes through the source bus when present')
+    else bad('window.__office debug emitEvent must prefer window.source.emit (audit P8)')
+  }
+  {
+    const t = 'tests/telemetry-emitters.test.mjs'
+    if (!existsSync(P(t))) bad(`missing ${P(t)} (emitter wiring test suite)`)
+    else {
+      try { execFileSync('node', ['--check', P(t)], { stdio: 'pipe' }); ok(`node --check ${t}`) }
+      catch (e) { bad(`node --check ${t}: ${(e.stderr || e.message).toString().trim()}`) }
+    }
+  }
+}
+
 if (fail) { console.error(`\n${fail} check(s) failed`); process.exit(1) }
 console.log('\nall checks passed')

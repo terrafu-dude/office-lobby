@@ -1213,6 +1213,7 @@
     last = now;
     for (let i = 0; i < agents.length; i++) updateAgent(agents[i], dt);
     separateAgents();   // hard minimum-separation pass (t_969857e7) — after all movement
+    OL.agents.stepMilestones(agents);   // v2 telemetry (R5): milestone agent.steps events
     OL.camera.tick(dt);
     updateTaskPapers();
     updateHandoff(dt);
@@ -1332,7 +1333,7 @@
       railOpen: getRailOpen,
       railTab: getRailTab,
       // card D QA hooks: inject a contract event + inspect tool routing state
-      emitEvent: (type, data) => applyEvent({ type, ts: Date.now(), data: data || {} }),
+      emitEvent: (type, data) => { const ev = { type, ts: Date.now(), data: data || {} }; if (window.source && window.source.emit) window.source.emit(ev); else applyEvent(ev); },   // P8: inject through the bus when present so it is stamped like any producer emit
       toolClaims: () => Object.fromEntries(toolClaims),
       toolInstOf: (name) => { const a = agents.find(x => x.def.name === name); return a && a.toolInst ? Object.assign({}, a.toolInst) : null; },
       // retro pass hooks (retro-pixel verification)
